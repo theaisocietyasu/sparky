@@ -94,6 +94,7 @@ Platform fetches the public ASU pages SparkyAI answers from, and SparkyAI cites 
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): crate boundaries, traits, Platform stores, and invariants
 - [docs/ROADMAP.md](docs/ROADMAP.md): the direction, and what is out of scope
+- [docs/DEBUGGING.md](docs/DEBUGGING.md): follow one turn, and where to look for each symptom
 - [#79 SparkyAI v1.0](https://github.com/theaisocietyasu/sparky/issues/79): what is built next, in order
 - [AGENTS.md](AGENTS.md): commands and rules for contributors and coding agents
 
