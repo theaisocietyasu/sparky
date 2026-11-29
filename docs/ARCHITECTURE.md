@@ -652,7 +652,7 @@ Every request produces one trace covering model calls, tool calls, memory recall
 
 ```mermaid
 flowchart TD
-    A["discord.ask<br/>bot"] --> B["http.chat<br/>engine, parented by traceparent"]
+    A["discord.message<br/>bot"] --> B["http.chat.stream<br/>engine, parented by traceparent"]
     B --> C["agent.run<br/>invoke_agent"]
     C --> E["llm<br/>full prompt and reply, thinking"]
     C --> F["tool<br/>redacted arguments and result"]

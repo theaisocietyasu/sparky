@@ -48,7 +48,7 @@ apps/cli/         Rust bin sparky: developer console (ratatui). Drives just reci
 apps/web/         static site, web chat, memories and admin pages (Vite + React)
 apps/evals/       Python: eval runners, suites, cases, and the baseline gate. core/{settings,types,tests}, cli, runner, suites, cases.
 deploy/           compose, one Dockerfile per image, inference/ (model serving config)
-docs/             ROADMAP.md, ARCHITECTURE.md
+docs/             ROADMAP.md, ARCHITECTURE.md, DEBUGGING.md
 ```
 
 Processes talk only via: discord to engine; engine to llama-server and the Platform HTTP API and MCP (see Platform stores in ARCHITECTURE.md); every app to Phoenix for spans and events. Platform ([asusoda/platform](https://github.com/asusoda/platform), a separate repo) holds knowledge and live ASU queries. The engine opens one SQLite file for its own conversations, memories and confirmations, and no other database.
