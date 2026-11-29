@@ -10,7 +10,7 @@ use super::{Handler, event};
 use crate::access::message;
 use crate::access::roles::{authorized_roles, member_permissions};
 use crate::access::route::{self, Arrival, Arrived, Place, Trigger};
-use crate::core::types::{Attachment, FileAttachment};
+use crate::core::types::{Attachment, ChatRequest, FileAttachment};
 use crate::render::reply;
 
 /// The text of the bot message msg replies to, or None when it replies to nothing of the bot's.
@@ -26,6 +26,24 @@ fn trigger_name(trigger: Trigger) -> &'static str {
         Trigger::Opening => "mention",
         Trigger::Reply => "reply",
     }
+}
+
+/// The span one addressed message is answered under, with OpenInference fields for Phoenix.
+fn message_span(trigger: Trigger, req: &ChatRequest, author: UserId) -> tracing::Span {
+    tracing::info_span!(
+        "discord.message",
+        "discord.command" = trigger_name(trigger),
+        "sparky.visibility" = ?req.visibility,
+        "sparky.input" = %req.message,
+        "sparky.output" = Empty,
+        "openinference.span.kind" = "CHAIN",
+        "input.value" = %req.message,
+        "output.value" = Empty,
+        "session.id" = Empty,
+        "otel.status_code" = Empty,
+        "otel.status_message" = Empty,
+        "user.id" = %author,
+    )
 }
 
 impl Handler {
@@ -99,21 +117,7 @@ impl Handler {
             images,
         );
         req.files = files;
-        let span = tracing::info_span!(
-            "discord.message",
-            "discord.command" = trigger_name(trigger),
-            "sparky.visibility" = ?req.visibility,
-            "sparky.input" = %req.message,
-            "sparky.output" = Empty,
-            // OpenInference, read by the Phoenix trace UI.
-            "openinference.span.kind" = "CHAIN",
-            "input.value" = %req.message,
-            "output.value" = Empty,
-            "session.id" = Empty,
-            "otel.status_code" = Empty,
-            "otel.status_message" = Empty,
-            "user.id" = %msg.author.id,
-        );
+        let span = message_span(trigger, &req, msg.author.id);
         self.converse(ctx, &dest, &req, span, label).await;
     }
 

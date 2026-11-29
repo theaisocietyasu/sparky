@@ -168,6 +168,31 @@ impl Agent {
         )
     }
 
+    /// The request for one attempt: no tools when only an answer is wanted, fewer tokens without thinking.
+    fn model_request(
+        &self,
+        ctx: &RequestContext,
+        messages: &[Message],
+        answer_only: bool,
+        thinking: bool,
+    ) -> ModelRequest {
+        ModelRequest {
+            messages: messages.to_vec(),
+            tools: if answer_only {
+                Vec::new()
+            } else {
+                self.deps.tools.definitions_for(ctx.visibility)
+            },
+            max_tokens: if thinking {
+                self.cfg.max_tokens
+            } else {
+                self.cfg.max_tokens_without_thinking
+            },
+            temperature: self.cfg.temperature,
+            thinking,
+        }
+    }
+
     /// One model call with retries, under cancellation and within room of the request deadline.
     async fn call_model(
         &self,
@@ -182,21 +207,7 @@ impl Agent {
         let mut attempt = 0u32;
         let until = Instant::now() + room;
         loop {
-            let request = ModelRequest {
-                messages: messages.to_vec(),
-                tools: if answer_only {
-                    Vec::new()
-                } else {
-                    deps.tools.definitions_for(ctx.visibility)
-                },
-                max_tokens: if thinking.on {
-                    self.cfg.max_tokens
-                } else {
-                    self.cfg.max_tokens_without_thinking
-                },
-                temperature: self.cfg.temperature,
-                thinking: thinking.on,
-            };
+            let request = self.model_request(ctx, messages, answer_only, thinking.on);
             let started = Instant::now();
             let limit = self.cfg.max_span_value_chars;
             let span = self.model_span(ctx, step, attempt, &request, thinking.reason);

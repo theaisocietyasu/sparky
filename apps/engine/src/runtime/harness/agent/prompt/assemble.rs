@@ -17,12 +17,8 @@ fn getting_to_know(s: &Sections<'_>) -> bool {
     known < s.templates.onboarded_at
 }
 
-/// Builds the message list within budget.
-pub fn assemble(ctx: &RequestContext, s: &Sections<'_>, budget: Budget) -> Assembled {
-    let mut messages = Vec::new();
-    let mut used = 0usize;
-
-    let cpt = budget.chars_per_token;
+/// The first system message: instructions, who is asking, private-turn rules, and the date.
+fn system_block(ctx: &RequestContext, s: &Sections<'_>) -> String {
     let role_line = if ctx.roles.is_empty() {
         s.templates
             .role_line_no_roles
@@ -34,6 +30,24 @@ pub fn assemble(ctx: &RequestContext, s: &Sections<'_>, budget: Budget) -> Assem
             .replace("{roles}", &ctx.roles.join(", "))
     };
     let mut system = format!("{}\n\n{role_line}", s.system.trim());
+    if ctx.visibility == Visibility::Private {
+        for rules in private_rules(ctx, s) {
+            let rules = rules.trim();
+            if !rules.is_empty() {
+                system.push_str("\n\n");
+                system.push_str(rules);
+            }
+        }
+    }
+    if !s.date.is_empty() {
+        system.push('\n');
+        system.push_str(&s.templates.date_line.replace("{date}", s.date));
+    }
+    system
+}
+
+/// Rule sections added only on a private turn, in prompt order.
+fn private_rules<'a>(ctx: &RequestContext, s: &Sections<'a>) -> [&'a str; 5] {
     let onboarding = if getting_to_know(s) {
         s.templates.onboarding_rules
     } else {
@@ -44,34 +58,34 @@ pub fn assemble(ctx: &RequestContext, s: &Sections<'_>, budget: Budget) -> Assem
     } else {
         ""
     };
-    let private = [
+    [
         s.templates.memory_rules,
         s.templates.discovery_rules,
         s.templates.proactive_rules,
         onboarding,
         widgets,
-    ];
-    for rules in private {
-        let rules = rules.trim();
-        if ctx.visibility == Visibility::Private && !rules.is_empty() {
-            system.push_str("\n\n");
-            system.push_str(rules);
-        }
-    }
-    if !s.date.is_empty() {
-        let date_line = s.templates.date_line.replace("{date}", s.date);
-        system.push('\n');
-        system.push_str(&date_line);
-    }
-    used += estimate(&system, cpt);
+    ]
+}
+
+/// The capabilities block, when there is one.
+fn capabilities_block(s: &Sections<'_>) -> Option<String> {
+    let capabilities = s.capabilities.trim();
+    (!capabilities.is_empty())
+        .then(|| format!("{}\n{capabilities}", s.templates.capabilities_header.trim()))
+}
+
+/// Builds the message list within budget.
+///
+/// Order: system, capabilities, memory, history, reply, uploads, input, this turn.
+pub fn assemble(ctx: &RequestContext, s: &Sections<'_>, budget: Budget) -> Assembled {
+    let mut messages = Vec::new();
+    let cpt = budget.chars_per_token;
+
+    let system = system_block(ctx, s);
+    let mut used = estimate(&system, cpt);
     messages.push(Message::system(system));
 
-    if !s.capabilities.trim().is_empty() {
-        let block = format!(
-            "{}\n{}",
-            s.templates.capabilities_header.trim(),
-            s.capabilities.trim()
-        );
+    if let Some(block) = capabilities_block(s) {
         let cost = estimate(&block, cpt);
         if cost <= budget.capabilities {
             used += cost;

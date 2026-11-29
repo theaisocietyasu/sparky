@@ -53,23 +53,7 @@ impl Agent {
         runnable: Vec<ToolCall>,
     ) -> Result<StepOutcome, ModelError> {
         let ctx = run.ctx;
-        // A call already made with identical arguments is answered with a notice, not run.
-        let mut fresh = Vec::with_capacity(runnable.len());
-        let mut repeats = 0usize;
-        for call in runnable {
-            let key = format!("{}:{}", call.name, call.arguments);
-            if run.seen_calls.insert(key) {
-                fresh.push(call);
-            } else {
-                repeats += 1;
-                run.new_turns.push(Message::tool_result(
-                    &call.id,
-                    &call.name,
-                    "already called with these exact arguments earlier in this conversation; \
-                     use that result or answer the user",
-                ));
-            }
-        }
+        let (fresh, repeats) = drop_repeats(run, runnable);
         if fresh.is_empty() && repeats > 0 {
             if run.force_answer {
                 return Ok(StepOutcome::Stop(
@@ -84,29 +68,8 @@ impl Agent {
             return Ok(StepOutcome::Continue);
         }
 
-        // Calls run in parallel unless one of them is sequential.
         let step = run.steps;
-        let stateful = fresh.iter().any(|call| {
-            self.deps
-                .tools
-                .get(&call.name)
-                .is_some_and(|t| t.definition().sequential)
-        });
-        let results: Vec<(Result<String, ToolError>, Vec<Citation>)> = if stateful {
-            let mut out = Vec::with_capacity(fresh.len());
-            for call in &fresh {
-                out.push(self.run_tool(ctx, step, call, run.gather_room()).await);
-            }
-            out
-        } else {
-            let room = run.gather_room();
-            join_all(
-                fresh
-                    .iter()
-                    .map(|call| self.run_tool(ctx, step, call, room)),
-            )
-            .await
-        };
+        let results = self.run_calls(run, &fresh).await;
         for (index, (call, (result, found))) in fresh.iter().zip(results).enumerate() {
             run.cite(found);
             run.tool_runs.push(ToolRun {
@@ -119,6 +82,38 @@ impl Agent {
                 .push(Message::tool_result(&call.id, &call.name, content));
         }
         Ok(StepOutcome::Continue)
+    }
+
+    /// Runs the calls in parallel, or one at a time when any of them is sequential.
+    async fn run_calls(
+        &self,
+        run: &Run<'_>,
+        calls: &[ToolCall],
+    ) -> Vec<(Result<String, ToolError>, Vec<Citation>)> {
+        let sequential = calls.iter().any(|call| {
+            self.deps
+                .tools
+                .get(&call.name)
+                .is_some_and(|t| t.definition().sequential)
+        });
+        if sequential {
+            let mut out = Vec::with_capacity(calls.len());
+            for call in calls {
+                out.push(
+                    self.run_tool(run.ctx, run.steps, call, run.gather_room())
+                        .await,
+                );
+            }
+            out
+        } else {
+            let room = run.gather_room();
+            join_all(
+                calls
+                    .iter()
+                    .map(|call| self.run_tool(run.ctx, run.steps, call, room)),
+            )
+            .await
+        }
     }
 
     /// A result too long to carry, written to the workspace and replaced by its head and a path.
@@ -256,26 +251,7 @@ impl Agent {
             .map_or(self.cfg.tool_timeout, Duration::from_secs);
         let limit = declared.min(room);
         let risk = tool.definition().risk;
-        let span = tracing::info_span!(
-            "tool",
-            "gen_ai.operation.name" = "execute_tool",
-            "gen_ai.tool.name" = %call.name,
-            "gen_ai.tool.call.id" = %call.id,
-            "gen_ai.tool.call.arguments" = %arguments,
-            "gen_ai.tool.call.result" = Empty,
-            // OpenInference, read by the Phoenix trace UI.
-            "openinference.span.kind" = "TOOL",
-            "tool.name" = %call.name,
-            "tool.call_id" = %call.id,
-            "input.value" = %arguments,
-            "output.value" = Empty,
-            "session.id" = %ctx.conversation_id,
-            "user.id" = %ctx.user_id,
-            "sparky.step" = step,
-            "sparky.risk" = ?risk,
-            "otel.status_code" = Empty,
-            "otel.status_message" = Empty,
-        );
+        let span = tool_span(ctx, step, call, &arguments, risk);
         let result = tokio::select! {
             () = ctx.cancel.cancelled() => Err(ToolError::Cancelled),
             outcome = tokio::time::timeout(limit, tool.call(ctx, call.arguments.clone()).instrument(span.clone())) => {
@@ -285,7 +261,7 @@ impl Agent {
         let (content, traced, found) = match result {
             Ok(output) => {
                 // Tool output is redacted before it reaches the trace; an authenticated result is masked.
-                let traced = Ok(traced_result(risk, &output.content, 2_000));
+                let traced = Ok(traced_result(risk, &output.content, TRACE_RESULT_CHARS));
                 (Ok(output.content), traced, output.sources)
             }
             Err(error) => {
@@ -304,24 +280,85 @@ impl Agent {
                 duration_ms: ms(started),
             },
         );
-        match &content {
-            Ok(text) => {
-                let shown = traced_result(risk, text, 4_000);
-                span.record("gen_ai.tool.call.result", shown.as_str());
-                span.record("output.value", shown.as_str());
-                span.record("otel.status_code", "OK");
-            }
-            Err(error) => {
-                let shown = format!("error: {error}");
-                span.record("gen_ai.tool.call.result", shown.as_str());
-                span.record("output.value", shown.as_str());
-                span.record("otel.status_code", "ERROR");
-                span.record("otel.status_message", error.to_string().as_str());
-            }
-        }
+        record_result(&span, risk, &content);
         (content, found)
     }
 }
+
+/// The span a tool call runs under, with GenAI and OpenInference fields for Phoenix.
+fn tool_span(
+    ctx: &RequestContext,
+    step: u32,
+    call: &ToolCall,
+    arguments: &serde_json::Value,
+    risk: RiskClass,
+) -> tracing::Span {
+    tracing::info_span!(
+        "tool",
+        "gen_ai.operation.name" = "execute_tool",
+        "gen_ai.tool.name" = %call.name,
+        "gen_ai.tool.call.id" = %call.id,
+        "gen_ai.tool.call.arguments" = %arguments,
+        "gen_ai.tool.call.result" = Empty,
+        "openinference.span.kind" = "TOOL",
+        "tool.name" = %call.name,
+        "tool.call_id" = %call.id,
+        "input.value" = %arguments,
+        "output.value" = Empty,
+        "session.id" = %ctx.conversation_id,
+        "user.id" = %ctx.user_id,
+        "sparky.step" = step,
+        "sparky.risk" = ?risk,
+        "otel.status_code" = Empty,
+        "otel.status_message" = Empty,
+    )
+}
+
+/// Records a tool result and its status on the tool span.
+fn record_result(span: &tracing::Span, risk: RiskClass, content: &Result<String, ToolError>) {
+    let shown = match content {
+        Ok(text) => traced_result(risk, text, SPAN_RESULT_CHARS),
+        Err(error) => format!("error: {error}"),
+    };
+    span.record("gen_ai.tool.call.result", shown.as_str());
+    span.record("output.value", shown.as_str());
+    match content {
+        Ok(_) => {
+            span.record("otel.status_code", "OK");
+        }
+        Err(error) => {
+            span.record("otel.status_code", "ERROR");
+            span.record("otel.status_message", error.to_string().as_str());
+        }
+    }
+}
+
+/// Calls whose name and arguments already ran in this conversation are answered with a notice.
+/// Returns the calls left to run and how many were repeats.
+fn drop_repeats(run: &mut Run<'_>, calls: Vec<ToolCall>) -> (Vec<ToolCall>, usize) {
+    let mut fresh = Vec::with_capacity(calls.len());
+    let mut repeats = 0usize;
+    for call in calls {
+        let key = format!("{}:{}", call.name, call.arguments);
+        if run.seen_calls.insert(key) {
+            fresh.push(call);
+        } else {
+            repeats += 1;
+            run.new_turns.push(Message::tool_result(
+                &call.id,
+                &call.name,
+                "already called with these exact arguments earlier in this conversation; \
+                 use that result or answer the user",
+            ));
+        }
+    }
+    (fresh, repeats)
+}
+
+/// Characters of a tool result kept in a trace record.
+const TRACE_RESULT_CHARS: usize = 2_000;
+/// Characters of a tool result kept on its span.
+const SPAN_RESULT_CHARS: usize = 4_000;
 
 /// What a trace or span records for a tool result: masked when authenticated, else redacted and cut.
 fn traced_result(risk: RiskClass, content: &str, max: usize) -> String {
