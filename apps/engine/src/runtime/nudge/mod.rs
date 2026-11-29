@@ -118,15 +118,14 @@ impl Nudger {
         sent
     }
 
-    /// The nudges for one student. Returns how many went out.
-    pub async fn person(&self, who: &Person, now: DateTime<Utc>) -> Result<usize, String> {
+    /// How many more nudges may go to the student now: 0 in quiet hours or once the daily cap is reached.
+    async fn room_today(
+        &self,
+        who: &Person,
+        prefs: &NudgePrefs,
+        now: DateTime<Utc>,
+    ) -> Result<usize, String> {
         let s = &self.settings;
-        let prefs = self
-            .store
-            .prefs(who)
-            .await
-            .map_err(|e| e.to_string())?
-            .unwrap_or_else(|| s.defaults.clone());
         let local = now.with_timezone(&s.offset);
         let hour = u8::try_from(local.hour()).unwrap_or(0);
         if prefs.quiet_at(hour) {
@@ -141,7 +140,19 @@ impl Nudger {
             .count_since(who, midnight)
             .await
             .map_err(|e| e.to_string())?;
-        let mut room = s.daily_cap.saturating_sub(today);
+        Ok(s.daily_cap.saturating_sub(today))
+    }
+
+    /// The nudges for one student. Returns how many went out.
+    pub async fn person(&self, who: &Person, now: DateTime<Utc>) -> Result<usize, String> {
+        let s = &self.settings;
+        let prefs = self
+            .store
+            .prefs(who)
+            .await
+            .map_err(|e| e.to_string())?
+            .unwrap_or_else(|| s.defaults.clone());
+        let mut room = self.room_today(who, &prefs, now).await?;
         if room == 0 {
             return Ok(0);
         }
