@@ -112,7 +112,12 @@ impl Nudger {
         for who in &people {
             match self.person(who, now).await {
                 Ok(n) => sent += n,
-                Err(error) => tracing::warn!(%error, "nudges for one student failed"),
+                Err(error) => tracing::warn!(
+                    tenant = %who.tenant,
+                    user = %who.user,
+                    %error,
+                    "nudges for one student failed"
+                ),
             }
         }
         sent
@@ -139,7 +144,7 @@ impl Nudger {
             .store
             .count_since(who, midnight)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("counting nudges sent today: {e}"))?;
         Ok(s.daily_cap.saturating_sub(today))
     }
 
@@ -150,7 +155,7 @@ impl Nudger {
             .store
             .prefs(who)
             .await
-            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("reading nudge settings: {e}"))?
             .unwrap_or_else(|| s.defaults.clone());
         let mut room = self.room_today(who, &prefs, now).await?;
         if room == 0 {
@@ -180,7 +185,7 @@ impl Nudger {
             .store
             .sent_keys(who, &keys)
             .await
-            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("reading sent nudge keys: {e}"))?
             .into_iter()
             .collect();
         let facts = Facts {
@@ -195,13 +200,13 @@ impl Nudger {
                     self.store
                         .mark(who, kind, &keys)
                         .await
-                        .map_err(|e| e.to_string())?;
+                        .map_err(|e| format!("marking nudges seen: {e}"))?;
                 }
                 Action::Send(nudge) if room > 0 && prefs.allows(nudge.kind) => {
                     self.store
                         .send(who, &nudge)
                         .await
-                        .map_err(|e| e.to_string())?;
+                        .map_err(|e| format!("sending a nudge: {e}"))?;
                     room -= 1;
                     out += 1;
                 }
@@ -335,7 +340,7 @@ impl Nudger {
                 .store
                 .recent(who, ask.kind, 4)
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| format!("reading recent nudges: {e}"))?;
             let already = if told.is_empty() {
                 "nothing yet".to_owned()
             } else {
@@ -357,14 +362,14 @@ impl Nudger {
                 self.store
                     .send(who, &nudge)
                     .await
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| format!("sending a nudge: {e}"))?;
                 Ok(true)
             }
             Ok(_) => {
                 self.store
                     .mark(who, ask.kind, &keys)
                     .await
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| format!("marking a background nudge done: {e}"))?;
                 Ok(false)
             }
             Err(why) => {
@@ -372,7 +377,7 @@ impl Nudger {
                 self.store
                     .mark(who, ask.kind, &keys)
                     .await
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| format!("marking a background nudge done: {e}"))?;
                 Ok(false)
             }
         }
