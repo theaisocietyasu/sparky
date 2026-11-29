@@ -359,17 +359,8 @@ async fn run_turn(
     {
         tracing::warn!(%error, "could not make the conversation a thread");
     }
-    // A new topic asked in home is answered in a thread off the message that asked it.
-    if !attached
-        && req.channel_id == WEB_CHANNEL
-        && ctx.conversation_id == home_id(&ctx.tenant_id, &ctx.user_id)
-        && let (Some(router), Some(store)) = (&state.home.router, &state.conversations)
-        && opens_topic(router, store.as_ref(), &ctx, &req.message).await
-    {
-        match branch(store.as_ref(), &ctx, &req.message).await {
-            Ok(thread) => ctx = thread,
-            Err(error) => tracing::warn!(%error, "could not open a thread; answering in home"),
-        }
+    if !attached && req.channel_id == WEB_CHANNEL {
+        ctx = thread_for_new_topic(&state, ctx, &req.message).await;
     }
     if let Some(tx) = watcher {
         ctx = ctx.listening_to(tx);
@@ -381,6 +372,30 @@ async fn run_turn(
         .await
         .map(|answer| chat_response(id, ctx.conversation_id, answer))
         .map_err(|error| Failure::from_agent(id, error))
+}
+
+/// A new topic asked in home is answered in a thread off the message that asked it.
+/// Any other turn, or a failure to open the thread, keeps the context it was given.
+async fn thread_for_new_topic(
+    state: &ChatState,
+    ctx: RequestContext,
+    message: &str,
+) -> RequestContext {
+    let (Some(router), Some(store)) = (&state.home.router, &state.conversations) else {
+        return ctx;
+    };
+    if ctx.conversation_id != home_id(&ctx.tenant_id, &ctx.user_id)
+        || !opens_topic(router, store.as_ref(), &ctx, message).await
+    {
+        return ctx;
+    }
+    match branch(store.as_ref(), &ctx, message).await {
+        Ok(thread) => thread,
+        Err(error) => {
+            tracing::warn!(%error, "could not open a thread; answering in home");
+            ctx
+        }
+    }
 }
 
 /// Picks the conversation a turn continues, checked for ownership; falls back to open, then new.
@@ -434,6 +449,29 @@ async fn open(
     }
 }
 
+/// Refuses a caller who does not own the conversation, or when the store cannot say.
+async fn check_owner(state: &ChatState, ctx: &RequestContext) -> Result<(), Failure> {
+    let Some(conversations) = &state.conversations else {
+        return Ok(());
+    };
+    match conversations.owns(ctx).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(Failure::new(
+            StatusCode::NOT_FOUND,
+            ctx.request_id,
+            NO_SUCH_CONVERSATION,
+        )),
+        Err(e) => {
+            tracing::error!(error = %e, "conversation store failed");
+            Err(Failure::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                ctx.request_id,
+                "a store is unavailable",
+            ))
+        }
+    }
+}
+
 /// Answers a held action: approve runs it, deny drops it. Token is single use, tied to the caller.
 pub async fn confirm(
     State(state): State<ChatState>,
@@ -462,23 +500,8 @@ pub async fn confirm(
     let ctx = RequestContext::new(tenant, req.user_id, state.request_budget)
         .with_conversation(req.conversation_id)
         .with_visibility(req.visibility);
-    if let Some(conversations) = &state.conversations {
-        match conversations.owns(&ctx).await {
-            Ok(true) => {}
-            Ok(false) => {
-                return Failure::new(StatusCode::NOT_FOUND, ctx.request_id, NO_SUCH_CONVERSATION)
-                    .into_response();
-            }
-            Err(e) => {
-                tracing::error!(error = %e, "conversation store failed");
-                return Failure::new(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    ctx.request_id,
-                    "a store is unavailable",
-                )
-                .into_response();
-            }
-        }
+    if let Err(refused) = check_owner(&state, &ctx).await {
+        return refused.into_response();
     }
 
     let claimed = match store.claim(&ctx, req.token, req.approve).await {
