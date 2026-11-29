@@ -13,8 +13,9 @@ pub async fn slot_context(base_url: &str, api_key: &SecretString) -> Result<u32,
     let client = reqwest::Client::builder()
         .timeout(TIMEOUT)
         .build()
-        .map_err(|e| e.to_string())?;
-    let mut request = client.get(format!("{root}/props"));
+        .map_err(|e| format!("building the HTTP client: {e}"))?;
+    let url = format!("{root}/props");
+    let mut request = client.get(&url);
     if !api_key.expose_secret().is_empty() {
         request = request.bearer_auth(api_key.expose_secret());
     }
@@ -22,12 +23,12 @@ pub async fn slot_context(base_url: &str, api_key: &SecretString) -> Result<u32,
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
-        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("GET {url}: {e}"))?
         .json()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| format!("reading {url} as JSON: {e}"))?;
     props["default_generation_settings"]["n_ctx"]
         .as_u64()
         .and_then(|n| u32::try_from(n).ok())
-        .ok_or_else(|| "the server reports no default_generation_settings.n_ctx".to_owned())
+        .ok_or_else(|| format!("{url} reports no default_generation_settings.n_ctx"))
 }

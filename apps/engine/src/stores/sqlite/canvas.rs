@@ -57,7 +57,10 @@ impl CanvasFeeds for SqliteCanvasFeeds {
         let nonce: Vec<u8> = row.try_get("nonce").map_err(database)?;
         let sealed: Vec<u8> = row.try_get("sealed").map_err(database)?;
         let Some(link) = self.seal.open(&nonce, &sealed) else {
-            tracing::warn!("a sealed Canvas feed link does not open; treated as not linked");
+            tracing::warn!(
+                user,
+                "a sealed Canvas feed link does not open; treated as not linked"
+            );
             return Ok(None);
         };
         Ok(Some(SecretString::from(link)))

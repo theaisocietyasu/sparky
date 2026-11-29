@@ -273,14 +273,17 @@ async fn open(
     config: StreamableHttpClientTransportConfig,
 ) -> Result<(Peer<RoleClient>, Vec<RemoteTool>), String> {
     let transport = StreamableHttpClientTransport::from_config(config);
-    let service = ().serve(transport).await.map_err(|e| e.to_string())?;
+    let service = ().serve(transport).await.map_err(|e| format!("opening the MCP session: {e}"))?;
     let peer = service.peer().clone();
     tokio::spawn(async move {
         if let Err(e) = service.waiting().await {
             tracing::warn!(error = %e, "mcp connection ended");
         }
     });
-    let remote = peer.list_all_tools().await.map_err(|e| e.to_string())?;
+    let remote = peer
+        .list_all_tools()
+        .await
+        .map_err(|e| format!("listing the MCP tools: {e}"))?;
     Ok((peer, remote))
 }
 
