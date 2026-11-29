@@ -9,12 +9,6 @@ export const EXPLORER = [
   "sparky.toml",
 ];
 
-/** The explorer with a new file listed under its folder. */
-export const withFile = (rows: string[], after: string, file: string) => {
-  const i = rows.indexOf(after);
-  return [...rows.slice(0, i + 1), file, ...rows.slice(i + 1)];
-};
-
 /** Where the first line of code sits on the stage, and the height of a line and width of a character. */
 const CODE = { x: 420, y: 178, line: 25, char: 9.6 };
 
