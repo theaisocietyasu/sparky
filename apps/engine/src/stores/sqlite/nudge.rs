@@ -190,7 +190,11 @@ impl NudgeStore for SqliteNudges {
             .filter_map(|row| {
                 let nonce: Vec<u8> = row.try_get("nonce").ok()?;
                 let sealed: Vec<u8> = row.try_get("sealed").ok()?;
-                self.seal.open(&nonce, &sealed)
+                let text = self.seal.open(&nonce, &sealed);
+                if text.is_none() {
+                    tracing::warn!(user = %who.user, "a sealed nudge does not open; left out of recent nudges");
+                }
+                text
             })
             .collect())
     }
