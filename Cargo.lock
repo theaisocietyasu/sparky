@@ -1627,7 +1627,6 @@ dependencies = [
  "reqwest 0.13.5",
  "rig-core",
  "rmcp",
- "schemars",
  "secrecy 0.10.3",
  "semver",
  "serde",

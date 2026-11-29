@@ -22,7 +22,6 @@ anyhow = "1"
 uuid = { version = "1", features = ["v4", "v5", "v7", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 url = { version = "2", features = ["serde"] }
-schemars = "1"
 secrecy = { version = "0.10", features = ["serde"] }
 
 # llm / agents
