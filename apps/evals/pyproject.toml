@@ -4,15 +4,15 @@ version = "0.1.0"
 description = "Engine evals with a baseline gate"
 requires-python = ">=3.12"
 dependencies = [
-    "pydantic>=2.14.1",
-    "pydantic-settings>=2.16.1",
-    "httpx>=0.28.1",
-    "typer>=0.27.3",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.3",
+    "httpx>=0.29.0",
+    "typer>=0.29.3",
     "rich>=15.0.0",
 ]
 
 [project.optional-dependencies]
-dev = ["ruff>=0.17.2", "pytest>=9.1.1"]
+dev = ["ruff>=0.17.6", "pytest>=9.2.0"]
 
 [project.scripts]
 eval = "evals.cli:app"
