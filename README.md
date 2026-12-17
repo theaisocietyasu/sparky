@@ -37,18 +37,6 @@ flowchart LR
 
 ## Evals
 
-Sparky's model is a fine-tuned Qwen3.5-9B (LoRA, 4-bit GGUF on llama.cpp). It passes the most eval checks of every setup we measured, and it is the fastest and cheapest per turn.
-
-| Setup | Dev checks passed | Held-out checks passed | Median turn | Cost per 1,000 turns |
-| --- | --- | --- | --- | --- |
-| As shipped, Qwen3.5 9B | 64.3% (62.5 to 67.0) | 66.1% (63.8 to 67.2) | 2.7 s | $2.49 |
-| Tuned, Qwen3.5 9B | 76.8% (73.2 to 81.2) | 81.0% (79.3 to 82.8) | 2.2 s | $1.90 |
-| Fine-tuned, Qwen3.5 9B | 87.5% (86.6 to 88.4) | 87.4% (86.2 to 87.9) | 1.5 s | $1.52 |
-| Tuned, Voyager Qwen3.5 27B | 78.3% (76.8 to 79.5) | 83.9% (82.8 to 84.5) | 4.3 s | $2.64 |
-| Tuned, Voyager Qwen3.5 397B | 81.0% (79.5 to 82.1) | 81.0% (79.3 to 82.8) | 9.3 s | $6.34 |
-
-Each cell is the mean of 3 runs, with the lowest and highest run in brackets. Nine eval cases share a prompt or a prompt template with the fine-tune's training questions; without them, the fine-tuned model passes 87.3% dev and 86.9% held-out, against 77.5% and 81.0% for the tuned 9B on the same node.
-
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/evals/eval-tradeoff-dark.svg">
   <img alt="Held-out pass rate vs. median latency per turn" src="docs/assets/evals/eval-tradeoff-light.svg">
