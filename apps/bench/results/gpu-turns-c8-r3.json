@@ -1,0 +1,17 @@
+{
+ "concurrency": 8,
+ "requests": 24,
+ "wall_s": 24.5350539048668,
+ "turns_per_s": 0.9781922669931177,
+ "answered": 24,
+ "outcomes": {
+  "200:answered": 24
+ },
+ "ms_p50": 6898.99212308228,
+ "ms_p95": 10559.281888185069,
+ "ms_p99": 17228.61637081951,
+ "ms_max": 17228.61637081951,
+ "rss_kb_before": 25448,
+ "rss_kb_peak": 25632,
+ "errors_sample": []
+}

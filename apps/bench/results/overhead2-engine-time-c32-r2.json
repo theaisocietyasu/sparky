@@ -1,0 +1,8 @@
+{
+ "turns": 2000,
+ "engine_ms_p50": 22,
+ "engine_ms_p95": 41,
+ "engine_ms_p99": 55,
+ "total_ms_p50": 36,
+ "model_calls_per_turn": 2.0
+}

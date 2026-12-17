@@ -1,0 +1,34 @@
+{
+ "concurrency": 64,
+ "requests": 256,
+ "wall_s": 112.45026350487024,
+ "turns_per_s": 2.276562028588867,
+ "answered": 112,
+ "outcomes": {
+  "200:answered": 112,
+  "503:error": 144
+ },
+ "ms_p50": 32096.131466329098,
+ "ms_p95": 35107.81578253955,
+ "ms_p99": 35264.7087899968,
+ "ms_max": 35264.884921722114,
+ "rss_kb_before": 17268,
+ "rss_kb_peak": 37504,
+ "errors_sample": [
+  {
+   "http": 503,
+   "status": "{\"request_id\":\"00000000-0000-0000-0000-000000000000\",\"error\":\"busy answering other questions; ask again in a minute\",\"st",
+   "ms": 20002.649852074683
+  },
+  {
+   "http": 503,
+   "status": "{\"request_id\":\"00000000-0000-0000-0000-000000000000\",\"error\":\"busy answering other questions; ask again in a minute\",\"st",
+   "ms": 20004.23958618194
+  },
+  {
+   "http": 503,
+   "status": "{\"request_id\":\"00000000-0000-0000-0000-000000000000\",\"error\":\"busy answering other questions; ask again in a minute\",\"st",
+   "ms": 20002.949906513095
+  }
+ ]
+}

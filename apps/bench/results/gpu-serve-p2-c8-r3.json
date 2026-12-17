@@ -1,0 +1,17 @@
+{
+ "concurrency": 8,
+ "requests": 24,
+ "ok": 24,
+ "errors": 0,
+ "error_samples": [],
+ "prompt_chars": 8000,
+ "gen_tokens": 256,
+ "mean_prompt_tokens": 1954.9583333333333,
+ "wall_s": 26.996781236026436,
+ "ttft_ms_p50": 6956.958628958091,
+ "ttft_ms_p95": 6987.819597125053,
+ "total_ms_p50": 8999.08590503037,
+ "total_ms_p95": 9049.593107076362,
+ "decode_tps_per_request_p50": 124.67527334934402,
+ "output_tps_aggregate": 227.5826864797129
+}
