@@ -1,160 +1,162 @@
 # Deploy
 
+```mermaid
+flowchart LR
+    subgraph local ["local / compose"]
+        E1["engine"] --> SB["sandboxd"]
+        D1["discord"] --> E1
+        M1["chat + embed<br/>profile model"]
+    end
+    subgraph pod ["RunPod pod (supervisord)"]
+        E2["engine<br/>wasm sandbox"]
+        D2["discord"]
+        M2["chat + embed"]
+    end
+    W["web on Vercel"] -->|"/api/engine"| E2
+    E1 & E2 --> P["Platform"]
+```
+
 ## Local
 
 ```bash
 just bootstrap     # .env, git hooks, deps
-just engine        # then in separate shells: just discord, just web
-just up            # the compose stack, built locally
+just engine        # then in other shells: just discord, just web
+just up            # compose stack, built locally
+just model         # chat and embed models (profile model)
 ```
 
-The engine needs a running Platform: set `SPARKY_PLATFORM__URL`, `SPARKY_PLATFORM__TOKEN`, and `SPARKY_PLATFORM__MCP_URL` in `.env`. `just up` starts engine, discord and `sandboxd`. `engine` and `discord` share one image (`rust.Dockerfile`) with different entrypoints. `just model` starts the chat and embed models (profile `model`).
+Set `SPARKY_PLATFORM__URL`, `SPARKY_PLATFORM__TOKEN` and `SPARKY_PLATFORM__MCP_URL` in `.env`. `engine` and `discord` share one image (`rust.Dockerfile`).
 
-## Production
+## Production (compose)
 
 ```bash
 git clone https://github.com/theaisocietyasu/sparky.git && cd sparky
-cp .env.example .env               # secrets and per-machine URLs; SPARKY_APP__ENV=production
+cp .env.example .env               # secrets; SPARKY_APP__ENV=production
 SPARKY_IMAGE_TAG=main just prod-up # pulls ghcr.io images
 just prod-logs engine
 ```
 
-`deploy/compose.prod.yml` overrides `compose.yml` with prebuilt images and no host ports except engine `:8080`. Phoenix, Prometheus, and Grafana are reachable only over a tunnel. Put a reverse proxy with TLS in front of the engine. Settings live in the committed `sparky.toml`.
+- `compose.prod.yml` exposes only engine `:8080`. Put TLS in front of it.
+- Phoenix, Prometheus and Grafana are tunnel-only.
 
 ## RunPod
 
-`deploy/docker/runpod.Dockerfile` builds `ghcr.io/theaisocietyasu/sparkyai-runpod`: all of Sparky in one GPU pod. A RunPod pod cannot start containers, so supervisord (`deploy/runpod/supervisord.conf`) runs chat and embed `llama-server`, the engine, and the bot as processes. Knowledge search and live queries live on Platform; conversations, memories and confirmations are in the engine SQLite file on the volume. It differs from compose in two ways:
+`ghcr.io/theaisocietyasu/sparkyai-runpod` runs all of Sparky in one pod. Pods cannot start containers, so supervisord (`deploy/runpod/supervisord.conf`) runs the processes and `run_sandbox` runs as WebAssembly.
 
-- `run_sandbox` runs as WebAssembly inside the engine (`SPARKY_SANDBOX__RUNTIME=wasm`, no network). The image carries the packages in `deploy/wasm/packages.txt`; compiled modules and student folders live in `/workspace/sandbox`. See [The sandbox](#the-sandbox).
-- Phoenix runs only with `SPARKY_RUN_PHOENIX=true`. Expose `6006/http` too. It signs in with `admin@localhost` and `admin` and asks for a new password at once, so sign in right after the first start. Its database and keys are in `/workspace/phoenix`, traces are kept `SPARKY_PHOENIX_RETENTION_DAYS` days (30), and the engine and the bot export to it with its admin key. The admin trace list links each request to its page there.
+| `SPARKY_POD_ROLE` | Runs | Needs |
+|---|---|---|
+| unset | models, engine, bot | GPU, CUDA 12.8+ |
+| `models` | chat `:8000` and embed `:8001` only | GPU, `SPARKY_MODELS_API_KEY` |
+| `apps` | engine and bot only | CPU, `SPARKY_MODEL__BASE_URL` to an OpenAI-compatible API (e.g. ASU Voyager `https://openai.rc.asu.edu/v1`) |
 
-Create the pod with the image, a volume at `/workspace` (the model cache), a host CUDA version of at least 12.8, and these environment variables: `SPARKY_DISCORD__TOKEN`, `SPARKY_DISCORD__GUILD_ID`, `SPARKY_ENGINE__SERVICE_TOKEN`, `SPARKY_PLATFORM__URL`, `SPARKY_PLATFORM__TOKEN`, `SPARKY_PLATFORM__MCP_URL`, `SPARKY_MEMORY__KEY`, `SPARKY_APP__ENV=production`, and `HF_TOKEN` (a read token; community hosts share an IP that the Hugging Face Hub rate-limits without one). Every service listens on `127.0.0.1`; the pod exposes no port. The first boot downloads the GGUFs into `/workspace/models`. The scopes the Platform token needs are listed in the `[platform]` section of `sparky.toml`.
+Pod env: `SPARKY_DISCORD__TOKEN`, `SPARKY_DISCORD__GUILD_ID`, `SPARKY_ENGINE__SERVICE_TOKEN`, `SPARKY_PLATFORM__URL`, `SPARKY_PLATFORM__TOKEN`, `SPARKY_PLATFORM__MCP_URL`, `SPARKY_MEMORY__KEY`, `SPARKY_APP__ENV=production`, `HF_TOKEN` (read token, avoids Hub rate limits). Mount a volume at `/workspace`.
 
-`SPARKY_MODELS_API_KEY` makes both model servers listen on every interface and require that key. Expose `8000/http` (chat) and `8001/http` (embed) on the pod to let other apps use them: Platform's `EMBEDDINGS_URL` for indexing and search, and Hermes or another agent for chat. The engine uses the same key.
-
-### Models only
-
-With `SPARKY_POD_ROLE=models` the pod runs only the two model servers, and `SPARKY_MODELS_API_KEY` is required. Use it on a GPU pod when the engine and the bot run elsewhere, for example on the Platform pod, which runs them against any OpenAI-compatible API. Point that engine at `https://<pod>-8000.proxy.runpod.net/v1` with the same key, and Platform's embeddings at `https://<pod>-8001.proxy.runpod.net/v1`.
-
-### Apps only
-
-With `SPARKY_POD_ROLE=apps` the pod runs only the engine and the bot, so it fits a CPU pod. Set `SPARKY_MODEL__BASE_URL`, `SPARKY_MODEL__API_KEY` and `SPARKY_MODEL__NAME` to an OpenAI-compatible API whose model calls tools, for example ASU's `https://openai.rc.asu.edu/v1` (keys and models on the Voyager portal, LLM Access tab). The pod refuses to start when `SPARKY_MODEL__BASE_URL` is unset or points at `127.0.0.1`.
+- Every service listens on `127.0.0.1`. With `SPARKY_MODELS_API_KEY` the model servers listen on all interfaces and need that key.
+- Phoenix runs with `SPARKY_RUN_PHOENIX=true` on `6006/http`. First sign-in is `admin@localhost` / `admin`, change it right away. Retention is `SPARKY_PHOENIX_RETENTION_DAYS` (30).
+- Qwen3-4B Q4_K_M (16k context) plus Qwen3-Embedding-0.6B Q8_0 take about 5.8 GB VRAM. Trust `nvidia-smi`, not the console reading.
 
 ### Live pod
 
-Sparky runs on one CPU pod in apps role: the engine and the bot, with ASU Voyager as the model API and Phoenix on `6006/http`. The engine store and Phoenix data sit on a network volume at `/workspace`. The pod holds a Discord gateway connection, so it runs whether or not anyone talks to the bot, and billing stops only when the pod is stopped or terminated.
-
-For a GPU pod, pick a host CUDA of 12.8 or newer with enough VRAM for both GGUFs. Qwen3-4B Q4_K_M chat (16384 context) and Qwen3-Embedding-0.6B Q8_0 together take about 5.8 GB. `nvidia-smi` gives the real memory use; the console reading is not reliable.
+One CPU pod in `apps` role, ASU Voyager as the model, Phoenix on `6006/http`, data on a network volume at `/workspace`. It bills until stopped.
 
 ### Operating the pod
 
 | Task | How |
 |---|---|
-| Deploy a change | Merge to `main`; CD publishes `sparkyai-runpod:<sha>` when its inputs change. Set the pod image to that tag. Changing the image restarts the pod. |
-| Change a secret | Edit the pod environment in the RunPod console. The pod restarts with the new values. |
-| Read logs | Pod logs in the console. Every service writes to the container log; supervisord prefixes its own state changes. |
-| Restart | Restart the pod. `start.sh` reruns and supervisord starts every service. |
-| Run a one-off command | Set the container start command to `bash -c "<command>; exec /usr/local/bin/sparky-start"`, restart, read the output at the top of the logs, then clear the start command. The pod has no SSH key registered, so this is the way in. |
-| Check the GPU | Run `nvidia-smi`. The console GPU memory reading is not reliable. |
-
-State on the pod is the GGUF cache under `/workspace/models` and the engine store under `/workspace/sparky`: `sparky.db` and a daily copy in `backups/` (the newest 7 are kept). The index lives on Platform. If the host fails, create a new pod as above, copy the newest backup to `/workspace/sparky/sparky.db`, and start it; the first boot downloads the models again.
+| Deploy | Merge to `main`. CD publishes `sparkyai-runpod:<sha>`. Set the pod image to it (restarts the pod). |
+| Change a secret | Edit the pod env in the console. |
+| Logs | Pod logs in the console. |
+| Restart | Restart the pod. |
+| One-off command | Start command `bash -c "<command>; exec /usr/local/bin/sparky-start"`, restart, read logs, clear it. No SSH. |
 
 ### The engine store
 
-The engine keeps conversations, memories and pending confirmations in one SQLite file (`[store]` in `sparky.toml`). Only the engine opens it. `SPARKY_MEMORY__KEY` seals sensitive memories; without the same key they do not open, so keep it with the other pod secrets.
-
 | | compose | RunPod pod |
 |---|---|---|
-| File | `/data/sparky.db` on the `enginedata` volume | `$SPARKY_DATA_DIR/sparky/sparky.db` |
-| Backups | `/data/backups` | `$SPARKY_DATA_DIR/sparky/backups` |
+| File | `/data/sparky.db` on `enginedata` | `$SPARKY_DATA_DIR/sparky/sparky.db` |
+| Backups | `/data/backups` | `$SPARKY_DATA_DIR/sparky/backups` (newest 7) |
 
-To restore: stop the engine, copy a backup over the file (remove `sparky.db-wal` and `sparky.db-shm` beside it), and start the engine.
+- Keep `SPARKY_MEMORY__KEY` with the other secrets. Sealed memories do not open without it.
+- Restore: stop the engine, copy a backup over the file, delete `sparky.db-wal` and `sparky.db-shm`, start.
+- New host: create a pod, copy the newest backup in, start. Models download again.
 
 ### Troubleshooting
 
-Start with the pod logs. Search for `exited:`, `gave up` and `FATAL` to find the failing program; supervisord names it (`chat`, `embed`, `engine`, `discord`), and the lines just before carry its own error.
+Search pod logs for `exited:`, `gave up` and `FATAL`. supervisord names the program.
 
-| Symptom in the logs or Discord | Cause | Fix |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Bot shows offline; `discord` exits at boot | Bad or rotated `SPARKY_DISCORD__TOKEN`, or wrong `SPARKY_DISCORD__GUILD_ID` | Correct the pod env. A healthy start logs `connected` with the guild id, then `commands registered`. |
-| Bot is online but never answers | `chat` or `embed` is not running | Find their exit reason below. The engine logs `could not read the chat server context` once at boot while the models load; that alone is harmless. |
-| `chat`/`embed` exit 127, `libllama-server-impl.so: cannot open shared object file` | `/app` is not on the library path | Use an image built after PR #62, or add `LD_LIBRARY_PATH=/app` to the pod env. |
-| `chat`/`embed` log `GET failed (429)` from the Hub | No `HF_TOKEN`; the community host shares a rate-limited IP | Set `HF_TOKEN` to a read token. Downloads land in `/workspace/models` and are reused after that. |
-| `chat`/`embed` log `out of memory` or a CUDA allocation error | The models do not fit in 8 GB | Lower `SPARKY_CHAT_CTX`, pick a smaller GGUF, or move to a larger GPU (see Live pod). |
-| Answers are very slow; `nvidia-smi` shows no `llama-server` processes | The models run on the CPU | Recreate the pod with a host CUDA of 12.8 or newer. |
-| `engine` exits status 1 at boot | `Config::validate` rejected the configuration, or Platform is unreachable | The line before the exit names the field or the failed Platform call. Fix the pod env or `sparky.toml` and ship a new image. |
-| Pod is gone, or the console says the machine is unavailable | The community host left | Create a new pod (see Operating the pod). |
-| Pod stuck pulling the image, or `unauthorized` | The GHCR package is private, or the tag does not exist | Make `sparkyai-runpod` public in the GitHub package settings; check the tag in the CD run. |
-| CD `image (runpod)` job fails | A build input moved upstream (the llama.cpp server image, for example) | Read the failing step in the Actions log and pin or replace that input in `runpod.Dockerfile`. |
+| Bot offline, `discord` exits | bad token or guild id | Fix pod env. Healthy start logs `connected`, then `commands registered`. |
+| Bot online, never answers | `chat` or `embed` down | See below. One `could not read the chat server context` at boot is harmless. |
+| exit 127, `libllama-server-impl.so` missing | `/app` not on library path | Image after PR #62, or `LD_LIBRARY_PATH=/app`. |
+| `GET failed (429)` from the Hub | no `HF_TOKEN` | Set `HF_TOKEN`. |
+| `out of memory` or CUDA alloc error | models too big | Lower `SPARKY_CHAT_CTX`, smaller GGUF, or bigger GPU. |
+| Very slow, no `llama-server` in `nvidia-smi` | running on CPU | Recreate with CUDA 12.8+. |
+| `engine` exits 1 at boot | bad config or Platform down | The line before names the field or call. |
+| Pod gone | community host left | Create a new pod. |
+| Image pull `unauthorized` | private package or bad tag | Make `sparkyai-runpod` public, check the CD tag. |
+| CD `image (runpod)` fails | an upstream input moved | Pin or replace it in `runpod.Dockerfile`. |
 
-These lines appear on every healthy boot and need no action: the llama.cpp `control-looking token` warning and `phoenix url is unset`.
+Harmless on every boot: llama.cpp `control-looking token` warning, `phoenix url is unset`.
 
 ## Models
 
-Two `llama-server` containers: chat `:8000` and embeddings `:8001`. `just model` uses the CUDA image and reserves an NVIDIA device, so it needs a GPU and the container toolkit. Without one:
+`llama-server` chat `:8000` and embed `:8001`. Details in [inference/README.md](inference/README.md).
 
-- `just model-cpu` applies `deploy/compose.cpu.yml`: the plain image, no device reservation, the same GGUFs on the processor. Set `SPARKY_CHAT_NGL=0` and `SPARKY_EMBED_NGL=0`.
-- Or point `SPARKY_MODEL__BASE_URL` at any OpenAI-compatible endpoint, with its API key.
-
-Details: `deploy/inference/README.md`.
+- `just model` needs an NVIDIA GPU and the container toolkit.
+- `just model-cpu` runs the same GGUFs on CPU. Set `SPARKY_CHAT_NGL=0` and `SPARKY_EMBED_NGL=0`.
+- Or set `SPARKY_MODEL__BASE_URL` to any OpenAI-compatible API.
 
 ## Web
 
-`apps/web` builds to static files (`npm run build` to `apps/web/dist`). Deploy to Vercel (root directory `apps/web`) or any static host. It is not part of a Docker image.
+`apps/web` is a static build, deployed on Vercel (root `apps/web`). `api/engine.ts` forwards `/api/engine/*` to the engine so the session cookie is first-party.
 
-The `/chat`, `/memories` and `/admin` pages call the engine from the browser. On Vercel the site serves the engine under its own origin: `api/engine.ts` is an edge function that forwards `/api/engine/*` to `ENGINE_URL` and streams the answer back, so the session cookie is first-party and browsers that block third-party cookies still sign in. Without `VITE_ENGINE_URL` the pages say the chat is not set up.
-
-Set up, once:
-
-1. Discord application (the bot's): under OAuth2, add the redirect `https://<site>/api/engine/web/callback`, and copy the client id and secret.
-2. Engine `.env` on the pod: `SPARKY_WEB__ENABLED=true`, `SPARKY_WEB__DISCORD_CLIENT_ID`, `SPARKY_WEB__DISCORD_CLIENT_SECRET`, `SPARKY_WEB__SESSION_KEY` (generate with `openssl rand -base64 32`), `SPARKY_WEB__PUBLIC_URL=https://<site>/api/engine`, `SPARKY_WEB__SITE_URL=https://<site>`, and `SPARKY_HTTP__CORS_ORIGINS='["https://<site>"]'`. Restart the engine.
-3. Vercel project (root directory `apps/web`): `VITE_ENGINE_URL=/api/engine` and `ENGINE_URL=<engine https origin>` (on RunPod, the pod's proxy URL for the engine port). Redeploy, since `VITE_ENGINE_URL` is read at build time.
-4. Check: open `https://<site>/chat`, sign in, and send a message. A moderator (Manage Server) also sees the Admin link.
-
-A cookie counts when the request `Origin` is the site, or, with no `Origin`, when the browser marks it `Sec-Fetch-Site: same-origin`. A host without the proxy can set `VITE_ENGINE_URL` to the engine origin and `SPARKY_WEB__PUBLIC_URL` to it instead; the cookie is then third-party and some browsers drop it. `apps/web/vercel.json` sends `/api/engine/*` to the function and every other path without a file extension to `index.html`.
+1. Discord app, OAuth2: add redirect `https://<site>/api/engine/web/callback`. Copy client id and secret.
+2. Engine env: `SPARKY_WEB__ENABLED=true`, `SPARKY_WEB__DISCORD_CLIENT_ID`, `SPARKY_WEB__DISCORD_CLIENT_SECRET`, `SPARKY_WEB__SESSION_KEY` (`openssl rand -base64 32`), `SPARKY_WEB__PUBLIC_URL=https://<site>/api/engine`, `SPARKY_WEB__SITE_URL=https://<site>`, `SPARKY_HTTP__CORS_ORIGINS='["https://<site>"]'`. Restart.
+3. Vercel env: `VITE_ENGINE_URL=/api/engine`, `ENGINE_URL=<engine https origin>`. Redeploy (`VITE_*` is build time).
+4. Open `https://<site>/chat`, sign in, send a message. Moderators also see Admin.
 
 ## The sandbox
 
-By default `run_sandbox` runs each command in a container. Compose provides `sandboxd`, a `docker:27-dind` daemon with no host port; the engine reaches it over `DOCKER_HOST=tcp://sandboxd:2375`, and the engine image carries only the client. On a developer host running `just engine`, the local `docker` serves.
+| Runtime | Where | How |
+|---|---|---|
+| docker (default) | compose `sandboxd` (`docker:27-dind`) or local docker | `ghcr.io/theaisocietyasu/sparkyai-sandbox`, read-only root, non-root, `noexec` workspace |
+| wasm | RunPod | bash, python3 (stdlib), grep, sed, rg, coreutils; no network |
 
-Commands run in `ghcr.io/theaisocietyasu/sparkyai-sandbox` (`deploy/docker/sandbox.Dockerfile`) with a read-only root, dropped capabilities, a non-root user, and a `noexec` workspace, so `python3 script.py` runs but `./script` does not. With `sandbox.egress` off a container has no network; with it on, it reaches public HTTP and HTTPS only through `sparkyai-sandbox-proxy` (`deploy/sandbox/squid.conf`). `just sandbox-images` builds both images locally; `just sandbox-down` removes the containers the engine started.
-
-The runtime is probed at boot. `sandbox.required = true` refuses to start without one; `false` leaves `run_sandbox` unregistered.
-
-With `sandbox.runtime = "wasm"`, as on the RunPod pod, no container runtime is needed. The engine runs bash, python3 (standard library only), grep, sed, rg and the coreutils as WebAssembly in a child of itself, with no network and one kept folder per student. `deploy/wasm/fetch.sh deploy/wasm/packages.txt <folder>` downloads the pinned packages and checks each sha256; point `sandbox.wasm_packages` at that folder. The first run compiles them (about a minute); later runs take about a second.
+- Egress on: public HTTP and HTTPS only, through `sparkyai-sandbox-proxy` (`deploy/sandbox/squid.conf`).
+- `just sandbox-images` builds both images. `just sandbox-down` removes the containers.
+- `sandbox.required = true` refuses to boot without a runtime.
+- Wasm packages: `deploy/wasm/fetch.sh deploy/wasm/packages.txt <folder>`, then point `sandbox.wasm_packages` at it. First run compiles for about a minute.
 
 ## Images
 
-On push to `main`, CD builds and pushes `ghcr.io/theaisocietyasu/sparkyai-rust`, `sparkyai-sandbox`, `sparkyai-sandbox-proxy` and `sparkyai-runpod`, tagged `<sha>` and `main`, only for images whose inputs changed (`workflow_dispatch` rebuilds all).
+On push to `main`, CD builds only changed images, tagged `<sha>` and `main`: `sparkyai-rust`, `sparkyai-sandbox`, `sparkyai-sandbox-proxy`, `sparkyai-runpod`. `workflow_dispatch` rebuilds all.
 
 ## Observability
 
-- Traces, LLM generations, product events: self-hosted Phoenix, below. Every app exports OpenTelemetry to `SPARKY_TELEMETRY__PHOENIX_URL` (compose sets it from `SPARKY_PHOENIX_URL`); an empty URL disables export. Spans land in the project named by `telemetry.project_name`. A Discord conversation is one `session.id`, and each product event is its own span.
-- Logs: pretty in development, JSON to stdout otherwise. The developer console also writes `.sparky/logs/`; deployed logs stay with the platform log driver.
-- Metrics: `just metrics` starts Prometheus (:9090) and Grafana (:3000, dashboard **SparkyAI inference**), both on loopback. They scrape `llama-server` (`chat` and `embed` run with `--metrics`). On a GPU host `just gpu-metrics` adds utilisation, VRAM and temperature panels; the exporter runs under the nvidia container runtime with the `utility` driver capability.
-
-Phoenix holds one `llm` span per model call (full prompt, full reply, token counts, latency) inside a trace tree per conversation; [loupe](https://github.com/ashworks1706/loupe) reads these spans for fine-tuning. Prometheus holds server-side time series: throughput, queue depth, batching.
-
-### Phoenix
-
-```bash
-just phoenix       # trace UI on http://localhost:6006, loopback
+```mermaid
+flowchart LR
+    A["engine, discord"] -->|"OTLP"| PX["Phoenix :6006<br/>llm spans, events"]
+    L["llama-server --metrics"] --> PR["Prometheus :9090"]
+    PR --> G["Grafana :3000"]
+    PX --> LO["loupe (fine-tuning)"]
 ```
 
-One container, `arizephoenix/phoenix:version-20.11.0`, data in the `phoenixdata` volume, UI and OTLP endpoint on one port. Export is off until `SPARKY_TELEMETRY__PHOENIX_URL=http://localhost:6006` is in `.env`. For the compose apps set `SPARKY_PHOENIX_URL=http://phoenix:6006`. Phoenix has no authentication by default and holds full prompts and replies, so in production it has no host port. When it does authenticate, set `SPARKY_TELEMETRY__PHOENIX_API_KEY`; every app sends it as a bearer token, and so does `loupe data export` in [loupe](https://github.com/ashworks1706/loupe), which reads `llm` spans through `GET /v1/projects/<project>/spans`.
+- `just phoenix` starts Phoenix on loopback. Set `SPARKY_TELEMETRY__PHOENIX_URL=http://localhost:6006` (compose apps: `SPARKY_PHOENIX_URL=http://phoenix:6006`). Empty disables export.
+- Phoenix holds full prompts and has no auth by default. No host port in production. Set `SPARKY_TELEMETRY__PHOENIX_API_KEY` when it authenticates.
+- `just metrics` starts Prometheus and Grafana on loopback. `just gpu-metrics` adds GPU panels.
+- Grafana password: `SPARKY_GRAFANA_PASSWORD` (default `admin`). Change it before exposing.
 
 ### Reading the dashboard
 
 | Panel | Metric | Reads as |
 |---|---|---|
-| Generation throughput | `rate(llamacpp:tokens_predicted_total[1m])` | tokens per wall-clock second, all requests combined |
-| Prompt throughput | `llamacpp:prompt_tokens_total`, `..._cached_total` | prompt tokens evaluated vs. reused from cache |
-| Queue | `llamacpp:requests_processing`, `..._deferred` | deferred above zero means requests are waiting for a slot |
-| Batching efficiency | `llamacpp:n_busy_slots_per_decode` | near 1 with a non-empty queue means `--parallel` is too low |
-| Prompt cache hit rate | cached / (cached + new) | a stable system prompt keeps this high |
-| Server-reported speed | `llamacpp:predicted_tokens_seconds`, `..._prompt_tokens_seconds` | llama-server's own running average, independent of load |
-| Context ceiling | `llamacpp:n_tokens_max` | the largest context one slot accepts |
+| Generation throughput | `rate(llamacpp:tokens_predicted_total[1m])` | tokens per second, all requests |
+| Prompt throughput | `llamacpp:prompt_tokens_total`, `..._cached_total` | evaluated vs. cached |
+| Queue | `llamacpp:requests_processing`, `..._deferred` | deferred > 0 means waiting for a slot |
+| Batching efficiency | `llamacpp:n_busy_slots_per_decode` | near 1 with a queue means raise `--parallel` |
+| Prompt cache hit rate | cached / (cached + new) | stays high with a stable system prompt |
+| Server-reported speed | `llamacpp:predicted_tokens_seconds` | llama-server's running average |
+| Context ceiling | `llamacpp:n_tokens_max` | largest context one slot takes |
 
-Both servers start with two slots (`SPARKY_CHAT_PARALLEL`, `SPARKY_EMBED_PARALLEL`). Each slot takes a `--ctx-size / N` share of the context window, so raise both together.
-
-Grafana's admin password comes from `SPARKY_GRAFANA_PASSWORD` (compose default `admin`). Both ports bind to `127.0.0.1`; set a real password before exposing either.
+Both servers start with two slots (`SPARKY_CHAT_PARALLEL`, `SPARKY_EMBED_PARALLEL`). Each slot gets `--ctx-size / N`, so raise both together.

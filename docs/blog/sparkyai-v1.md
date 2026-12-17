@@ -104,5 +104,5 @@ SparkyAI’s retrieval design draws from literature on inner-product search, app
 
 If you are interested in the next iterations of these ideas, see:
 
-- [Kaelum](https://github.com/ashworks1706/kaelum) — exploring efficient, verifiable agent reasoning and routing.
-- [Piramid](https://github.com/ashworks1706/piramid) — efforts focused on RAG latency issues for larger-scale applications.
+- [Kaelum](https://github.com/ashworks1706/kaelum): exploring efficient, verifiable agent reasoning and routing.
+- [Piramid](https://github.com/ashworks1706/piramid): efforts focused on RAG latency issues for larger-scale applications.

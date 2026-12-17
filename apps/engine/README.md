@@ -43,16 +43,27 @@ src/wiring/     builds every adapter from config and composes them; the boot che
 
 ## The loop
 
-`Agent::run` in `runtime/harness/agent/`. History and memory are loaded once before the first step; nothing is retrieved until the model calls a tool. A step calls the model, passes the response through the guardrail, authorizes the requested tool calls against `Policy`, runs the allowed ones, and continues. It stops on an answer, a confirmation, `agent.max_steps`, the request deadline, or cancellation.
+```mermaid
+flowchart LR
+    L["load history and memory"] --> M["model call"]
+    M --> G["guardrail"]
+    G -->|tool calls| P["Policy"]
+    P -->|allow| R["run tools"]
+    R --> M
+    P -->|confirm| H(["held for approval"])
+    G -->|answer| A(["answer"])
+```
 
-Tools are `search` (described and run by Platform), `read_page`, `calculate`, `search_chats`, `remember`, `forget_memory`, `remind`, `cancel_reminder`, `settings`, `disconnect`, `upcoming`, `canvas_deadlines`, `run_sandbox`, `search_papers`, `wikipedia_lookup`, the Platform MCP tools, and any configured MCP servers. Each declares a `RiskClass`; anything at `policy.confirm_from` or above waits for the caller to approve.
+`Agent::run` in `runtime/harness/agent/`. Stops on an answer, a confirmation, `agent.max_steps`, the deadline, or cancel.
+
+Tools: `search` (from Platform), `read_page`, `calculate`, `search_chats`, `remember`, `forget_memory`, `remind`, `cancel_reminder`, `settings`, `disconnect`, `upcoming`, `canvas_deadlines`, `run_sandbox`, `search_papers`, `wikipedia_lookup`, Platform MCP tools, and configured MCP servers. Each has a `RiskClass`.
 
 ## Nudges
 
-`runtime/nudge/` runs every `nudges.tick_secs`. For each student active in the last `nudges.active_days` it reads their dated items and memories, then sends what is due: morning brief, due soon, start early, new Canvas item, after-deadline check-in, exam week, follow-up, Sunday plan, Friday wins, first-weeks tips, and from a background agent with read-only tools, event matches, internships and hackathons, the academic calendar and late study spots. Quiet hours, a daily cap, per-kind toggles and thumbs on each nudge limit them. Nudges and reminders go out as notifications: the bot DMs them, and each one is also a Sparky message in the student's home chat (`GET /web/home`), where the student can reply or start a thread off it. A new student's home opens with `home.welcome`, and a new topic asked in home is answered in a thread off the question (`[home]`).
-
-Details: Request lifecycle, Agent loop, Capabilities, and Search in [docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md).
+`runtime/nudge/` checks active students every `nudges.tick_secs` and sends what is due as a notification. The bot DMs it and it lands in the student's home chat. Kinds and limits are in [ARCHITECTURE.md](../../docs/ARCHITECTURE.md#nudges).
 
 ## Configuration
 
-`sparky.toml` sections `agent`, `prompt`, `model`, `policy`, `tools`, `sandbox`, `guardrail`, `compaction`, `query`, `mcp`, `canvas`, `web`, `home`, `admin`, `upcoming`, `reminders`, `nudges`, `chat_search`, `calculate`, `read_page`, `papers`, `wikipedia`, `trace`, `telemetry`, `analytics`, `http`, `platform`, `store`, and `memory`. `.env` holds only secrets and per-machine URLs, including the required `SPARKY_PLATFORM__URL` and `SPARKY_PLATFORM__TOKEN`. `Config::validate` rejects a bad combination at boot. `wiring/` adds the checks that need a live dependency: the prompt against one model slot, the capabilities against their budget, the search tool Platform offers the token, and the container runtime or WebAssembly packages behind `run_sandbox`.
+- `sparky.toml` holds every setting. `.env` holds secrets and URLs, including `SPARKY_PLATFORM__URL` and `SPARKY_PLATFORM__TOKEN`.
+- `Config::validate` rejects bad combinations at boot.
+- `wiring/` adds live checks: prompt fits one model slot, capabilities fit their budget, Platform offers `search`, the sandbox runtime exists.
