@@ -67,3 +67,41 @@ pub(super) fn fits_the_prompt(
     }
     Ok(())
 }
+
+/// Fails boot if the sections every private prompt carries leave no room for history and a tool
+/// result. Measured with every rule section and tool, which is the largest a prompt gets.
+pub(super) fn fits_the_sections(
+    cfg: &Config,
+    system_prompt: &str,
+    capabilities: &str,
+    tools: &ToolSet,
+) -> anyhow::Result<()> {
+    let cpt = cfg.agent.chars_per_token;
+    let p = &cfg.prompt;
+    let system = [
+        system_prompt,
+        &p.role_line,
+        &p.memory_rules,
+        &p.discovery_rules,
+        &p.proactive_rules,
+        &p.onboarding_rules,
+        &p.widget_rules,
+        &p.date_line,
+    ]
+    .join("\n\n");
+    let capabilities = format!("{}\n{capabilities}", p.capabilities_header);
+    let measured = [
+        ("system prompt and rules", estimate(&system, cpt)),
+        ("capabilities", estimate(&capabilities, cpt)),
+        ("tool schemas", tools.estimated_tokens(cpt)),
+    ];
+    let room = cfg.agent.turn_room(&measured).map_err(anyhow::Error::msg)?;
+    tracing::info!(
+        system = measured[0].1,
+        capabilities = measured[1].1,
+        schemas = measured[2].1,
+        turn_room = room,
+        "prompt budget checked"
+    );
+    Ok(())
+}
