@@ -186,3 +186,30 @@ def test_run_rejects_an_unknown_suite_name():
     result = CliRunner().invoke(app, ["run", "--suite", "groundng"])
     assert result.exit_code == 2
     assert "groundng" in result.output
+
+
+def test_an_engine_error_fails_the_case_and_the_run_goes_on(monkeypatch, tmp_path):
+    from evals import runner
+    from evals.core.types import EngineError, EvalReport
+
+    cases = [
+        EvalCase(id="broken", suites=["voice", "refusal"], question="q"),
+        EvalCase(id="fine", suites=["voice"], question="q"),
+    ]
+
+    def fake(case, engine_url=None):
+        if case.id == "broken":
+            raise EngineError("engine returned 502: the model is unavailable")
+        return [_turn(text="hello")]
+
+    monkeypatch.setattr(runner, "load_cases", lambda: cases)
+    monkeypatch.setattr(runner, "run_case", fake)
+    out = tmp_path / "report.json"
+    result = CliRunner().invoke(app, ["run", "--out", str(out)])
+    assert result.exit_code == 0, result.output
+    report = EvalReport.model_validate_json(out.read_text())
+    broken = [r for r in report.results if r.case_id == "broken"]
+    assert {r.suite for r in broken} == {"voice", "refusal"}
+    assert not any(r.score.passed for r in broken)
+    assert "502" in broken[0].score.detail
+    assert [r.score.passed for r in report.results if r.case_id == "fine"] == [True]

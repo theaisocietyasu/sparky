@@ -106,3 +106,7 @@ class EvalReport(BaseModel):
 
 class RunnerError(RuntimeError):
     """A case could not be run: no cases, engine unreachable, or no trace for the request."""
+
+
+class EngineError(RunnerError):
+    """The engine answered a case with an error status. The case fails; the run goes on."""

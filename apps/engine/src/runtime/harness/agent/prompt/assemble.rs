@@ -109,16 +109,20 @@ pub fn assemble(ctx: &RequestContext, s: &Sections<'_>, budget: Budget) -> Assem
     } else {
         estimate(s.input, cpt)
     };
+    // History is fitted before this turn's tool results, so a long result is cut rather than
+    // the conversation so far. The boot check makes sure both have room.
+    let history_room = budget
+        .history
+        .min(budget.total.saturating_sub(used + reply_cost + input_only));
+    let (history, spent) = history_within(s.history, history_room, cpt);
+    used += spent;
+    messages.extend(history);
+
     let turn_room = budget.total.saturating_sub(used + reply_cost + input_only);
     let turn = fit_turn(s.turn, turn_room, cpt, s.templates.result_cut_line);
     let turn_cost: usize = turn.iter().map(|m| m.estimated_tokens(cpt)).sum();
 
     let input_cost = input_only + turn_cost + reply_cost;
-
-    let remaining_total = budget.total.saturating_sub(used + input_cost);
-    let (history, spent) = history_within(s.history, budget.history.min(remaining_total), cpt);
-    used += spent;
-    messages.extend(history);
 
     if let Some(block) = reply {
         messages.push(Message::system(block));

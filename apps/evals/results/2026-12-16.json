@@ -1,0 +1,277 @@
+{
+ "measured": "2026-12-16 on ASU Sol",
+ "model_self_hosted": "unsloth/Qwen3.5-9B-GGUF:Q4_K_M on llama-server, one A100-SXM4-80GB",
+ "platform": "recorded Platform (replayed search results)",
+ "rows": [
+  {
+   "setup": "As shipped",
+   "set": "dev",
+   "result_folder": "main-dev-fixed-4408298",
+   "checks_per_run": [
+    [
+     70,
+     112
+    ],
+    [
+     75,
+     112
+    ],
+    [
+     71,
+     112
+    ]
+   ],
+   "mean_pass_rate": 0.6429,
+   "min": 0.625,
+   "max": 0.6696,
+   "turns": 311,
+   "p50_s": 2.74,
+   "p95_s": 9.75,
+   "prompt_tokens_per_turn": 22181,
+   "completion_tokens_per_turn": 286
+  },
+  {
+   "setup": "As shipped",
+   "set": "heldout",
+   "result_folder": "final-main-4416916",
+   "checks_per_run": [
+    [
+     39,
+     58
+    ],
+    [
+     37,
+     58
+    ],
+    [
+     39,
+     58
+    ]
+   ],
+   "mean_pass_rate": 0.6609,
+   "min": 0.6379,
+   "max": 0.6724,
+   "turns": 179,
+   "p50_s": 2.69,
+   "p95_s": 10.23,
+   "prompt_tokens_per_turn": 22196,
+   "completion_tokens_per_turn": 298
+  },
+  {
+   "setup": "Tuned",
+   "set": "dev",
+   "result_folder": "main-cfg-4412008",
+   "checks_per_run": [
+    [
+     82,
+     112
+    ],
+    [
+     85,
+     112
+    ],
+    [
+     91,
+     112
+    ]
+   ],
+   "mean_pass_rate": 0.7679,
+   "min": 0.7321,
+   "max": 0.8125,
+   "turns": 315,
+   "p50_s": 2.28,
+   "p95_s": 11.14,
+   "prompt_tokens_per_turn": 15659,
+   "completion_tokens_per_turn": 230
+  },
+  {
+   "setup": "Tuned",
+   "set": "heldout",
+   "result_folder": "cfg-heldout-4417970",
+   "checks_per_run": [
+    [
+     47,
+     58
+    ],
+    [
+     46,
+     58
+    ],
+    [
+     48,
+     58
+    ]
+   ],
+   "mean_pass_rate": 0.8103,
+   "min": 0.7931,
+   "max": 0.8276,
+   "turns": 180,
+   "p50_s": 2.14,
+   "p95_s": 11.17,
+   "prompt_tokens_per_turn": 13840,
+   "completion_tokens_per_turn": 207
+  },
+  {
+   "setup": "Tuned plus page nudge (not merged)",
+   "set": "dev",
+   "result_folder": "tuned-dev-4420072",
+   "checks_per_run": [
+    [
+     86,
+     112
+    ],
+    [
+     85,
+     112
+    ],
+    [
+     89,
+     112
+    ]
+   ],
+   "mean_pass_rate": 0.7738,
+   "min": 0.7589,
+   "max": 0.7946,
+   "turns": 315,
+   "p50_s": 2.32,
+   "p95_s": 11.65,
+   "prompt_tokens_per_turn": 15001,
+   "completion_tokens_per_turn": 223
+  },
+  {
+   "setup": "Tuned plus page nudge (not merged)",
+   "set": "heldout",
+   "result_folder": "tuned-heldout-4420073",
+   "checks_per_run": [
+    [
+     46,
+     58
+    ],
+    [
+     47,
+     58
+    ],
+    [
+     48,
+     58
+    ]
+   ],
+   "mean_pass_rate": 0.8103,
+   "min": 0.7931,
+   "max": 0.8276,
+   "turns": 180,
+   "p50_s": 2.05,
+   "p95_s": 9.83,
+   "prompt_tokens_per_turn": 13913,
+   "completion_tokens_per_turn": 207
+  },
+  {
+   "setup": "Tuned, Voyager qwen35-27b",
+   "set": "dev",
+   "result_folder": "v-qwen35-27b-dev-4417968",
+   "checks_per_run": [
+    [
+     86,
+     112
+    ],
+    [
+     89,
+     112
+    ],
+    [
+     88,
+     112
+    ]
+   ],
+   "mean_pass_rate": 0.7827,
+   "min": 0.7679,
+   "max": 0.7946,
+   "turns": 315,
+   "p50_s": 4.44,
+   "p95_s": 25.38,
+   "prompt_tokens_per_turn": 12999,
+   "completion_tokens_per_turn": 190
+  },
+  {
+   "setup": "Tuned, Voyager qwen35-27b",
+   "set": "heldout",
+   "result_folder": "v-qwen35-27b-heldout-4417969",
+   "checks_per_run": [
+    [
+     49,
+     58
+    ],
+    [
+     49,
+     58
+    ],
+    [
+     48,
+     58
+    ]
+   ],
+   "mean_pass_rate": 0.8391,
+   "min": 0.8276,
+   "max": 0.8448,
+   "turns": 180,
+   "p50_s": 4.19,
+   "p95_s": 20.47,
+   "prompt_tokens_per_turn": 10551,
+   "completion_tokens_per_turn": 164
+  },
+  {
+   "setup": "Tuned, Voyager qwen35-397b-a17b",
+   "set": "dev",
+   "result_folder": "v-qwen35-397b-a17b-dev-4417966",
+   "checks_per_run": [
+    [
+     92,
+     112
+    ],
+    [
+     89,
+     112
+    ],
+    [
+     91,
+     112
+    ]
+   ],
+   "mean_pass_rate": 0.8095,
+   "min": 0.7946,
+   "max": 0.8214,
+   "turns": 315,
+   "p50_s": 9.37,
+   "p95_s": 49.75,
+   "prompt_tokens_per_turn": 13082,
+   "completion_tokens_per_turn": 199
+  },
+  {
+   "setup": "Tuned, Voyager qwen35-397b-a17b",
+   "set": "heldout",
+   "result_folder": "v-qwen35-397b-a17b-heldout-4417967",
+   "checks_per_run": [
+    [
+     47,
+     58
+    ],
+    [
+     48,
+     58
+    ],
+    [
+     46,
+     58
+    ]
+   ],
+   "mean_pass_rate": 0.8103,
+   "min": 0.7931,
+   "max": 0.8276,
+   "turns": 180,
+   "p50_s": 9.18,
+   "p95_s": 46.77,
+   "prompt_tokens_per_turn": 11646,
+   "completion_tokens_per_turn": 178
+  }
+ ]
+}

@@ -38,7 +38,7 @@ use crate::runtime::model::rig_openai::{self, RigChat};
 use crate::runtime::tools::files::HttpFiles;
 
 use self::agent::{agent_config, compactor, grounding, guardrail, home_rules, trace_sink};
-use self::boot::{fits_the_prompt, fits_the_slot};
+use self::boot::{fits_the_prompt, fits_the_sections, fits_the_slot};
 use self::http::http_router;
 use self::prompt::SYSTEM_PROMPT;
 use self::tools::{Personal, build_tools, sandbox};
@@ -114,6 +114,8 @@ pub async fn serve(cfg: Config) -> anyhow::Result<()> {
     let definitions = tools.definitions();
     let capabilities = capability::render(&capability::from_definitions(&definitions, &mcp_names));
     fits_the_prompt(&cfg, &tools, &capabilities)?;
+    let system_prompt = cfg.system_prompt(SYSTEM_PROMPT)?;
+    fits_the_sections(&cfg, &system_prompt, &capabilities, &tools)?;
     // The tool names the guardrail keeps out of answers.
     let tool_names: Vec<String> = definitions.iter().map(|d| d.name.clone()).collect();
 
@@ -137,7 +139,6 @@ pub async fn serve(cfg: Config) -> anyhow::Result<()> {
                 .map_err(|e| anyhow::anyhow!("attachments: {e}"))?,
         ) as Arc<dyn FileSource>),
     };
-    let system_prompt = cfg.system_prompt(SYSTEM_PROMPT)?;
     let mut agent = Agent::new(deps, agent_cfg, system_prompt)
         .with_prompt_text(PromptText::from(&cfg.prompt))
         .with_mcp_names(mcp_names);

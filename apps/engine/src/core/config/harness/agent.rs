@@ -103,10 +103,10 @@ impl Default for Agent {
             turn_queue_wait_secs: 20,
             temperature: 0.6,
             history_turns: 20,
-            prompt_budget_tokens: 4_000,
+            prompt_budget_tokens: 10_500,
             history_budget_tokens: 1_000,
             memory_budget_tokens: 300,
-            capabilities_budget_tokens: 600,
+            capabilities_budget_tokens: 1_000,
             reply_budget_tokens: 200,
             max_images: 4,
             max_files: 4,
@@ -154,6 +154,44 @@ impl Agent {
             reply: self.reply_budget_tokens,
             chars_per_token: self.chars_per_token,
         }
+    }
+
+    /// Tokens left for the question and this turn's tool results, or why the prompt cannot hold
+    /// its parts.
+    ///
+    /// measured names the sections whose size is known only at boot, such as the system prompt,
+    /// the capabilities section and the tool schemas. The memory, reply and history budgets are
+    /// added to them, and one tool result of up to tool_result_to_file_chars must still fit.
+    pub fn turn_room(&self, measured: &[(&str, usize)]) -> Result<usize, String> {
+        let cpt = self.chars_per_token.max(1);
+        let one_result = self.tool_result_to_file_chars.div_ceil(cpt);
+        let parts: Vec<(&str, usize)> = measured
+            .iter()
+            .copied()
+            .chain([
+                ("agent.memory_budget_tokens", self.memory_budget_tokens),
+                ("agent.reply_budget_tokens", self.reply_budget_tokens),
+                ("agent.history_budget_tokens", self.history_budget_tokens),
+            ])
+            .collect();
+        let placed: usize = parts.iter().map(|(_, tokens)| tokens).sum();
+        let room = self.prompt_budget_tokens.saturating_sub(placed);
+        if placed + one_result <= self.prompt_budget_tokens {
+            return Ok(room);
+        }
+        let listed = parts
+            .iter()
+            .map(|(name, tokens)| format!("{name} {tokens}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        Err(format!(
+            "agent.prompt_budget_tokens is {}, but the fixed sections and the history take about \
+             {placed} tokens ({listed}), which leaves {room} for the question and its tool \
+             results; one result of agent.tool_result_to_file_chars ({}) needs about \
+             {one_result}. Raise agent.prompt_budget_tokens (and the chat context to match) or \
+             lower the history budget",
+            self.prompt_budget_tokens, self.tool_result_to_file_chars
+        ))
     }
 }
 

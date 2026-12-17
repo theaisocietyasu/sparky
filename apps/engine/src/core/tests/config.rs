@@ -509,3 +509,40 @@ fn a_wasm_sandbox_has_no_egress_and_names_its_folders() {
     assert!(e.contains("sandbox.wasm_work"), "{e}");
     assert!(load("[sandbox]\nenabled = true\nruntime = \"wasm\"\n").is_ok());
 }
+
+#[test]
+fn the_turn_room_is_what_the_fixed_sections_and_history_leave() {
+    let agent = Agent {
+        prompt_budget_tokens: 5_000,
+        history_budget_tokens: 1_000,
+        memory_budget_tokens: 300,
+        reply_budget_tokens: 200,
+        tool_result_to_file_chars: 4_000,
+        chars_per_token: 4,
+        ..Agent::default()
+    };
+    assert_eq!(agent.turn_room(&[("system", 2_000)]), Ok(1_500));
+}
+
+#[test]
+fn a_prompt_with_no_room_for_history_and_a_result_fails_and_names_its_parts() {
+    let agent = Agent {
+        prompt_budget_tokens: 5_000,
+        history_budget_tokens: 1_000,
+        memory_budget_tokens: 300,
+        reply_budget_tokens: 200,
+        tool_result_to_file_chars: 4_000,
+        chars_per_token: 4,
+        ..Agent::default()
+    };
+    let error = agent
+        .turn_room(&[("system", 2_000), ("tool schemas", 1_000)])
+        .err()
+        .unwrap_or_default();
+    assert!(error.contains("tool schemas 1000"), "{error}");
+    assert!(
+        error.contains("agent.history_budget_tokens 1000"),
+        "{error}"
+    );
+    assert!(error.contains("leaves 500"), "{error}");
+}

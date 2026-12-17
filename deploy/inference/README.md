@@ -65,7 +65,7 @@ lower `--n-gpu-layers` to spill to CPU.
 ## Deployed
 
 Same two services on a GPU host with a larger chat GGUF. The Runpod image defaults to
-`unsloth/Qwen3.5-9B-GGUF:Q4_K_M` (5.7 GB, reads images) at `--parallel 2 --ctx-size 16384`,
+`unsloth/Qwen3.5-9B-GGUF:Q4_K_M` (5.7 GB, reads images) at `--parallel 2 --ctx-size 32768`,
 sized for a 12 GB card such as an RTX 3080 Ti. Size the GPU for the weights plus a
 KV cache proportional to `--ctx-size`. Rough starting points:
 

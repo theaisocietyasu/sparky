@@ -422,6 +422,55 @@ fn a_tool_result_longer_than_the_room_left_is_cut_to_fit() {
 }
 
 #[test]
+fn a_long_tool_result_is_cut_before_the_history_is_dropped() {
+    use crate::core::types::conversation::message::ToolCall;
+
+    let history = vec![
+        Message::user("Which dining hall on the West campus is open late?"),
+        Message::assistant("Verde Dining Pavilion is open until 9 pm."),
+    ];
+    let call = Message::assistant_tool_calls(
+        "",
+        vec![ToolCall {
+            id: "c1".into(),
+            name: "search".into(),
+            arguments: serde_json::json!({"query": "Verde Dining Pavilion Sunday"}),
+        }],
+    );
+    let result = Message::tool_result("c1", "search", "x".repeat(40_000));
+    let turn = [call, result];
+    let budget = Budget {
+        total: 1_200,
+        history: 300,
+        ..Budget::default()
+    };
+    let out = assemble(
+        &ctx(),
+        &Sections {
+            system: "s",
+            history: &history,
+            input: "and on Sunday?",
+            turn: &turn,
+            date: "Friday 11 September 2026",
+            ..Sections::default()
+        },
+        budget,
+    );
+    assert!(out.estimated_tokens <= budget.total);
+    let texts: Vec<&str> = out.messages.iter().map(|m| m.content.as_str()).collect();
+    assert!(
+        texts.iter().any(|t| t.starts_with("Which dining hall")),
+        "{texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.starts_with("Verde Dining Pavilion")),
+        "{texts:?}"
+    );
+    let last = out.messages.last().map_or_default(|m| m.content.clone());
+    assert!(last.starts_with("xxxx") && last.contains("were cut"));
+}
+
+#[test]
 fn a_short_result_keeps_its_share_and_a_long_one_takes_the_rest() {
     let short = Message::tool_result("c1", "a", "short answer");
     let long = Message::tool_result("c2", "b", "y".repeat(40_000));
