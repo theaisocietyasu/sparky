@@ -303,10 +303,10 @@ def tradeoff(theme):
     return scatter(
         theme,
         "Held-out pass rate vs. median latency per turn",
-        "Pass rate on 51 held-out cases, latency over all 136 cases, mean of 3 runs.",
+        "51 held-out cases, latency over all 136, mean of 3 runs. Cost per 1,000 turns: one A100 at $2.19/h; Voyager at list price.",
         {
             name: (MEDIAN_S[i], HELDOUT[i][0], name == CHOSEN, place[name],
-                   f"{HELDOUT[i][0]:.0f}% · {MEDIAN_S[i]} s" if name == CHOSEN else None)
+                   f"{HELDOUT[i][0]:.0f}% · {MEDIAN_S[i]} s · ${COST_PER_1K[i]:.2f}" if name == CHOSEN else f"${COST_PER_1K[i]:.2f}")
             for i, name in enumerate(SETUPS)
         },
         x_ticks=[1, 2, 5, 10],
