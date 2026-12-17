@@ -49,13 +49,25 @@ Sparky's model is a fine-tuned Qwen3.5-9B (LoRA, 4-bit GGUF on llama.cpp). It pa
 
 Each cell is the mean of 3 runs, with the lowest and highest run in brackets. Nine eval cases share a prompt or a prompt template with the fine-tune's training questions; without them, the fine-tuned model passes 87.3% dev and 86.9% held-out, against 77.5% and 81.0% for the tuned 9B on the same node.
 
-![Held-out pass rate vs. median latency per turn](docs/assets/evals/eval-tradeoff.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/evals/eval-tradeoff-dark.svg">
+  <img alt="Held-out pass rate vs. median latency per turn" src="docs/assets/evals/eval-tradeoff-light.svg">
+</picture>
 
-![Eval checks passed per setup, dev and held-out](docs/assets/evals/eval-pass-rate.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/evals/eval-pass-rate-dark.svg">
+  <img alt="Eval checks passed per setup, dev and held-out" src="docs/assets/evals/eval-pass-rate-light.svg">
+</picture>
 
-![Reply time per turn](docs/assets/evals/reply-time.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/evals/reply-time-dark.svg">
+  <img alt="Reply time per turn" src="docs/assets/evals/reply-time-light.svg">
+</picture>
 
-![Cost per 1,000 turns](docs/assets/evals/cost.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/evals/cost-dark.svg">
+  <img alt="Cost per 1,000 turns" src="docs/assets/evals/cost-light.svg">
+</picture>
 
 Measured on ASU's Sol cluster. The 9B rows run as a `Q4_K_M` GGUF on llama-server on one A100-SXM4-80GB. The Voyager rows use the same engine and config against ASU's gateway.
 "Tuned" means a prompt budget of 10,500 tokens, a capabilities budget of 1,000, and a chat context of 32,768 at two slots. The fine-tuned row uses the same config.
