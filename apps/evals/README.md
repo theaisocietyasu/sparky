@@ -11,6 +11,7 @@ just eval run | baseline | compare
 | `runner.py` | posts each golden case to `/chat` and reads the engine's JSONL trace for that request |
 | `suites/` | deterministic scorers: tool selection and arguments, grounding, refusal, permissions, clarification, memory, personal, latency, voice |
 | `cases/` | hand-written ASU questions with expectations; add a line and it runs |
+| `heldout/` | cases kept out of tuning, run only on request |
 | `baseline.json` | accepted suite rates, once one has been promoted |
 | `core/` | settings (the `[evals]` section of `sparky.toml`) and shared types |
 
@@ -28,6 +29,13 @@ Every `*.jsonl` under `cases/` is loaded.
   carries over. The deadline and discovery cases expect `upcoming` for what is due, a
   `search` query shaped by a remembered interest, and the `/canvas` hint for a student
   with no Canvas link. The last one passes only with `[canvas] enabled` in the eval profile.
+- `students.jsonl` is a wider set of student questions, so every suite has more than one or two
+  cases: catalog, sections, dining, shuttles and events, ambiguous questions, same-conversation
+  memory, refusals and questions that must not be refused, and write requests by role.
+
+`heldout/` holds cases in the same format that are not run by default and are not used to tune
+the engine. Run them with `SPARKY_EVALS__CASES_DIR=heldout just eval run` to check that a change
+helps beyond the cases it was tuned on.
 
 ## Suites
 
