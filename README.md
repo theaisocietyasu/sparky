@@ -86,6 +86,29 @@ The promoted baseline in `apps/evals/baseline.json`:
 | refusal | 1 of 3 |
 | latency | 2 of 2 |
 
+### Measured results
+
+Measured on 2026-12-16 on ASU's Sol cluster. Each setup ran the dev cases (`apps/evals/cases/`, 85 cases, 112 checks) and the held-out cases (`apps/evals/heldout/`, 51 cases, 58 checks) 3 times. Search answered from a recorded Platform, so every run saw the same results. The self-hosted model is the RunPod image's `unsloth/Qwen3.5-9B-GGUF:Q4_K_M` on `llama-server` on one A100-SXM4-80GB. The Voyager rows use the same engine and config against ASU's gateway. The per-run numbers are in [`apps/evals/results/2026-12-16.json`](apps/evals/results/2026-12-16.json).
+
+![Eval checks passed per setup, dev and held-out](docs/assets/evals/eval-pass-rate.svg)
+
+| Setup | Dev checks passed | Held-out checks passed | Median turn | p95 turn | Prompt tokens per turn |
+| --- | --- | --- | --- | --- | --- |
+| As shipped, Qwen3.5 9B | 64.3% (62.5 to 67.0) | 66.1% (63.8 to 67.2) | 2.7 s | 9.9 s | 22,187 |
+| Tuned, Qwen3.5 9B | 76.8% (73.2 to 81.2) | 81.0% (79.3 to 82.8) | 2.2 s | 11.2 s | 14,997 |
+| Tuned, Voyager `qwen35-27b` | 78.3% (76.8 to 79.5) | 83.9% (82.8 to 84.5) | 4.3 s | 24.7 s | 12,109 |
+| Tuned, Voyager `qwen35-397b-a17b` | 81.0% (79.5 to 82.1) | 81.0% (79.3 to 82.8) | 9.3 s | 49.2 s | 12,560 |
+
+Each cell is the mean of 3 runs and the range of the 3. Turn times are the engine's time per answered turn, dev and held-out together. The 15 permission checks fail in every setup: the eval engine has no Discord write tools, so it never gets to refuse one.
+
+"Tuned" is the config in `sparky.toml`: a prompt budget of 10,500 tokens (was 5,500), a capabilities budget of 1,000 (was 600), and a chat context of 32,768 at two slots (was 16,384). At the old budget the fixed prompt sections were larger than the whole budget, so history and tool results got no room and the model searched again until it ran out of calls. The engine now refuses to boot when that happens.
+
+![Reply time per turn](docs/assets/evals/reply-time.svg)
+
+![Cost per 1,000 turns](docs/assets/evals/cost.svg)
+
+Cost on the own GPU is eval wall time on one A100 at the RunPod secure price ($2.19 an hour), one conversation at a time, so it is an upper bound. Wall time was recorded on the held-out runs only. Cost on Voyager is the gateway's listed price per token.
+
 ## Data and etiquette
 
 Platform fetches the public ASU pages SparkyAI answers from, and SparkyAI cites the original page. To have a site excluded, open an issue on [Platform](https://github.com/asusoda/platform).

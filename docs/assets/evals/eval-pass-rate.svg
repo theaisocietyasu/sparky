@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="viz" viewBox="0 0 730 296" width="730" height="296" role="img" aria-label="Eval checks passed">
+<style>
+.viz{--surface:#ffffff;--text:#191919;--muted:#666666;--grid:#e6e6e6;--s1:#257de0;--s2:#f47230}
+@media (prefers-color-scheme:dark){.viz{--surface:#191919;--text:#efefef;--muted:#9c9c9c;--grid:#333333;--s1:#338ced;--s2:#e76624}}
+.viz text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;fill:var(--text)}
+.viz .muted{fill:var(--muted)}
+.viz .grid{stroke:var(--grid);stroke-width:1}
+.viz .range{stroke:var(--text);stroke-width:1.5}
+</style>
+<rect width="100%" height="100%" fill="var(--surface)"/>
+<text x="16" y="24" font-size="15" font-weight="600">Eval checks passed</text>
+<text x="16" y="42" font-size="12" class="muted">Mean of 3 runs; the thin line is the lowest to highest run.</text>
+<rect x="16" y="50" width="10" height="10" rx="2" fill="var(--s1)"/>
+<text x="30" y="59" font-size="12">Dev set (85 cases)</text>
+<rect x="164" y="50" width="10" height="10" rx="2" fill="var(--s2)"/>
+<text x="178" y="59" font-size="12">Held-out set (51 cases)</text>
+<line class="grid" x1="230.0" x2="230.0" y1="60" y2="262"/>
+<text x="230.0" y="278" font-size="11" class="muted" text-anchor="middle">0%</text>
+<line class="grid" x1="316.0" x2="316.0" y1="60" y2="262"/>
+<text x="316.0" y="278" font-size="11" class="muted" text-anchor="middle">20%</text>
+<line class="grid" x1="402.0" x2="402.0" y1="60" y2="262"/>
+<text x="402.0" y="278" font-size="11" class="muted" text-anchor="middle">40%</text>
+<line class="grid" x1="488.0" x2="488.0" y1="60" y2="262"/>
+<text x="488.0" y="278" font-size="11" class="muted" text-anchor="middle">60%</text>
+<line class="grid" x1="574.0" x2="574.0" y1="60" y2="262"/>
+<text x="574.0" y="278" font-size="11" class="muted" text-anchor="middle">80%</text>
+<line class="grid" x1="660.0" x2="660.0" y1="60" y2="262"/>
+<text x="660.0" y="278" font-size="11" class="muted" text-anchor="middle">100%</text>
+<text x="220" y="83.0" font-size="12" text-anchor="end">As shipped (Qwen3.5 9B)</text>
+<rect x="230" y="64" width="276.4" height="14" rx="4" fill="var(--s1)"><title>As shipped (Qwen3.5 9B), Dev set (85 cases): 64%</title></rect>
+<line class="range" x1="498.8" x2="517.9" y1="71.0" y2="71.0"/>
+<text x="523.9" y="75" font-size="11">64%</text>
+<rect x="230" y="80" width="284.2" height="14" rx="4" fill="var(--s2)"><title>As shipped (Qwen3.5 9B), Held-out set (51 cases): 66%</title></rect>
+<line class="range" x1="504.3" x2="519.1" y1="87.0" y2="87.0"/>
+<text x="525.1" y="91" font-size="11">66%</text>
+<text x="220" y="131.0" font-size="12" text-anchor="end">Tuned (Qwen3.5 9B)</text>
+<rect x="230" y="112" width="330.2" height="14" rx="4" fill="var(--s1)"><title>Tuned (Qwen3.5 9B), Dev set (85 cases): 77%</title></rect>
+<line class="range" x1="544.8" x2="579.4" y1="119.0" y2="119.0"/>
+<text x="585.4" y="123" font-size="11">77%</text>
+<rect x="230" y="128" width="348.4" height="14" rx="4" fill="var(--s2)"><title>Tuned (Qwen3.5 9B), Held-out set (51 cases): 81%</title></rect>
+<line class="range" x1="571.0" x2="585.9" y1="135.0" y2="135.0"/>
+<text x="591.9" y="139" font-size="11">81%</text>
+<text x="220" y="179.0" font-size="12" text-anchor="end">Tuned, Voyager Qwen3.5 27B</text>
+<rect x="230" y="160" width="336.6" height="14" rx="4" fill="var(--s1)"><title>Tuned, Voyager Qwen3.5 27B, Dev set (85 cases): 78%</title></rect>
+<line class="range" x1="560.2" x2="571.7" y1="167.0" y2="167.0"/>
+<text x="577.7" y="171" font-size="11">78%</text>
+<rect x="230" y="176" width="360.8" height="14" rx="4" fill="var(--s2)"><title>Tuned, Voyager Qwen3.5 27B, Held-out set (51 cases): 84%</title></rect>
+<line class="range" x1="585.9" x2="593.3" y1="183.0" y2="183.0"/>
+<text x="599.3" y="187" font-size="11">84%</text>
+<text x="220" y="227.0" font-size="12" text-anchor="end">Tuned, Voyager Qwen3.5 397B</text>
+<rect x="230" y="208" width="348.1" height="14" rx="4" fill="var(--s1)"><title>Tuned, Voyager Qwen3.5 397B, Dev set (85 cases): 81%</title></rect>
+<line class="range" x1="571.7" x2="583.2" y1="215.0" y2="215.0"/>
+<text x="589.2" y="219" font-size="11">81%</text>
+<rect x="230" y="224" width="348.4" height="14" rx="4" fill="var(--s2)"><title>Tuned, Voyager Qwen3.5 397B, Held-out set (51 cases): 81%</title></rect>
+<line class="range" x1="571.0" x2="585.9" y1="231.0" y2="231.0"/>
+<text x="591.9" y="235" font-size="11">81%</text>
+</svg>
