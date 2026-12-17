@@ -21,11 +21,14 @@ temperature = 0.6
 history_turns = 20
 
 # Prompt budgets in estimated tokens. A section budget over the total is rejected at boot.
-# Tool schemas count against prompt_budget_tokens and must fit in half of it.
-prompt_budget_tokens = 5500
+# Tool schemas count against prompt_budget_tokens and must fit in half of it. Boot also
+# fails unless the system prompt, capabilities, tool schemas, memory, reply and history
+# leave room for one tool result of tool_result_to_file_chars. With every tool on they
+# take about 8850 tokens, so 10500 leaves about 1650.
+prompt_budget_tokens = 10500
 history_budget_tokens = 1000
 memory_budget_tokens = 300
-capabilities_budget_tokens = 600
+capabilities_budget_tokens = 1000
 # Budget of the earlier Sparky message a reply quotes into the prompt.
 reply_budget_tokens = 200
 # Images of one message passed to the model.

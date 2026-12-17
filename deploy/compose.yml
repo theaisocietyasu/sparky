@@ -59,7 +59,7 @@ services:
       - "8000"
       # Total across slots; each slot gets ctx-size divided by parallel.
       - --ctx-size
-      - ${SPARKY_CHAT_CTX:-16384}
+      - ${SPARKY_CHAT_CTX:-32768}
       - --parallel
       - ${SPARKY_CHAT_PARALLEL:-2}
       # 8-bit KV cache with flash attention.
