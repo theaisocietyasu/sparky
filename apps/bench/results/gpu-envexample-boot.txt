@@ -1,0 +1,4 @@
+n_ctx per slot 4096
+{"timestamp":"2026-12-17T03:02:33.760335Z","level":"WARN","fields":{"message":"telemetry.phoenix_url is unset; trace export is off"},"target":"engine::core::telemetry"}
+Error: one chat server slot holds 4096 tokens, but a prompt of up to 7150 tokens (agent.prompt_budget_tokens with agent.prompt_estimate_headroom) and model.max_tokens_without_thinking need 8174; raise SPARKY_CHAT_CTX or lower SPARKY_CHAT_PARALLEL, or lower those settings
+engine exit 1
