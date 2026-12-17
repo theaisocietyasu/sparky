@@ -35,6 +35,30 @@ flowchart LR
 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the details.
 
+## Evals
+
+
+![Reply time per turn](docs/assets/evals/reply-time.svg)
+
+![Cost per 1,000 turns](docs/assets/evals/cost.svg)
+
+Measured on ASU's Sol cluster,`unsloth/Qwen3.5-9B-GGUF:Q4_K_M` on llama-server on one A100-SXM4-80GB. 
+"Tuned" means a prompt budget of 10,500 tokens, a capabilities budget of 1,000, and a chat context of 32,768 at two slots. 
+
+
+## What is in the repo
+
+| Path | Holds |
+| --- | --- |
+| `apps/engine/` | Rust: the agent loop, tools, policy, memory, tracing, and the HTTP API |
+| `apps/discord/` | Rust: the Discord bot, an HTTP client of the engine |
+| `apps/cli/` | Rust: a terminal console that runs and tails every unit |
+| `apps/evals/` | Python: golden cases, scorers, and the baseline gate |
+| `apps/web/` | Vite and React: the static site, web chat and memories pages |
+| `deploy/` | Compose files, Dockerfiles, and model server config |
+| `docs/` | `ARCHITECTURE.md` and `ROADMAP.md` |
+
+
 ## Run it
 
 Needs [just](https://just.systems), Rust, uv, Docker, a model server, a running Platform with a machine token, and a Discord bot token and guild id in `.env`.
@@ -49,37 +73,6 @@ just discord
 ```
 
 `just up` starts the engine, the bot, and the sandbox runtime in compose. `just` alone lists every recipe, and [deploy/README.md](deploy/README.md) covers deployment.
-
-## Evals
-
-
-![Reply time per turn](docs/assets/evals/reply-time.svg)
-
-![Cost per 1,000 turns](docs/assets/evals/cost.svg)
-
-Measured on ASU's Sol cluster,`unsloth/Qwen3.5-9B-GGUF:Q4_K_M` on llama-server on one A100-SXM4-80GB. 
-"Tuned" means a prompt budget of 10,500 tokens, a capabilities budget of 1,000, and a chat context of 32,768 at two slots. 
-
-
-| Setup | Dev checks passed | Held-out checks passed | Median turn | p95 turn | Prompt tokens per turn |
-| --- | --- | --- | --- | --- | --- |
-| As shipped, Qwen3.5 9B | 64.3% (62.5 to 67.0) | 66.1% (63.8 to 67.2) | 2.7 s | 9.9 s | 22,187 |
-| Tuned, Qwen3.5 9B | 76.8% (73.2 to 81.2) | 81.0% (79.3 to 82.8) | 2.2 s | 11.2 s | 14,997 |
-| Tuned, Voyager `qwen35-27b` | 78.3% (76.8 to 79.5) | 83.9% (82.8 to 84.5) | 4.3 s | 24.7 s | 12,109 |
-| Tuned, Voyager `qwen35-397b-a17b` | 81.0% (79.5 to 82.1) | 81.0% (79.3 to 82.8) | 9.3 s | 49.2 s | 12,560 |
-
-
-## What is in the repo
-
-| Path | Holds |
-| --- | --- |
-| `apps/engine/` | Rust: the agent loop, tools, policy, memory, tracing, and the HTTP API |
-| `apps/discord/` | Rust: the Discord bot, an HTTP client of the engine |
-| `apps/cli/` | Rust: a terminal console that runs and tails every unit |
-| `apps/evals/` | Python: golden cases, scorers, and the baseline gate |
-| `apps/web/` | Vite and React: the static site, web chat and memories pages |
-| `deploy/` | Compose files, Dockerfiles, and model server config |
-| `docs/` | `ARCHITECTURE.md` and `ROADMAP.md` |
 
 ## Data and etiquette
 
