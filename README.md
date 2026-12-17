@@ -37,14 +37,31 @@ flowchart LR
 
 ## Evals
 
+Sparky's model is a fine-tuned Qwen3.5-9B (LoRA, 4-bit GGUF on llama.cpp). It passes the most eval checks of every setup we measured, and it is the fastest and cheapest per turn.
+
+| Setup | Dev checks passed | Held-out checks passed | Median turn | Cost per 1,000 turns |
+| --- | --- | --- | --- | --- |
+| As shipped, Qwen3.5 9B | 64.3% (62.5 to 67.0) | 66.1% (63.8 to 67.2) | 2.7 s | $2.49 |
+| Tuned, Qwen3.5 9B | 76.8% (73.2 to 81.2) | 81.0% (79.3 to 82.8) | 2.2 s | $1.90 |
+| Fine-tuned, Qwen3.5 9B | 87.5% (86.6 to 88.4) | 87.4% (86.2 to 87.9) | 1.5 s | $1.52 |
+| Tuned, Voyager Qwen3.5 27B | 78.3% (76.8 to 79.5) | 83.9% (82.8 to 84.5) | 4.3 s | $2.64 |
+| Tuned, Voyager Qwen3.5 397B | 81.0% (79.5 to 82.1) | 81.0% (79.3 to 82.8) | 9.3 s | $6.34 |
+
+Each cell is the mean of 3 runs, with the lowest and highest run in brackets. Nine eval cases share a prompt or a prompt template with the fine-tune's training questions; without them, the fine-tuned model passes 87.3% dev and 86.9% held-out, against 77.5% and 81.0% for the tuned 9B on the same node.
+
+![Eval checks passed per setup, dev and held-out](docs/assets/evals/eval-pass-rate.svg)
 
 ![Reply time per turn](docs/assets/evals/reply-time.svg)
 
 ![Cost per 1,000 turns](docs/assets/evals/cost.svg)
 
-Measured on ASU's Sol cluster,`unsloth/Qwen3.5-9B-GGUF:Q4_K_M` on llama-server on one A100-SXM4-80GB. 
-"Tuned" means a prompt budget of 10,500 tokens, a capabilities budget of 1,000, and a chat context of 32,768 at two slots. 
+Measured on ASU's Sol cluster. The 9B rows run as a `Q4_K_M` GGUF on llama-server on one A100-SXM4-80GB. The Voyager rows use the same engine and config against ASU's gateway.
+"Tuned" means a prompt budget of 10,500 tokens, a capabilities budget of 1,000, and a chat context of 32,768 at two slots. The fine-tuned row uses the same config.
+Cost on the own GPU is held-out wall time on one A100 at $2.19 an hour. Cost on Voyager is the gateway's listed price per token.
 
+### How the model was fine-tuned
+
+We wrote 319 synthetic student questions (379 turns) about courses, campuses, dining, shuttles, memory, dates and refusals. A stronger teacher, Qwen3.5 397B on ASU's Voyager gateway, answered each one through the real Sparky engine. Sparky's own eval graders scored every answer, and only answers that passed every check were kept: 264 questions and 769 model steps. We trained a LoRA (rank 16) on Qwen3.5-9B for 3 epochs on those steps, merged it, and quantized it to GGUF `Q4_K_M` (5.3 GiB). Training, merge and export took 1.7 A100 GPU-hours. The pipeline is in [`apps/finetune/`](apps/finetune/). The training data and the weights are not in this repository.
 
 ## What is in the repo
 
@@ -54,6 +71,7 @@ Measured on ASU's Sol cluster,`unsloth/Qwen3.5-9B-GGUF:Q4_K_M` on llama-server o
 | `apps/discord/` | Rust: the Discord bot, an HTTP client of the engine |
 | `apps/cli/` | Rust: a terminal console that runs and tails every unit |
 | `apps/evals/` | Python: golden cases, scorers, and the baseline gate |
+| `apps/finetune/` | Python and Slurm: synthetic cases, teacher rollouts, LoRA training, and GGUF export |
 | `apps/web/` | Vite and React: the static site, web chat and memories pages |
 | `deploy/` | Compose files, Dockerfiles, and model server config |
 | `docs/` | `ARCHITECTURE.md` and `ROADMAP.md` |
