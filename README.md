@@ -49,6 +49,8 @@ Sparky's model is a fine-tuned Qwen3.5-9B (LoRA, 4-bit GGUF on llama.cpp). It pa
 
 Each cell is the mean of 3 runs, with the lowest and highest run in brackets. Nine eval cases share a prompt or a prompt template with the fine-tune's training questions; without them, the fine-tuned model passes 87.3% dev and 86.9% held-out, against 77.5% and 81.0% for the tuned 9B on the same node.
 
+![Held-out pass rate vs. median latency per turn](docs/assets/evals/eval-tradeoff.svg)
+
 ![Eval checks passed per setup, dev and held-out](docs/assets/evals/eval-pass-rate.svg)
 
 ![Reply time per turn](docs/assets/evals/reply-time.svg)

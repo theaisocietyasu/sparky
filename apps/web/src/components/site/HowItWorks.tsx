@@ -76,6 +76,20 @@ const HowItWorks = () => (
         </ol>
       </div>
 
+      <figure className="mx-auto mt-20 max-w-3xl">
+        <img
+          src="/evals/eval-tradeoff.svg"
+          alt="Held-out pass rate against median latency per turn: the fine-tuned 9B at 87% and 1.5 s, Voyager 27B at 84% and 4.3 s, the tuned 9B at 81% and 2.2 s, Voyager 397B at 81% and 9.3 s, the 9B as shipped at 66% and 2.7 s"
+          width={760}
+          height={440}
+          loading="lazy"
+          className="h-auto w-full rounded-md border-2 border-ink"
+        />
+        <figcaption className="mt-3 text-center text-sm text-ink-soft">
+          Sparky runs a fine-tuned Qwen3.5-9B (LoRA, 4-bit on llama.cpp).
+        </figcaption>
+      </figure>
+
       <div className="mt-14 text-center">
         <a
           href={ARCHITECTURE}
