@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 
 from evals.core.settings import settings
-from evals.core.types import EvalCase, RunnerError, TurnResult
+from evals.core.types import EngineError, EvalCase, RunnerError, TurnResult
 from evals.suites import SUITES
 
 
@@ -82,7 +82,7 @@ def ask(
         raise RunnerError(f"engine at {url} unreachable: {e}") from e
     latency_ms = int((time.monotonic() - started) * 1000)
     if r.status_code != 200:
-        raise RunnerError(f"engine returned {r.status_code}: {r.text[:200]}")
+        raise EngineError(f"engine returned {r.status_code}: {r.text[:200]}")
     try:
         d = r.json()
         turn = TurnResult(

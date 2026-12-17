@@ -11,7 +11,15 @@ from rich.table import Table
 
 from evals import runner
 from evals.core.settings import settings
-from evals.core.types import CaseResult, EvalReport, RunnerError, SuiteReport
+from evals.core.types import (
+    CaseResult,
+    EngineError,
+    EvalCase,
+    EvalReport,
+    RunnerError,
+    Score,
+    SuiteReport,
+)
 from evals.suites import SUITES
 
 app = typer.Typer(no_args_is_help=True)
@@ -51,6 +59,17 @@ def _print(report: EvalReport) -> None:
             rprint(f"  [red]FAIL[/red] {r.suite} · {r.case_id}: {r.score.detail}")
 
 
+def _failed(case: EvalCase, wanted: set[str], error: str) -> list[CaseResult]:
+    """A failed result in every wanted suite of a case the engine answered with an error."""
+    return [
+        CaseResult(
+            case_id=case.id, suite=name, score=Score(passed=False, detail=error), request_id=""
+        )
+        for name in case.suites
+        if name in wanted
+    ]
+
+
 @app.callback()
 def main() -> None:
     """Engine evals with a baseline gate."""
@@ -74,6 +93,9 @@ def run_cmd(
     for case in cases:
         try:
             turns = runner.run_case(case, engine_url)
+        except EngineError as e:
+            results.extend(_failed(case, wanted, str(e)))
+            continue
         except RunnerError as e:
             typer.echo(f"case {case.id}: {e}", err=True)
             raise typer.Exit(1) from e
