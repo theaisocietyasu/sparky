@@ -23,7 +23,7 @@ pub(super) fn candidate_keys(facts: &Facts<'_>) -> Vec<String> {
     let today = facts.today();
     vec![
         day_key("brief", today),
-        week_key("week", today),
+        week_plan_key(facts),
         week_key("exams", today),
         week_key("wins", today),
     ]
@@ -63,8 +63,7 @@ pub fn brief(facts: &Facts<'_>, rules: &Rules) -> Vec<Action> {
 /// The Sunday evening plan: the week ahead, day by day.
 pub fn week_plan(facts: &Facts<'_>, rules: &Rules) -> Vec<Action> {
     let local = facts.local();
-    let monday = facts.today() + Duration::days(1);
-    let key = week_key("week", monday);
+    let key = week_plan_key(facts);
     if local.weekday() != Weekday::Sun
         || local.hour() < rules.week_plan_hour
         || facts.was_sent(&key)
@@ -90,6 +89,14 @@ pub fn week_plan(facts: &Facts<'_>, rules: &Rules) -> Vec<Action> {
         let _ = write!(text, "\nand {} more.", items.len() - MAX_LISTED);
     }
     vec![Action::send(NudgeKind::WeekPlan, vec![key], text)]
+}
+
+// on sunday the plan is about the week that starts tomorrow, so the key is tomorrows week. the
+// loop asks the db with this same function. it used to ask for todays week, never found the plan
+// it just sent, and sent it again on every pass until the daily cap.
+/// The key of the plan for the week tomorrow is in.
+fn week_plan_key(facts: &Facts<'_>) -> String {
+    week_key("week", facts.today() + Duration::days(1))
 }
 
 /// Everything due in the days the brief and the plan cover.

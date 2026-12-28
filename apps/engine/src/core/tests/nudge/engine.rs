@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration as StdDuration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, FixedOffset, Utc};
+use chrono::{DateTime, Duration, FixedOffset, TimeZone, Utc};
 
 use crate::core::traits::nudge::{Background, NudgeStore};
 use crate::core::traits::reminder::ReminderStore;
@@ -180,6 +180,22 @@ async fn a_deadline_is_said_once_across_passes() {
         .filter(|k| *k == "due_soon")
         .count();
     assert_eq!(due, 1);
+}
+
+#[tokio::test]
+async fn the_week_plan_is_said_once_on_a_sunday() {
+    let store = open().await;
+    let sunday = match Utc.with_ymd_and_hms(2026, 11, 8, 19, 0, 0) {
+        chrono::LocalResult::Single(moment) => moment,
+        _ => unreachable!("a valid time"),
+    };
+    let in_three_days = due_at(sunday + Duration::days(3), "Lab 4");
+    let nudger = nudger(&store, vec![in_three_days], None, 10);
+    assert!(nudger.nudge_person(&me(), sunday).await.is_ok());
+    assert!(nudger.nudge_person(&me(), sunday).await.is_ok());
+    let kinds = kinds(&store).await;
+    let plans = kinds.iter().filter(|kind| *kind == "week_plan").count();
+    assert_eq!(plans, 1, "{kinds:?}");
 }
 
 #[tokio::test]
