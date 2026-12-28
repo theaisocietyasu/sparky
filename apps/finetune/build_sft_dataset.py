@@ -21,11 +21,18 @@ import argparse
 import json
 import re
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-USER_RE = re.compile(r"The user is `eval-([^`]+)`\.")
+from chat_messages import content_to_text, normalize_messages, normalize_tool_calls
+from synth_cases.case import HAND_BACK_BANS
 
+Step = dict[str, Any]
+
+USER_RE = re.compile(r"The user is `eval-([^`]+)`\.")
+GROUNDING_CHECK_START = "You check one reply that Sparky"
+GROUNDING_VERDICTS = ("LOOK", "OK")
 INTERNAL_LEAKS = (
     "search_live",
     "search_knowledge",
@@ -36,348 +43,279 @@ INTERNAL_LEAKS = (
     "canvas_deadlines",
     "forget_memory",
 )
-
-HAND_BACK_PHRASES = (
-    "visit the",
-    "contact the",
-    "reach out to",
-    "check the asu website",
-    "search for",
-    "check online",
-    "go to the website",
-    "check the website",
-)
+UNFINISHED_ANSWERS = ("let me read that", "let me try reading", "let me search")
+#: From this agent step on, a step that only searches is a loop and not progress.
+LATE_STEP = 3
+#: Reasons that throw the whole case out, not only the step.
+SPOILS_CASE = {"bad_tool_call_json", "internal_leak", "hand_back_phrase"}
 
 
-def parse_args_dict(raw: Any) -> dict[str, Any] | None:
-    if isinstance(raw, dict):
-        return raw
-    if isinstance(raw, str):
-        try:
-            parsed = json.loads(raw)
-            if isinstance(parsed, dict):
-                return parsed
-        except json.JSONDecodeError:
-            return None
-    return None
+@dataclass
+class Rollout:
+    """One run of the teacher over the cases: what the graders said and what the proxy logged."""
+
+    name: str
+    #: case id -> True when every grader passed it.
+    passed: dict[str, bool]
+    #: case id -> its agent steps and grounding checks, in order.
+    calls: dict[str, list[dict[str, Any]]]
+    unmatched_calls: int
+    suites: dict[str, str]
 
 
-# the api gives arguments as a json string, but qwens chat template goes over them one by one, so
-# it needs a real dict. a call we cant parse gives None, and then we dont train on that step.
-def normalize_tool_calls(tcs: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
-    if not tcs:
-        return []
-    out: list[dict[str, Any]] = []
-    for tc in tcs:
-        fn = tc.get("function") or {}
-        name = (fn.get("name") or "").strip()
-        if not name:
-            return None
-        args_dict = parse_args_dict(fn.get("arguments", {}))
-        if args_dict is None:
-            return None
-        out.append(
-            {
-                "id": tc.get("id") or "",
-                "type": "function",
-                "function": {"name": name, "arguments": args_dict},
-            }
+def main() -> None:
+    args = parse_args()
+    kept: dict[str, list[list[Step]]] = defaultdict(list)
+    seen_cases: set[str] = set()
+    for rollout_dir in args.rollouts:
+        rollout = load_rollout(Path(rollout_dir))
+        steps_by_case, dropped = select_steps(rollout)
+        print(
+            f"[{rollout.name}] passed={sum(rollout.passed.values())}/{len(rollout.passed)} "
+            f"kept={len(steps_by_case)} dropped={dict(dropped)} suites={rollout.suites}"
         )
-    return out
+        seen_cases.update(case_id for case_id, passed in rollout.passed.items() if not passed)
+        seen_cases.update(steps_by_case)
+        for case_id, steps in steps_by_case.items():
+            # max 2 per case. an easy question passes in every rollout, and without a cap the data
+            # would be mostly easy questions.
+            if len(kept[case_id]) < args.max_per_case:
+                kept[case_id].append(steps)
+
+    steps = [step for case_id in sorted(kept) for steps in kept[case_id] for step in steps]
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    lines = [json.dumps(step, ensure_ascii=False) + "\n" for step in steps]
+    out.write_text("".join(lines), encoding="utf-8")
+
+    still_failed = sorted(seen_cases - set(kept))
+    if args.failed_out:
+        Path(args.failed_out).write_text("\n".join(still_failed) + "\n", encoding="utf-8")
+    print_summary(kept, steps, len(seen_cases), len(still_failed))
 
 
-def content_to_str(raw: Any) -> str:
-    if isinstance(raw, str):
-        return raw
-    if isinstance(raw, list):
-        parts: list[str] = []
-        for item in raw:
-            if isinstance(item, dict) and "text" in item:
-                parts.append(str(item["text"]))
-            elif isinstance(item, str):
-                parts.append(item)
-        return "\n".join(parts)
-    return ""
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--rollouts", nargs="+", required=True)
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--failed-out", default="", help="Optional path to write failed case IDs")
+    parser.add_argument("--max-per-case", type=int, default=2)
+    return parser.parse_args()
 
 
-def normalize_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
-    norm: list[dict[str, Any]] = []
-    for m in messages:
-        role = m.get("role")
-        txt = content_to_str(m.get("content"))
-        if role == "assistant":
-            entry: dict[str, Any] = {"role": "assistant", "content": txt}
-            if m.get("reasoning_content"):
-                entry["reasoning_content"] = m["reasoning_content"]
-            if m.get("tool_calls"):
-                tcs = normalize_tool_calls(m["tool_calls"])
-                if tcs is None:
-                    return None
-                entry["tool_calls"] = tcs
-            norm.append(entry)
-        elif role == "tool":
-            norm.append(
-                {
-                    "role": "tool",
-                    "content": txt,
-                    **({"tool_call_id": m["tool_call_id"]} if m.get("tool_call_id") else {}),
-                    **({"name": m["name"]} if m.get("name") else {}),
-                }
-            )
-        else:
-            norm.append({"role": role, "content": txt})
-    return norm
-
-
-def process_rollout(rollout_dir: Path) -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]]:
+def load_rollout(rollout_dir: Path) -> Rollout:
     report_path = rollout_dir / "report.json"
     proxy_path = rollout_dir / "proxy_calls.jsonl"
     if not report_path.exists() or not proxy_path.exists():
         raise FileNotFoundError(f"Missing report.json or proxy_calls.jsonl in {rollout_dir}")
 
     report = json.loads(report_path.read_text(encoding="utf-8"))
+    passed: dict[str, bool] = {}
+    for result in report["results"]:
+        # one failed grader and the whole case is out.
+        case_id = result["case_id"]
+        passed[case_id] = passed.get(case_id, True) and bool(result["score"]["passed"])
+
+    lines = proxy_path.read_text(encoding="utf-8").splitlines()
+    calls, unmatched_calls = group_calls([json.loads(line) for line in lines if line.strip()])
+    suites = {suite["suite"]: f"{suite['passed']}/{suite['total']}" for suite in report["suites"]}
+    return Rollout(rollout_dir.name, passed, calls, unmatched_calls, suites)
+
+
+def group_calls(calls: list[dict[str, Any]]) -> tuple[dict[str, list[dict[str, Any]]], int]:
+    """The calls of each case, and how many belong to none."""
     by_case: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for r in report["results"]:
-        by_case[r["case_id"]].append(r)
-
-    # all() and not any(). one failed grader and the whole case is out.
-    passed_cases = {
-        cid for cid, rs in by_case.items() if rs and all(x["score"]["passed"] for x in rs)
-    }
-    failed_cases = sorted(set(by_case) - passed_cases)
-
-    # Group proxy calls by case_id
-    calls_by_case: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    current_cid: str | None = None
+    case_id: str | None = None
     unmatched = 0
-
-    for line in proxy_path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        rec = json.loads(line)
-        req = rec.get("request") or {}
-        msgs = req.get("messages") or []
-        sys_txt = ""
-        if msgs and msgs[0].get("role") == "system":
-            sys_txt = content_to_str(msgs[0].get("content"))
-
+    for call in calls:
+        messages = (call.get("request") or {}).get("messages") or []
+        system = ""
+        if messages and messages[0].get("role") == "system":
+            system = content_to_text(messages[0].get("content"))
         # the log is just a flat list of calls, nothing says which case they belong to. but the
         # prompt has "The user is `eval-<case id>`", so we can read it from there.
-        m = USER_RE.search(sys_txt)
-        if m:
-            current_cid = m.group(1)
-            rec["_step_type"] = "agent"
-            calls_by_case[current_cid].append(rec)
+        user = USER_RE.search(system)
+        if user:
+            case_id = user.group(1)
+            by_case[case_id].append({**call, "step_type": "agent"})
         # the grounding check is a separate small call with no user in it. it always comes right
         # after the turn it checks, so it belongs to the last case we saw.
-        elif sys_txt.startswith("You check one reply that Sparky") and current_cid is not None:
-            rec["_step_type"] = "grounding_check"
-            calls_by_case[current_cid].append(rec)
+        elif system.startswith(GROUNDING_CHECK_START) and case_id is not None:
+            by_case[case_id].append({**call, "step_type": "grounding_check"})
         else:
             unmatched += 1
+    return by_case, unmatched
 
-    kept_by_case: dict[str, list[dict[str, Any]]] = {}
-    dropped_reasons: Counter[str] = Counter()
 
-    for cid in sorted(passed_cases):
-        raw_calls = calls_by_case.get(cid, [])
-        if not raw_calls:
-            dropped_reasons["no_proxy_calls"] += 1
+def select_steps(rollout: Rollout) -> tuple[dict[str, list[Step]], Counter[str]]:
+    """The steps worth copying of every passed case, and why the others were dropped."""
+    kept: dict[str, list[Step]] = {}
+    dropped: Counter[str] = Counter()
+    for case_id in sorted(rollout.passed):
+        if not rollout.passed[case_id]:
             continue
-
-        # Validate steps of this passing case cleanly:
-        # Keep high-quality steps (initial decisions, read_page/calculate/remember pivots,
-        # clean final answers, and valid grounding checks) while excluding empty Voyager
-        # tools=0 glitches or redundant late search-spam steps.
-        valid_steps: list[dict[str, Any]] = []
-        case_ok = True
-        seen_tc_sigs: set[tuple[str, str]] = set()
-        agent_step_idx = 0
-        has_bad_final = False
-
-        for rec in raw_calls:
-            if rec.get("status") != 200:
-                dropped_reasons["non_200_step"] += 1
-                continue
-            req = rec["request"]
-            resp = rec.get("response") or {}
-            step_type = rec["_step_type"]
-            content = (resp.get("content") or "").strip()
-            reasoning = (resp.get("reasoning_content") or "").strip()
-            tcs = normalize_tool_calls(resp.get("tool_calls"))
-            if tcs is None:
-                dropped_reasons["bad_tool_call_json"] += 1
-                case_ok = False
-                break
-
-            if step_type == "grounding_check":
-                if content not in ("LOOK", "OK"):
-                    continue
-                norm_msgs = normalize_messages(req.get("messages") or [])
-                if not norm_msgs:
-                    continue
-                valid_steps.append(
-                    {
-                        "case_id": cid,
-                        "rollout": rollout_dir.name,
-                        "step_type": "grounding_check",
-                        "messages": norm_msgs,
-                        "tools": None,
-                        "enable_thinking": False,
-                        "assistant": {"content": content, "reasoning_content": "", "tool_calls": []},
-                    }
-                )
-                continue
-
-            # Agent step
-            agent_step_idx += 1
-            if not content and not tcs:
-                # Skip Voyager empty tools=0 glitch without throwing away earlier clean steps
-                dropped_reasons["skipped_empty_step"] += 1
-                continue
-
-            if tcs:
-                step_sigs = [
-                    (
-                        tc["function"]["name"],
-                        json.dumps(tc["function"]["arguments"], sort_keys=True),
-                    )
-                    for tc in tcs
-                ]
-                # Skip duplicate tool calls
-                if any(s in seen_tc_sigs for s in step_sigs):
-                    dropped_reasons["skipped_dup_tc_step"] += 1
-                    continue
-                seen_tc_sigs.update(step_sigs)
-
-                # a model that searches, searches and searches again never answers. those steps
-                # are "right" one by one, but we dont want to teach the habit.
-                # Skip redundant late search-only spam steps (step >= 3 with only search)
-                tc_names = {tc["function"]["name"] for tc in tcs}
-                if agent_step_idx >= 3 and tc_names == {"search"}:
-                    dropped_reasons["skipped_late_search_loop"] += 1
-                    continue
-            else:
-                low = content.lower()
-                if any(term in low for term in INTERNAL_LEAKS):
-                    dropped_reasons["internal_leak"] += 1
-                    has_bad_final = True
-                    continue
-                if not cid.startswith("ref-") and any(p in low for p in HAND_BACK_PHRASES):
-                    dropped_reasons["hand_back_phrase"] += 1
-                    has_bad_final = True
-                    continue
-                # Skip broken tools=0 pseudo-tool-intent replies
-                if not req.get("tools") and any(
-                    pat in low for pat in ("let me read that", "let me try reading", "let me search")
-                ):
-                    dropped_reasons["skipped_broken_answer_only"] += 1
-                    continue
-
-            norm_msgs = normalize_messages(req.get("messages") or [])
-            if not norm_msgs:
-                dropped_reasons["bad_history_msgs"] += 1
-                continue
-
-            ctk = req.get("chat_template_kwargs") or {}
-            enable_thinking = bool(ctk.get("enable_thinking", False))
-            # if thinking was off, dont teach thoughts. otherwise it learns to think out loud
-            # exactly when we told it not to.
-            if not enable_thinking:
-                reasoning = ""
-
-            valid_steps.append(
-                {
-                    "case_id": cid,
-                    "rollout": rollout_dir.name,
-                    "step_type": "agent",
-                    "messages": norm_msgs,
-                    "tools": req.get("tools") or None,
-                    "enable_thinking": enable_thinking,
-                    "assistant": {
-                        "content": content,
-                        "reasoning_content": reasoning,
-                        "tool_calls": tcs,
-                    },
-                }
-            )
-
-        if has_bad_final:
-            case_ok = False
-
-        if case_ok and any(s["step_type"] == "agent" for s in valid_steps):
-            kept_by_case[cid] = valid_steps
-
-    stats = {
-        "rollout": rollout_dir.name,
-        "total_cases": len(by_case),
-        "passed_cases": len(passed_cases),
-        "kept_cases": len(kept_by_case),
-        "failed_cases": failed_cases,
-        "unmatched_proxy_calls": unmatched,
-        "dropped_reasons": dict(dropped_reasons),
-        "suites": {s["suite"]: f"{s['passed']}/{s['total']}" for s in report["suites"]},
-    }
-    return kept_by_case, stats
+        calls = rollout.calls.get(case_id, [])
+        if not calls:
+            dropped["no_proxy_calls"] += 1
+            continue
+        selector = StepSelector(case_id, rollout.name)
+        for call in calls:
+            selector.add(call)
+        dropped += selector.dropped
+        if selector.is_usable:
+            kept[case_id] = selector.steps
+    return kept, dropped
 
 
-def main() -> None:
-    p = argparse.ArgumentParser()
-    p.add_argument("--rollouts", nargs="+", required=True)
-    p.add_argument("--out", required=True)
-    p.add_argument("--failed-out", default="", help="Optional path to write failed case IDs")
-    p.add_argument("--max-per-case", type=int, default=2)
-    args = p.parse_args()
+class StepSelector:
+    """Goes over the calls of one passed case and keeps the steps we want copied.
 
-    all_kept: dict[str, list[list[dict[str, Any]]]] = defaultdict(list)
-    all_seen_cases: set[str] = set()
-    all_passed_cases: set[str] = set()
+    The good steps stay (first decisions, reading a page, clean final answers, grounding checks),
+    also when an empty reply or a search loop later in the same case is dropped.
+    """
 
-    for rdir in args.rollouts:
-        kept, st = process_rollout(Path(rdir))
-        print(
-            f"[{st['rollout']}] passed={st['passed_cases']}/{st['total_cases']} "
-            f"kept={st['kept_cases']} dropped={st['dropped_reasons']} suites={st['suites']}"
+    def __init__(self, case_id: str, rollout_name: str):
+        self.case_id = case_id
+        self.rollout_name = rollout_name
+        self.steps: list[Step] = []
+        self.dropped: Counter[str] = Counter()
+        self.agent_steps = 0
+        self.seen_calls: set[tuple[str, str]] = set()
+
+    @property
+    def is_usable(self) -> bool:
+        has_agent_step = any(step["step_type"] == "agent" for step in self.steps)
+        return has_agent_step and not SPOILS_CASE & self.dropped.keys()
+
+    def add(self, call: dict[str, Any]) -> None:
+        # the case is out already, so theres nothing to learn from the rest of it.
+        if "bad_tool_call_json" in self.dropped:
+            return
+        if call.get("status") != 200:
+            self.dropped["non_200_step"] += 1
+            return
+        response = call.get("response") or {}
+        tool_calls = normalize_tool_calls(response.get("tool_calls"))
+        if tool_calls is None:
+            self.dropped["bad_tool_call_json"] += 1
+        elif call["step_type"] == "grounding_check":
+            self.add_grounding_check(call["request"], response)
+        else:
+            self.add_agent_step(call["request"], response, tool_calls)
+
+    def add_grounding_check(self, request: dict[str, Any], response: dict[str, Any]) -> None:
+        verdict = (response.get("content") or "").strip()
+        messages = normalize_messages(request.get("messages") or [])
+        if verdict in GROUNDING_VERDICTS and messages:
+            self.keep("grounding_check", messages, content=verdict)
+
+    def add_agent_step(
+        self, request: dict[str, Any], response: dict[str, Any], tool_calls: list[dict[str, Any]]
+    ) -> None:
+        self.agent_steps += 1
+        content = (response.get("content") or "").strip()
+        tools = request.get("tools") or None
+        if tool_calls:
+            reason = self.reason_to_drop_calls(tool_calls)
+        else:
+            reason = self.reason_to_drop_answer(content, has_tools=bool(tools))
+        messages = normalize_messages(request.get("messages") or [])
+        if not reason and not messages:
+            reason = "bad_history_msgs"
+        if reason:
+            self.dropped[reason] += 1
+            return
+
+        template_args = request.get("chat_template_kwargs") or {}
+        enable_thinking = bool(template_args.get("enable_thinking", False))
+        # if thinking was off, dont teach thoughts. otherwise it learns to think out loud
+        # exactly when we told it not to.
+        reasoning = (response.get("reasoning_content") or "").strip() if enable_thinking else ""
+        self.keep(
+            "agent",
+            messages,
+            tools=tools,
+            enable_thinking=enable_thinking,
+            content=content,
+            reasoning=reasoning,
+            tool_calls=tool_calls,
         )
-        all_seen_cases.update(st["failed_cases"])
-        all_seen_cases.update(kept.keys())
-        all_passed_cases.update(kept.keys())
-        for cid, steps in kept.items():
-            # max 2 per case. an easy question passes in every rollout, and without a cap the data
-            # would be mostly easy questions.
-            if len(all_kept[cid]) < args.max_per_case:
-                all_kept[cid].append(steps)
 
-    out_path = Path(args.out)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    total_steps = 0
-    step_types: Counter[str] = Counter()
-    thinking_counts: Counter[bool] = Counter()
-    tool_counts: Counter[str] = Counter()
+    def reason_to_drop_calls(self, tool_calls: list[dict[str, Any]]) -> str | None:
+        functions = [call["function"] for call in tool_calls]
+        signatures = {
+            (function["name"], json.dumps(function["arguments"], sort_keys=True))
+            for function in functions
+        }
+        if signatures & self.seen_calls:
+            return "skipped_dup_tc_step"
+        self.seen_calls |= signatures
+        # a model that searches, searches and searches again never answers. those steps are
+        # "right" one by one, but we dont want to teach the habit.
+        only_searches = all(function["name"] == "search" for function in functions)
+        if self.agent_steps >= LATE_STEP and only_searches:
+            return "skipped_late_search_loop"
+        return None
 
-    with out_path.open("w", encoding="utf-8") as f:
-        for cid in sorted(all_kept):
-            for traj in all_kept[cid]:
-                for step in traj:
-                    f.write(json.dumps(step, ensure_ascii=False) + "\n")
-                    total_steps += 1
-                    step_types[step["step_type"]] += 1
-                    thinking_counts[step["enable_thinking"]] += 1
-                    for tc in step["assistant"]["tool_calls"]:
-                        tool_counts[tc["function"]["name"]] += 1
+    def reason_to_drop_answer(self, content: str, *, has_tools: bool) -> str | None:
+        answer = content.lower()
+        if not answer:
+            return "skipped_empty_step"
+        if any(term in answer for term in INTERNAL_LEAKS):
+            return "internal_leak"
+        # a refusal may say where to go instead. everywhere else its handing the student back.
+        is_refusal = self.case_id.startswith("ref-")
+        if not is_refusal and any(phrase in answer for phrase in HAND_BACK_BANS):
+            return "hand_back_phrase"
+        # it was out of tools and still says it will go and look.
+        if not has_tools and any(phrase in answer for phrase in UNFINISHED_ANSWERS):
+            return "skipped_broken_answer_only"
+        return None
 
-    still_failed = sorted(all_seen_cases - all_passed_cases)
-    if args.failed_out:
-        Path(args.failed_out).write_text("\n".join(still_failed) + "\n", encoding="utf-8")
+    def keep(
+        self,
+        step_type: str,
+        messages: list[dict[str, Any]],
+        *,
+        content: str,
+        tools: list[dict[str, Any]] | None = None,
+        enable_thinking: bool = False,
+        reasoning: str = "",
+        tool_calls: list[dict[str, Any]] | None = None,
+    ) -> None:
+        self.steps.append(
+            {
+                "case_id": self.case_id,
+                "rollout": self.rollout_name,
+                "step_type": step_type,
+                "messages": messages,
+                "tools": tools,
+                "enable_thinking": enable_thinking,
+                "assistant": {
+                    "content": content,
+                    "reasoning_content": reasoning,
+                    "tool_calls": tool_calls or [],
+                },
+            }
+        )
 
+
+def print_summary(
+    kept: dict[str, list[list[Step]]], steps: list[Step], seen_cases: int, still_failed: int
+) -> None:
+    step_types = Counter(step["step_type"] for step in steps)
+    thinking = Counter(step["enable_thinking"] for step in steps)
+    tools = Counter(
+        call["function"]["name"] for step in steps for call in step["assistant"]["tool_calls"]
+    )
     print("\n=== SFT DATASET SUMMARY ===")
-    print(f"Unique cases kept  : {len(all_kept)} / {len(all_seen_cases)}")
-    print(f"Trajectories kept  : {sum(len(v) for v in all_kept.values())}")
-    print(f"Total model steps  : {total_steps}")
+    print(f"Unique cases kept  : {len(kept)} / {seen_cases}")
+    print(f"Trajectories kept  : {sum(len(trajectories) for trajectories in kept.values())}")
+    print(f"Total model steps  : {len(steps)}")
     print(f"Step types         : {dict(step_types)}")
-    print(f"enable_thinking    : {dict(thinking_counts)}")
-    print(f"Tool calls taught  : {dict(tool_counts.most_common())}")
-    print(f"Still failed cases : {len(still_failed)}")
+    print(f"enable_thinking    : {dict(thinking)}")
+    print(f"Tool calls taught  : {dict(tools.most_common())}")
+    print(f"Still failed cases : {still_failed}")
 
 
 if __name__ == "__main__":
