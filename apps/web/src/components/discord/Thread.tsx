@@ -1,8 +1,8 @@
+import { stepsOf, toButton, type Example } from "./examples";
 import { finishedCard, threadName } from "./format";
+import { ThreadIcon } from "./icons";
 import Message from "./Message";
 import { SPARKY } from "./people";
-import { button, stepsOf, type Example } from "./examples";
-import { ThreadIcon } from "./Window";
 
 /** A thread as Discord shows it once Sparky has answered: the question, then the reply. */
 const Thread = ({ example }: { example: Example }) => (
@@ -17,7 +17,7 @@ const Thread = ({ example }: { example: Example }) => (
         author={SPARKY}
         time="Today at 4:02 PM"
         text={finishedCard(stepsOf(example), example.answer)}
-        buttons={example.calls.map((c) => button(c.source))}
+        buttons={example.calls.map((call) => toButton(call.source))}
       />
     </div>
   </div>

@@ -1,10 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import { INNER, LINE, OUTER } from "./body";
+import { useWatchingEye } from "./useWatchingEye";
 
 /** What Sparky is doing: resting, working, pleased for a moment, dozing on an empty page, or sorry. */
 export type Mood = "idle" | "thinking" | "done" | "sleepy" | "sad";
-
-const REACH = 7;
 
 /**
  * The Sparky dragon drawn as an S. It breathes and blinks at rest; while it works, a spark runs down
@@ -21,36 +20,11 @@ const Sparky = ({
   still?: boolean;
   className?: string;
 }) => {
-  const root = useRef<SVGSVGElement>(null);
+  const drawing = useRef<SVGSVGElement>(null);
   const pupil = useRef<SVGCircleElement>(null);
-
-  useEffect(() => {
-    const svg = root.current;
-    const dot = pupil.current;
-    if (!watch || !svg || !dot || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    let frame = 0;
-    const look = (e: PointerEvent) => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        const box = svg.getBoundingClientRect();
-        const eyeX = box.left + box.width * (566 / 720);
-        const eyeY = box.top + box.height * (190 / 780);
-        const dx = e.clientX - eyeX;
-        const dy = e.clientY - eyeY;
-        const far = Math.hypot(dx, dy) || 1;
-        const pull = Math.min(1, far / 240);
-        dot.setAttribute("transform", `translate(${((dx / far) * REACH * pull).toFixed(1)} ${((dy / far) * REACH * 0.6 * pull).toFixed(1)})`);
-      });
-    };
-    window.addEventListener("pointermove", look);
-    return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener("pointermove", look);
-    };
-  }, [watch]);
-
+  useWatchingEye(drawing, pupil, watch);
   return (
-    <svg ref={root} viewBox="0 0 720 780" aria-hidden data-mood={mood} data-still={still || undefined} className={`sparky ${className}`}>
+    <svg ref={drawing} viewBox="0 0 720 780" aria-hidden data-mood={mood} data-still={still || undefined} className={`sparky ${className}`}>
       <g className="sparky-body">
         <path d={OUTER} fill="var(--color-shu-deep)" />
         <path d={INNER} fill="var(--color-shu)" />

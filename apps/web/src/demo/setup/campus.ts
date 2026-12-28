@@ -1,12 +1,9 @@
 /** The fictional campus the setup video configures, on the reserved example.edu domain. */
 export const CAMPUS = {
   name: "Example University",
-  registrar: "registrar.example.edu",
-  page: "https://registrar.example.edu/calendar",
-  rec: "https://rec.example.edu/hours",
-  recLabel: "EU Rec Center Hours",
-  canvas: "canvas.example.edu",
-  guild: "1290457783312334848",
+  guildId: "1290457783312334848",
+  calendar: { label: "Academic Calendar", url: "https://registrar.example.edu/calendar" },
+  recCenter: { label: "EU Rec Center Hours", url: "https://rec.example.edu/hours" },
 };
 
 /** The campus MCP server the developer adds, and the tools it lists. */

@@ -24,9 +24,14 @@ flowchart LR
 
 | Where | What |
 |---|---|
-| `src/chat/` | engine client, streamed status line, smooth typing |
-| `src/app/` | shared layout: `session.tsx`, `ChatFrame.tsx`, `ChatList.tsx`, `Frame.tsx` (admin), `motion.ts`, `theme.ts` |
+| `src/pages/` | one file per page; a page only connects hooks and components |
+| `src/engine/` | the one place that talks to the engine: `request.ts` (errors in words), `sse.ts` (streamed frames), `useLoad.ts` |
+| `src/chat/`, `src/account/`, `src/admin/` | the calls and hooks of each area: `client.ts`, `types.ts`, `use*.ts` |
+| `src/app/` | shared layout: `Signed.tsx`, `ChatFrame.tsx`, `ChatList.tsx`, `Frame.tsx`, `motion.ts`, `useTheme.ts` |
+| `src/components/chat/` | what a chat is drawn with |
 | `src/components/sparky/` | the animated dragon and its moods (`cue.ts`) |
+| `src/components/site/`, `dragon/`, `discord/` | the landing page, the dragon on it, and the Discord mockups |
+| `src/demo/` | the demo videos: `timeline.ts` (the clock), `video.ts`, `day/`, `setup/` |
 | `src/proxy/engine.ts` | the edge proxy |
 
 - `VITE_ENGINE_URL` is read at build time (`/api/engine` on Vercel). Without it the chat says it is not set up.

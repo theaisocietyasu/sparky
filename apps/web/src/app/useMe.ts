@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { Me } from "../chat/types";
+import type { Me } from "../account/types";
 
 /** The signed-in student and sign-out. */
 export type Session = { me: Me; signOut: () => void };
@@ -16,3 +16,6 @@ export const useMe = () => {
 
 /** Whether the student may open the admin pages. */
 export const isModerator = (me: Me) => me.roles.length > 0;
+
+/** The letter that stands for the student where there is no picture. */
+export const initialOf = (me: Me) => me.name.slice(0, 1).toUpperCase();

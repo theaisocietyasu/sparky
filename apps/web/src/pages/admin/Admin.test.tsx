@@ -49,7 +49,7 @@ describe("admin pages", () => {
     expect(toggle).toBeChecked();
     fireEvent.click(toggle);
     await waitFor(() => expect(screen.getByRole("switch", { name: "Offer run_sandbox" })).not.toBeChecked());
-    expect(calls.find((c) => c.method === "POST")?.body).toEqual({ on: false });
+    expect(calls.find((call) => call.method === "POST")?.body).toEqual({ on: false });
   });
 
   it("saves edited instructions and returns to the configured ones", async () => {
@@ -64,7 +64,7 @@ describe("admin pages", () => {
     fireEvent.change(box, { target: { value: "Be kind." } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     fireEvent.click(screen.getByRole("button", { name: /configured instructions/i }));
-    await waitFor(() => expect(calls.filter((c) => c.method === "PUT").map((c) => c.body)).toEqual([{ text: "Be kind." }, { text: null }]));
+    await waitFor(() => expect(calls.filter((call) => call.method === "PUT").map((call) => call.body)).toEqual([{ text: "Be kind." }, { text: null }]));
   });
 
   it("rolls back to an earlier change from the history", async () => {
@@ -80,7 +80,7 @@ describe("admin pages", () => {
     open("/admin/history");
     expect(await screen.findByText("run_sandbox off")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Roll back to change 1" }));
-    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/admin/rollback/1"))).toBe(true));
+    await waitFor(() => expect(calls.some((call) => call.method === "POST" && call.url.endsWith("/admin/rollback/1"))).toBe(true));
   });
 
   it("denies a held action", async () => {
@@ -102,7 +102,7 @@ describe("admin pages", () => {
     const calls = engine({ "GET /web/me": () => Response.json({ ...MOD, roles: [] }) });
     open("/admin");
     expect(await screen.findByRole("alert")).toHaveTextContent(/manage server role/i);
-    expect(calls.some((c) => c.url.includes("/admin/"))).toBe(false);
+    expect(calls.some((call) => call.url.includes("/admin/"))).toBe(false);
   });
 
   it("shows the refusal when the engine denies a moderator", async () => {

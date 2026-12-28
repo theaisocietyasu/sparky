@@ -1,8 +1,9 @@
 import { ArrowLeft, Database, Gauge, History, LayoutDashboard, ListChecks, ScrollText, ShieldAlert, ShieldCheck, Wrench } from "lucide-react";
-import { motion, useReducedMotion } from "motion/react";
+import { motion } from "motion/react";
 import { Suspense } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
 import Frame, { type NavGroup } from "../../app/Frame";
+import { useStill } from "../../app/motion";
 import { isModerator, useMe } from "../../app/useMe";
 import { Empty } from "./ui";
 
@@ -33,20 +34,13 @@ const GROUPS: NavGroup[] = [
   },
 ];
 
-const back = (
-  <Link to="/chat" className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2 text-sm text-dim hover:bg-sunk hover:text-fg">
-    <ArrowLeft className="size-4" />
-    Back to chat
-  </Link>
-);
-
 /** Layout route of /admin: the admin sidebar, and the page with a short fade on each route change. */
 const AdminLayout = () => {
   const { me } = useMe();
   const { pathname } = useLocation();
-  const still = useReducedMotion() ?? false;
+  const still = useStill();
   return (
-    <Frame label="Admin" badge="Admin" actions={back} groups={GROUPS}>
+    <Frame label="Admin" badge="Admin" actions={<BackToChat />} groups={GROUPS}>
       <main className="flex-1 overflow-y-auto">
         <motion.div
           key={pathname}
@@ -60,14 +54,25 @@ const AdminLayout = () => {
               <Outlet />
             </Suspense>
           ) : (
-            <div role="alert">
-              <Empty icon={ShieldAlert} title="This needs the Manage Server role in the Discord server." hint="Ask a server manager for the role, then sign in again." />
-            </div>
+            <NotAllowed />
           )}
         </motion.div>
       </main>
     </Frame>
   );
 };
+
+const BackToChat = () => (
+  <Link to="/chat" className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2 text-sm text-dim hover:bg-sunk hover:text-fg">
+    <ArrowLeft className="size-4" />
+    Back to chat
+  </Link>
+);
+
+const NotAllowed = () => (
+  <div role="alert">
+    <Empty icon={ShieldAlert} title="This needs the Manage Server role in the Discord server." hint="Ask a server manager for the role, then sign in again." />
+  </div>
+);
 
 export default AdminLayout;

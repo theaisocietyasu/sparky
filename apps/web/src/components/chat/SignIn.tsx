@@ -1,6 +1,7 @@
-import { loginUrl } from "../../chat/client";
+import { loginUrl } from "../../account/client";
 
-const NOTES: Record<string, string> = {
+/** Why the last sign-in did not work, by the outcome the engine puts in the address. */
+const OUTCOMES: Record<string, string> = {
   not_member: "That Discord account is not in the server Sparky serves.",
   expired: "The sign-in took too long. Try again.",
   cancelled: "The sign-in was cancelled.",
@@ -20,9 +21,9 @@ const SignIn = ({ outcome }: { outcome: string | null }) => (
       <img src="/brand/sparkyai-logo.png" alt="" width={717} height={779} className="h-14 w-auto" />
       <h1 className="mt-6 text-2xl font-semibold tracking-tight">Chat with Sparky</h1>
       <p className="mt-2 text-sm text-dim">Sign in with the Discord account you use in the server.</p>
-      {outcome && NOTES[outcome] && (
+      {outcome && OUTCOMES[outcome] && (
         <p role="alert" className="mt-5 w-full rounded-lg border border-bad/30 bg-bad/10 px-3 py-2 text-sm text-bad">
-          {NOTES[outcome]}
+          {OUTCOMES[outcome]}
         </p>
       )}
       <a

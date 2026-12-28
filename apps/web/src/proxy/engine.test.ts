@@ -1,21 +1,21 @@
 import { describe, expect, it, vi } from "vitest";
-import { forward, target } from "./engine";
+import { forward, toEngineUrl } from "./engine";
 
 const ENGINE = "https://pod-8080.proxy.runpod.net/";
 
-describe("target", () => {
+describe("toEngineUrl", () => {
   it("maps the rewrite query and the plain path onto the engine", () => {
-    expect(target(new URL("https://s.org/api/engine?__path=web/callback&code=1&state=x"), ENGINE)).toBe(
+    expect(toEngineUrl(new URL("https://s.org/api/engine?__path=web/callback&code=1&state=x"), ENGINE)).toBe(
       "https://pod-8080.proxy.runpod.net/web/callback?code=1&state=x",
     );
-    expect(target(new URL("https://s.org/api/engine/web/me"), ENGINE)).toBe(
+    expect(toEngineUrl(new URL("https://s.org/api/engine/web/me"), ENGINE)).toBe(
       "https://pod-8080.proxy.runpod.net/web/me",
     );
   });
 
   it("refuses paths outside the prefix or with dot segments", () => {
-    expect(target(new URL("https://s.org/other"), ENGINE)).toBeNull();
-    expect(target(new URL("https://s.org/api/engine?__path=../admin"), ENGINE)).toBeNull();
+    expect(toEngineUrl(new URL("https://s.org/other"), ENGINE)).toBeNull();
+    expect(toEngineUrl(new URL("https://s.org/api/engine?__path=../admin"), ENGINE)).toBeNull();
   });
 });
 
@@ -35,12 +35,12 @@ describe("forward", () => {
     const request = new Request("https://s.org/api/engine?__path=web/login", {
       headers: { cookie: "sparky_session=abc", "sec-fetch-site": "same-origin", host: "s.org" },
     });
-    const res = await forward(request, ENGINE, send as unknown as typeof fetch);
+    const response = await forward(request, ENGINE, send as unknown as typeof fetch);
     expect(send).toHaveBeenCalledWith("https://pod-8080.proxy.runpod.net/web/login", expect.anything());
-    expect(res.status).toBe(303);
-    expect(res.headers.get("location")).toBe("https://discord.com/oauth2/authorize");
-    expect(res.headers.getSetCookie()).toEqual(["a=1; Path=/api/engine/web", "b=2; Path=/"]);
-    expect(res.headers.has("content-encoding")).toBe(false);
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe("https://discord.com/oauth2/authorize");
+    expect(response.headers.getSetCookie()).toEqual(["a=1; Path=/api/engine/web", "b=2; Path=/"]);
+    expect(response.headers.has("content-encoding")).toBe(false);
   });
 
   it("answers 503 without an engine and 502 when it is down", async () => {

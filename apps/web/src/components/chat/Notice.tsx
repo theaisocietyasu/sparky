@@ -1,7 +1,7 @@
-import { BellRing, ThumbsDown, ThumbsUp } from "lucide-react";
+import { BellRing, type LucideIcon, ThumbsDown, ThumbsUp } from "lucide-react";
 import { useState } from "react";
-import { nudgeLabel } from "../../app/nudges";
-import { rateNotice } from "../../chat/client";
+import { rateNotice } from "../../account/client";
+import { nudgeLabel } from "../../account/nudges";
 import type { NoticeRef } from "../../chat/types";
 import { cue } from "../sparky/cue";
 
@@ -15,32 +15,40 @@ export const NoticeTag = ({ notice }: { notice: NoticeRef }) => (
 
 /** Thumbs on a check-in. Not useful switches that kind off and says so. A reminder has none. */
 export const NoticeThumbs = ({ notice }: { notice: NoticeRef }) => {
-  const [rated, setRated] = useState<boolean | null>(null);
+  const [rating, setRating] = useState<boolean | null>(null);
   const [note, setNote] = useState<string | null>(null);
   if (notice.kind === "reminder") return null;
-  const rate = (helpful: boolean) => {
+
+  const rate = async (helpful: boolean) => {
     if (helpful) cue();
-    setRated(helpful);
-    rateNotice(notice.id, helpful)
-      .then((r) => setNote(r.turned_off ? `No more ${nudgeLabel(r.turned_off).toLowerCase()}. Turn it back on in Settings.` : null))
-      .catch(() => setRated(null));
+    setRating(helpful);
+    try {
+      const { turned_off: turnedOff } = await rateNotice(notice.id, helpful);
+      setNote(turnedOff ? `No more ${nudgeLabel(turnedOff).toLowerCase()}. Turn it back on in Settings.` : null);
+    } catch {
+      setRating(null);
+    }
   };
-  const button = (helpful: boolean, label: string, Icon: typeof ThumbsUp) => (
-    <button
-      type="button"
-      aria-label={label}
-      aria-pressed={rated === helpful}
-      onClick={() => rate(helpful)}
-      className={`grid size-7 place-items-center rounded-md transition-colors hover:bg-sunk ${rated === helpful ? "text-kin" : "text-dim hover:text-fg"}`}
-    >
-      <Icon className="size-3.5" />
-    </button>
-  );
+
   return (
     <>
-      {button(true, "Useful", ThumbsUp)}
-      {button(false, "Not useful", ThumbsDown)}
+      <Thumb label="Useful" icon={ThumbsUp} isPressed={rating === true} onClick={() => rate(true)} />
+      <Thumb label="Not useful" icon={ThumbsDown} isPressed={rating === false} onClick={() => rate(false)} />
       {note && <span className="text-xs text-dim">{note}</span>}
     </>
   );
 };
+
+type ThumbProps = { label: string; icon: LucideIcon; isPressed: boolean; onClick: () => void };
+
+const Thumb = ({ label, icon: Icon, isPressed, onClick }: ThumbProps) => (
+  <button
+    type="button"
+    aria-label={label}
+    aria-pressed={isPressed}
+    onClick={onClick}
+    className={`grid size-7 place-items-center rounded-md transition-colors hover:bg-sunk ${isPressed ? "text-kin" : "text-dim hover:text-fg"}`}
+  >
+    <Icon className="size-3.5" />
+  </button>
+);

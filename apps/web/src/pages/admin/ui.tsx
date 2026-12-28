@@ -1,6 +1,22 @@
+// the pieces every admin page is built from, so they all look and read the same.
+
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { status as statusOf, type Tone } from "../../admin/format";
+import { describeStatus, type Tone } from "../../admin/format";
+
+const TONES: Record<Tone, string> = {
+  good: "bg-good/10 text-good",
+  warn: "bg-warn/10 text-warn",
+  bad: "bg-bad/10 text-bad",
+  plain: "bg-sunk text-dim",
+};
+
+/** The looks of a button, by what it does. */
+const BUTTONS = {
+  primary: "h-9 bg-fg px-3.5 font-medium text-canvas hover:opacity-90",
+  secondary: "h-9 border border-edge bg-raised px-3.5 hover:bg-sunk",
+  danger: "h-8 border border-edge px-3 text-bad hover:border-bad/40 hover:bg-bad/10",
+};
 
 /** The title row of an admin page, with its actions on the right. */
 export const PageHeader = ({ title, description, actions }: { title: string; description?: string; actions?: ReactNode }) => (
@@ -38,18 +54,11 @@ export const Empty = ({ icon: Icon, title, hint }: { icon: LucideIcon; title: st
 /** Grey bars in place of rows while a list loads. */
 export const Loading = ({ rows = 4 }: { rows?: number }) => (
   <div aria-hidden className="space-y-2 p-4">
-    {Array.from({ length: rows }, (_, i) => (
-      <div key={i} className="h-10 animate-pulse rounded-lg bg-sunk" />
+    {Array.from({ length: rows }, (_, index) => (
+      <div key={index} className="h-10 animate-pulse rounded-lg bg-sunk" />
     ))}
   </div>
 );
-
-const TONES: Record<Tone, string> = {
-  good: "bg-good/10 text-good",
-  warn: "bg-warn/10 text-warn",
-  bad: "bg-bad/10 text-bad",
-  plain: "bg-sunk text-dim",
-};
 
 /** A small label with a tone. */
 export const Badge = ({ tone = "plain", children }: { tone?: Tone; children: ReactNode }) => (
@@ -58,21 +67,32 @@ export const Badge = ({ tone = "plain", children }: { tone?: Tone; children: Rea
 
 /** How a request ended, as a badge. */
 export const StatusBadge = ({ status }: { status: string | null }) => {
-  const [tone, label] = statusOf(status);
+  const [tone, label] = describeStatus(status);
   return <Badge tone={tone}>{label}</Badge>;
 };
 
-/** An on and off switch. */
-export const Switch = ({ on, onChange, label }: { on: boolean; onChange: (on: boolean) => void; label: string }) => (
+/** A button: the strong action of a page, a quiet one, or one that takes something away. */
+export const Button = ({
+  kind,
+  onClick,
+  disabled,
+  label,
+  children,
+}: {
+  kind: keyof typeof BUTTONS;
+  onClick: () => void;
+  disabled?: boolean;
+  /** What a screen reader says, when the words on the button are not enough. */
+  label?: string;
+  children: ReactNode;
+}) => (
   <button
     type="button"
-    role="switch"
-    aria-checked={on}
+    onClick={onClick}
+    disabled={disabled}
     aria-label={label}
-    onClick={() => onChange(!on)}
-    className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${on ? "bg-good" : "bg-edge"}`}
+    className={`inline-flex items-center gap-2 rounded-lg text-sm disabled:opacity-40 ${BUTTONS[kind]}`}
   >
-    <span className={`absolute top-0.5 left-0.5 size-4 rounded-full bg-white shadow-sm transition-transform ${on ? "translate-x-4" : ""}`} />
+    {children}
   </button>
 );
-

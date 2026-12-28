@@ -1,6 +1,7 @@
 import { ArrowRight } from "lucide-react";
-import { motion, useReducedMotion } from "motion/react";
+import { motion } from "motion/react";
 import { Link } from "react-router-dom";
+import { EASE_TRAVEL, useStill } from "@/app/motion";
 import Heading from "./Heading";
 import { CHAT } from "./content";
 
@@ -12,7 +13,7 @@ const POINTS = [
 
 /** The web chat: the same Sparky in a browser tab, shown in a window frame. */
 const OnTheWeb = () => {
-  const still = useReducedMotion() ?? false;
+  const still = useStill();
   return (
     <section id="web-chat" aria-label="Web chat" className="relative z-10 bg-paper py-20">
       <div className="mx-auto max-w-6xl px-5 sm:px-8">
@@ -20,10 +21,10 @@ const OnTheWeb = () => {
           <div>
             <Heading title="Or just open a tab." />
             <ul className="mt-6 space-y-2 text-ink-soft">
-              {POINTS.map((p) => (
-                <li key={p} className="flex gap-3">
+              {POINTS.map((point) => (
+                <li key={point} className="flex gap-3">
                   <span aria-hidden className="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-shu" />
-                  {p}
+                  {point}
                 </li>
               ))}
             </ul>
@@ -41,7 +42,7 @@ const OnTheWeb = () => {
           initial={still ? false : { opacity: 0, y: 32 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, margin: "-10% 0px" }}
-          transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ duration: 0.8, ease: EASE_TRAVEL }}
           className="mt-12 overflow-hidden rounded-2xl bg-white shadow-[0_40px_80px_-40px_rgba(20,18,16,0.6)] ring-1 ring-ink/10"
         >
           <div aria-hidden className="flex h-10 items-center gap-2 border-b border-ink/10 bg-[#f4f2ee] px-4">

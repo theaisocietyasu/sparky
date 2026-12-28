@@ -1,5 +1,5 @@
-import GithubMark from "./GithubMark";
 import { Link } from "react-router-dom";
+import GithubMark from "./GithubMark";
 import { CHAT, REPO, ROADMAP } from "./content";
 
 /** Bottom line: who made it, what it is not, and where the source is. */

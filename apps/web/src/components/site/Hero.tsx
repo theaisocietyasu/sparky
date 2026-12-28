@@ -10,11 +10,11 @@ const Hero = () => (
     <div className="mx-auto grid max-w-6xl items-center gap-6 px-5 pt-28 sm:px-8 lg:min-h-[100svh] lg:grid-cols-[1.05fr_0.95fr] lg:pt-16">
       <div className="lg:pt-24">
         <h1 className="font-serif text-[clamp(3.1rem,8vw,6.5rem)] font-black leading-[0.95] tracking-[-0.035em]">
-          {WORDS.map((word, i) => (
+          {WORDS.map((word, index) => (
             <span key={word} className="block overflow-hidden pb-2">
               <span
-                className={`inline-block motion-safe:animate-lift ${i === 2 ? "text-shu" : ""}`}
-                style={{ animationDelay: `${i * 0.1}s` }}
+                className={`inline-block motion-safe:animate-lift ${index === WORDS.length - 1 ? "text-shu" : ""}`}
+                style={{ animationDelay: `${index * 0.1}s` }}
               >
                 {word}
               </span>{" "}

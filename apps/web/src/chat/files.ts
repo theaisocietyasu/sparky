@@ -10,8 +10,9 @@ export const MAX_TOTAL_BYTES = 3_000_000;
 export const addFiles = (held: File[], more: File[]): { files: File[]; error: string | null } => {
   const files = [...held, ...more].slice(0, MAX_FILES);
   if (held.length + more.length > MAX_FILES) return { files, error: `Up to ${MAX_FILES} files per message.` };
-  if (more.some((f) => f.size > MAX_FILE_BYTES)) return { files: held, error: "Each file can be up to 2 MB." };
-  if (files.reduce((n, f) => n + f.size, 0) > MAX_TOTAL_BYTES) return { files: held, error: "Files in one message can add up to 3 MB." };
+  if (more.some((file) => file.size > MAX_FILE_BYTES)) return { files: held, error: "Each file can be up to 2 MB." };
+  const totalBytes = files.reduce((total, file) => total + file.size, 0);
+  if (totalBytes > MAX_TOTAL_BYTES) return { files: held, error: "Files in one message can add up to 3 MB." };
   return { files, error: null };
 };
 

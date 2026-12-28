@@ -1,65 +1,17 @@
-import { Check, Copy } from "lucide-react";
-import { type ReactNode, isValidElement, memo, useMemo, useState } from "react";
+import { isValidElement, memo, type ReactNode, useMemo } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { fadeWords } from "../../chat/fadeWords";
-import { linkable } from "../../chat/links";
-
-const textOf = (node: ReactNode): string => {
-  if (typeof node === "string" || typeof node === "number") return String(node);
-  if (Array.isArray(node)) return node.map(textOf).join("");
-  if (isValidElement<{ children?: ReactNode }>(node)) return textOf(node.props.children);
-  return "";
-};
-
-/** A copy button that confirms for a moment after it copies. */
-export const CopyButton = ({ text, label }: { text: string; label: string }) => {
-  const [done, setDone] = useState(false);
-  const copy = () =>
-    navigator.clipboard
-      ?.writeText(text)
-      .then(() => {
-        setDone(true);
-        setTimeout(() => setDone(false), 1500);
-      })
-      .catch(() => undefined);
-  return (
-    <button
-      type="button"
-      onClick={copy}
-      aria-label={done ? "Copied" : label}
-      className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-dim hover:bg-sunk hover:text-fg"
-    >
-      {done ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-      {done ? "Copied" : "Copy"}
-    </button>
-  );
-};
-
-const CodeBlock = ({ children }: { children?: ReactNode }) => {
-  const code = isValidElement<{ className?: string; children?: ReactNode }>(children) ? children : null;
-  const language = /language-([\w-]+)/.exec(code?.props.className ?? "")?.[1];
-  const text = textOf(code?.props.children ?? children).replace(/\n$/, "");
-  return (
-    <div className="my-3 overflow-hidden rounded-xl border border-edge bg-sunk">
-      <div className="flex h-9 items-center justify-between border-b border-edge pl-3 pr-1 text-xs text-dim">
-        <span>{language ?? "text"}</span>
-        <CopyButton text={text} label="Copy code" />
-      </div>
-      <pre className="overflow-x-auto p-3 font-mono text-[13px] leading-relaxed">
-        <code>{text}</code>
-      </pre>
-    </div>
-  );
-};
+import { isSafeLink } from "../../chat/links";
+import CopyButton from "./CopyButton";
 
 // two things here are about safety and not looks. links only for normal web addresses, and images
 // never load, we show their alt text. why? an image url is a request. a page sparky read could
 // sneak in an image and the browser would call that server with whatever is in the url.
-const components: Components = {
+const COMPONENTS: Components = {
   p: ({ children }) => <p className="my-3 first:mt-0 last:mb-0">{children}</p>,
   a: ({ href, children }) =>
-    linkable(href) ? (
+    isSafeLink(href) ? (
       <a href={href} target="_blank" rel="noreferrer" className="font-medium text-accent underline decoration-accent/30 underline-offset-2 hover:decoration-accent">
         {children}
       </a>
@@ -89,7 +41,7 @@ const components: Components = {
   img: ({ alt }) => <span className="text-dim">{alt}</span>,
 };
 
-const plugins = [remarkGfm];
+const REMARK_PLUGINS = [remarkGfm];
 
 // memo matters here. while one answer streams, the page renders many times a second, and without
 // memo every older answer would parse its markdown again each time.
@@ -98,14 +50,39 @@ const plugins = [remarkGfm];
  * streaming, each word from character fadeFrom on fades in as it arrives.
  */
 const Markdown = memo(({ text, streaming, fadeFrom = 0 }: { text: string; streaming?: boolean; fadeFrom?: number }) => {
-  const rehype = useMemo(() => (streaming ? [fadeWords(fadeFrom)] : []), [streaming, fadeFrom]);
+  const rehypePlugins = useMemo(() => (streaming ? [fadeWords(fadeFrom)] : []), [streaming, fadeFrom]);
   return (
     <div className={`text-[15px] leading-7 [overflow-wrap:anywhere] ${streaming ? "streaming" : ""}`}>
-      <ReactMarkdown remarkPlugins={plugins} rehypePlugins={rehype} components={components}>
+      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={rehypePlugins} components={COMPONENTS}>
         {text}
       </ReactMarkdown>
     </div>
   );
 });
+
+const CodeBlock = ({ children }: { children?: ReactNode }) => {
+  const code = isValidElement<{ className?: string; children?: ReactNode }>(children) ? children : null;
+  const language = /language-([\w-]+)/.exec(code?.props.className ?? "")?.[1];
+  const text = textOf(code?.props.children ?? children).replace(/\n$/, "");
+  return (
+    <div className="my-3 overflow-hidden rounded-xl border border-edge bg-sunk">
+      <div className="flex h-9 items-center justify-between border-b border-edge pl-3 pr-1 text-xs text-dim">
+        <span>{language ?? "text"}</span>
+        <CopyButton text={text} label="Copy code" />
+      </div>
+      <pre className="overflow-x-auto p-3 font-mono text-[13px] leading-relaxed">
+        <code>{text}</code>
+      </pre>
+    </div>
+  );
+};
+
+/** The plain text inside a rendered node. */
+const textOf = (node: ReactNode): string => {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join("");
+  if (isValidElement<{ children?: ReactNode }>(node)) return textOf(node.props.children);
+  return "";
+};
 
 export default Markdown;

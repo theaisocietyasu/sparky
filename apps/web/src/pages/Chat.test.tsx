@@ -77,31 +77,31 @@ describe("web chat", () => {
     fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "library hours?" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
 
-    const convo = within(screen.getByRole("list", { name: "Conversation" }));
-    expect(await convo.findByText(/open until midnight/i)).toBeInTheDocument();
-    expect(await convo.findByRole("link", { name: /asu library hours/i })).toHaveAttribute("href", "https://lib.asu.edu/hours");
-    expect(convo.queryByText(/memories used/i)).toBeNull();
+    const conversation = within(screen.getByRole("list", { name: "Conversation" }));
+    expect(await conversation.findByText(/open until midnight/i)).toBeInTheDocument();
+    expect(await conversation.findByRole("link", { name: /asu library hours/i })).toHaveAttribute("href", "https://lib.asu.edu/hours");
+    expect(conversation.queryByText(/memories used/i)).toBeNull();
 
-    const stream = calls.find((c) => c.url === `${ENGINE}/chat/stream`);
+    const stream = calls.find((call) => call.url === `${ENGINE}/chat/stream`);
     expect(stream?.init?.credentials).toBe("include");
     expect(JSON.parse(String(stream?.init?.body))).toMatchObject({ message: "library hours?", conversation_id: null, continue_channel: false });
   });
 
   it("shows one status line that changes in place while a turn runs", async () => {
-    let finish: (r: Response) => void = () => {};
+    let finish: (response: Response) => void = () => {};
     engine({
       "/web/me": () => Response.json(ME),
       "/chat/stream": () => {
         const body = new ReadableStream({
-          start(c) {
-            const enc = new TextEncoder();
-            const frame = (name: string, data: unknown) => c.enqueue(enc.encode(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`));
+          start(controller) {
+            const encoder = new TextEncoder();
+            const frame = (name: string, data: unknown) => controller.enqueue(encoder.encode(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`));
             frame("progress", { text: "\u{1f527} Searching ASU pages", slot: "a" });
             frame("progress", { text: "\u{2705} Checked ASU pages", slot: "a" });
             finish = () => {
               frame("answer", answer());
               frame("done", {});
-              c.close();
+              controller.close();
             };
           },
         });
@@ -145,17 +145,17 @@ describe("web chat", () => {
       "/chat/stream": () => sse([["answer", answer({ conversation_id: "h1", text: "On it.", citations: [] })], ["done", {}]]),
     });
     open("/chat");
-    const convo = within(await screen.findByRole("list", { name: "Conversation" }));
-    expect(await convo.findByText("Submit the lab")).toBeInTheDocument();
-    expect(convo.getByText("Reminder")).toBeInTheDocument();
-    expect(convo.getByText("Due soon")).toBeInTheDocument();
+    const conversation = within(await screen.findByRole("list", { name: "Conversation" }));
+    expect(await conversation.findByText("Submit the lab")).toBeInTheDocument();
+    expect(conversation.getByText("Reminder")).toBeInTheDocument();
+    expect(conversation.getByText("Due soon")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /notifications/i })).toBeNull();
-    await waitFor(() => expect(calls.some((c) => c.url === `${ENGINE}/web/notifications/read` && c.init?.method === "POST")).toBe(true));
+    await waitFor(() => expect(calls.some((call) => call.url === `${ENGINE}/web/notifications/read` && call.init?.method === "POST")).toBe(true));
 
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "help me start" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(await convo.findByText("On it.")).toBeInTheDocument();
-    const stream = calls.find((c) => c.url === `${ENGINE}/chat/stream`);
+    expect(await conversation.findByText("On it.")).toBeInTheDocument();
+    const stream = calls.find((call) => call.url === `${ENGINE}/chat/stream`);
     expect(JSON.parse(String(stream?.init?.body))).toMatchObject({ conversation_id: "h1" });
     expect(window.location.pathname).toBe("/chat");
   });
@@ -167,7 +167,7 @@ describe("web chat", () => {
       "/web/home": () => Response.json({ id: "h1" }),
       "/web/conversations": () => Response.json([]),
       "/web/conversations/h1": () => {
-        if (calls.some((c) => c.init?.method === "DELETE")) cleared = true;
+        if (calls.some((call) => call.init?.method === "DELETE")) cleared = true;
         return Response.json([{ position: cleared ? 9 : 1, role: "assistant", text: cleared ? "Fresh start." : "Old note." }]);
       },
       "/web/notifications": () => Response.json({ notifications: [], unread: 0 }),
@@ -178,7 +178,7 @@ describe("web chat", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear home chat" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm clear home chat" }));
     expect(await screen.findByText("Fresh start.")).toBeInTheDocument();
-    expect(calls.some((c) => c.url === `${ENGINE}/web/conversations/h1` && c.init?.method === "DELETE")).toBe(true);
+    expect(calls.some((call) => call.url === `${ENGINE}/web/conversations/h1` && call.init?.method === "DELETE")).toBe(true);
   });
 
   it("starts a thread off a home message and sends it as the parent", async () => {
@@ -196,7 +196,7 @@ describe("web chat", () => {
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "where do I start" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(await screen.findByText("Start with the outline.")).toBeInTheDocument();
-    const stream = calls.find((c) => c.url === `${ENGINE}/chat/stream`);
+    const stream = calls.find((call) => call.url === `${ENGINE}/chat/stream`);
     expect(JSON.parse(String(stream?.init?.body))).toMatchObject({
       conversation_id: null,
       parent: { conversation_id: "h1", position: 4 },
@@ -253,7 +253,7 @@ describe("web chat", () => {
     expect(screen.getByText(/repeats daily/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cancel reminder Gym" }));
     expect(await screen.findByText("No reminders set")).toBeInTheDocument();
-    expect(calls.some((c) => c.url === `${ENGINE}/web/reminders/r1` && c.init?.method === "DELETE")).toBe(true);
+    expect(calls.some((call) => call.url === `${ENGINE}/web/reminders/r1` && call.init?.method === "DELETE")).toBe(true);
   });
 
   it("switches a check-in kind off from its thumbs in home", async () => {
@@ -266,7 +266,7 @@ describe("web chat", () => {
     open("/chat");
     fireEvent.click(await screen.findByRole("button", { name: "Not useful" }));
     expect(await screen.findByText(/No more events for you/)).toBeInTheDocument();
-    expect(calls.some((c) => c.url === `${ENGINE}/web/notifications/n2/feedback` && c.init?.method === "POST")).toBe(true);
+    expect(calls.some((call) => call.url === `${ENGINE}/web/notifications/n2/feedback` && call.init?.method === "POST")).toBe(true);
   });
 
   it("saves check-in switches in settings", async () => {
@@ -311,7 +311,7 @@ describe("web chat", () => {
     expect(screen.queryByText(/```/)).toBeNull();
     fireEvent.click(choices.getByRole("button", { name: "Tempe" }));
     expect(await screen.findByText("Got it, Tempe.")).toBeInTheDocument();
-    const second = calls.filter((c) => c.url === `${ENGINE}/chat/stream`)[1];
+    const second = calls.filter((call) => call.url === `${ENGINE}/chat/stream`)[1];
     expect(JSON.parse(String(second?.init?.body))).toMatchObject({ message: "Tempe" });
     expect(screen.queryByRole("list", { name: "Choices" })).toBeNull();
   });
@@ -330,7 +330,7 @@ describe("web chat", () => {
 
     expect(await screen.findByText(/midterm is october 14/i)).toBeInTheDocument();
     expect(within(screen.getByRole("list", { name: "Files sent" })).getByText("notes.txt")).toBeInTheDocument();
-    const stream = calls.find((c) => c.url === `${ENGINE}/chat/stream`);
+    const stream = calls.find((call) => call.url === `${ENGINE}/chat/stream`);
     const body = JSON.parse(String(stream?.init?.body));
     expect(body.message).toBe("");
     expect(body.files).toEqual([{ name: "notes.txt", media_type: "text/plain", size: 19, data: btoa("Midterm: October 14") }]);
@@ -359,7 +359,7 @@ describe("web chat", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
 
     expect(await screen.findByText("Added.")).toBeInTheDocument();
-    const sent = calls.find((c) => c.url === `${ENGINE}/confirm`);
+    const sent = calls.find((call) => call.url === `${ENGINE}/confirm`);
     expect(JSON.parse(String(sent?.init?.body))).toMatchObject({ token: "t1", approve: true, conversation_id: "c1" });
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   });
@@ -372,12 +372,12 @@ describe("web chat", () => {
     });
     open("/chat");
     fireEvent.click(await screen.findByRole("button", { name: "When is Hayden Library open today?" }));
-    const convo = within(await screen.findByRole("list", { name: "Conversation" }));
-    expect(await convo.findByRole("button", { name: "Copy answer" })).toBeInTheDocument();
-    expect(convo.getByRole("button", { name: "Copy code" })).toBeInTheDocument();
-    expect(convo.getByText("Hours").tagName).toBe("STRONG");
-    expect(convo.getByText("Mon: 7am").tagName).toBe("LI");
-    expect(convo.getByText("bad").closest("a")).toBeNull();
+    const conversation = within(await screen.findByRole("list", { name: "Conversation" }));
+    expect(await conversation.findByRole("button", { name: "Copy answer" })).toBeInTheDocument();
+    expect(conversation.getByRole("button", { name: "Copy code" })).toBeInTheDocument();
+    expect(conversation.getByText("Hours").tagName).toBe("STRONG");
+    expect(conversation.getByText("Mon: 7am").tagName).toBe("LI");
+    expect(conversation.getByText("bad").closest("a")).toBeNull();
   });
 
   it("shows an error frame as a message instead of an answer", async () => {
@@ -409,7 +409,7 @@ describe("web chat", () => {
     expect(screen.getByText(/due 2026-11-09/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Forget memory 1" }));
     await waitFor(() => expect(screen.queryByText("Studies at Tempe")).toBeNull());
-    const sent = calls.find((c) => c.url === `${ENGINE}/memories/forget`);
+    const sent = calls.find((call) => call.url === `${ENGINE}/memories/forget`);
     expect(JSON.parse(String(sent?.init?.body))).toMatchObject({ number: 1 });
   });
 
@@ -460,7 +460,7 @@ describe("web chat", () => {
     const reopened = within(await screen.findByRole("list", { name: "Threads" }));
     fireEvent.click(reopened.getByRole("button", { name: "Delete thread When is my exam" }));
     await waitFor(() => expect(window.location.pathname).toBe("/chat"));
-    const removed = calls.find((c) => c.url === `${ENGINE}/web/conversations/c9` && c.init?.method === "DELETE");
+    const removed = calls.find((call) => call.url === `${ENGINE}/web/conversations/c9` && call.init?.method === "DELETE");
     expect(removed).toBeDefined();
   });
 
@@ -498,7 +498,7 @@ describe("web chat", () => {
     fireEvent.change(await screen.findByLabelText(/calendar feed/i), { target: { value: link } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Linked")).toBeInTheDocument();
-    const saved = calls.find((c) => c.url === `${ENGINE}/canvas/feed` && c.init?.method === "POST");
+    const saved = calls.find((call) => call.url === `${ENGINE}/canvas/feed` && call.init?.method === "POST");
     expect(JSON.parse(String(saved?.init?.body))).toEqual({ link });
 
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));

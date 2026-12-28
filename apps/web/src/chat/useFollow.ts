@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef } from "react";
 
 /** How close to the bottom, in pixels, still counts as reading the newest text. */
-const NEAR = 80;
+const NEAR_PX = 80;
+
+/** The share of the remaining gap a glide covers each frame. */
+const GLIDE_SHARE = 0.16;
+
+const gapBelow = (scroller: HTMLElement) => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
 
 // every chat app has this problem. new text comes in -> scroll down. but what if the reader
 // scrolled up to read something? then scrolling down is super annoying. so we keep one flag,
@@ -10,15 +15,16 @@ const NEAR = 80;
 // the glide: every frame move 16% of what is left. far away -> big steps, close -> tiny steps. so
 // it slows down by itself with no animation library.
 /**
- * Keeps a scroller at its newest text while the reader is there. follow glides down a share of the gap
- * each frame instead of jumping; jump goes straight there. A wheel, touch or key from the reader stops
- * a glide, and scrolling up away from the bottom unpins it until they come back down.
+ * Keeps a scroller at its newest text while the reader is there, after every render. New text glides
+ * into view; a chat that just loaded (land) starts at its end. A wheel, touch or key from the reader
+ * stops a glide, and scrolling up away from the bottom unpins it until they come back down.
  */
 export const useFollow = (still: boolean) => {
   const ref = useRef<HTMLDivElement>(null);
   // refs and not state, because these change many times a second and the page doesnt need to
   // render again for them.
   const pinned = useRef(true);
+  const landed = useRef(false);
   const gliding = useRef(false);
   const frame = useRef(0);
 
@@ -28,34 +34,44 @@ export const useFollow = (still: boolean) => {
   }, []);
 
   const jump = useCallback(() => {
-    const el = ref.current;
-    if (!el) return;
+    const scroller = ref.current;
+    if (!scroller) return;
     stop();
-    el.scrollTop = el.scrollHeight;
+    scroller.scrollTop = scroller.scrollHeight;
   }, [stop]);
 
-  const follow = useCallback(() => {
-    if (!pinned.current) return;
-    if (still) return jump();
+  const glide = useCallback(() => {
     if (gliding.current) return;
     gliding.current = true;
     const step = () => {
-      const el = ref.current;
-      if (!el || !pinned.current) return stop();
-      const gap = el.scrollHeight - el.clientHeight - el.scrollTop;
+      const scroller = ref.current;
+      if (!scroller || !pinned.current) return stop();
+      const gap = gapBelow(scroller);
       if (gap <= 1) return stop();
-      el.scrollTop += Math.max(1, gap * 0.16);
+      scroller.scrollTop += Math.max(1, gap * GLIDE_SHARE);
       frame.current = requestAnimationFrame(step);
     };
     frame.current = requestAnimationFrame(step);
-  }, [still, jump, stop]);
+  }, [stop]);
+
+  useEffect(() => {
+    if (landed.current) {
+      landed.current = false;
+      return jump();
+    }
+    if (!pinned.current) return;
+    if (still) jump();
+    else glide();
+  });
+
+  useEffect(() => stop, [stop]);
 
   const onScroll = useCallback(() => {
-    const el = ref.current;
+    const scroller = ref.current;
     // our own glide also fires scroll events. if we listened to those we would think the reader
     // scrolled up, and unpin ourselves.
-    if (!el || gliding.current) return;
-    pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR;
+    if (!scroller || gliding.current) return;
+    pinned.current = gapBelow(scroller) < NEAR_PX;
   }, []);
 
   /** Sticks to the bottom again, as after the reader sends a message. */
@@ -63,9 +79,13 @@ export const useFollow = (still: boolean) => {
     pinned.current = true;
   }, []);
 
-  useEffect(() => stop, [stop]);
+  /** Sticks to the bottom and goes there at once, for a chat that just loaded. */
+  const land = useCallback(() => {
+    pinned.current = true;
+    landed.current = true;
+  }, []);
 
   /** Props for the scroller element. */
-  const bind = { ref, onScroll, onWheel: stop, onTouchMove: stop, onKeyDown: stop };
-  return { bind, pin, follow, jump };
+  const scrollerProps = { ref, onScroll, onWheel: stop, onTouchMove: stop, onKeyDown: stop };
+  return { scrollerProps, pin, land };
 };

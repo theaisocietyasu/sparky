@@ -1,54 +1,16 @@
-import type { Change, TraceRecord, TraceSummary } from "./client";
+import type { Change, TraceEvent, TraceSummary } from "./client";
 
-/** A time as the browser's local date and time, or the text as given when it is not a time. */
-export const when = (iso: string) => {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-};
+/** How many characters of a value a one-line text shows. */
+const MAX_INSTRUCTION_CHARS = 80;
+const MAX_FIELD_CHARS = 60;
 
-/** A duration in milliseconds, short. */
-export const ms = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${n} ms`);
-
-/** One admin change in words. */
-export const describe = (c: Change) => {
-  if (c.kind === "tool") return `${c.key} ${c.value === true ? "on" : "off"}`;
-  if (c.value === null) return "Instructions reset to the configured ones";
-  return `Instructions: ${String(c.value).slice(0, 80)}`;
-};
-
-/** An event kind in words: tool_call becomes Tool call. */
-export const kindName = (kind: string) => {
-  const words = kind.replace(/_/g, " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
-};
-
-/** Up to three short fields of a trace event, as a one-line summary. */
-export const summary = (r: TraceRecord) =>
-  Object.entries(r)
-    .filter(([k, v]) => k !== "at" && k !== "kind" && (typeof v === "string" || typeof v === "number" || typeof v === "boolean"))
-    .slice(0, 3)
-    .map(([k, v]) => `${k.replace(/_/g, " ")}: ${String(v).slice(0, 60)}`)
-    .join(", ");
-
-/** The overview figures for the newest traces. */
-export const figures = (rows: TraceSummary[]) => {
-  const done = rows.filter((r) => r.status !== null);
-  const times = done.map((r) => r.duration_ms).sort((a, b) => a - b);
-  const median = times.length ? times[Math.floor((times.length - 1) / 2)] : null;
-  const answered = done.filter((r) => r.status === "answered").length;
-  return {
-    requests: rows.length,
-    median,
-    tokens: rows.reduce((sum, r) => sum + r.tokens, 0),
-    answeredShare: done.length ? Math.round((answered / done.length) * 100) : null,
-    users: new Set(rows.map((r) => r.user_id)).size,
-  };
-};
+/** How many fields of an event its one-line text names. */
+const MAX_FIELDS = 3;
 
 /** Badge tones. */
 export type Tone = "good" | "warn" | "bad" | "plain";
 
-const STATUS: Record<string, [Tone, string]> = {
+const STATUSES: Record<string, [Tone, string]> = {
   answered: ["good", "Answered"],
   awaiting_confirmation: ["plain", "Waiting"],
   cancelled: ["plain", "Cancelled"],
@@ -59,12 +21,69 @@ const STATUS: Record<string, [Tone, string]> = {
   error: ["bad", "Error"],
 };
 
-/** The tone and label of how a request ended; null is a request still running. */
-export const status = (s: string | null): [Tone, string] => (s ? (STATUS[s] ?? ["plain", s]) : ["plain", "Running"]);
-
-/** Button classes: the strong action, the quiet action, and a danger action. */
-export const button = {
-  primary: "inline-flex h-9 items-center gap-2 rounded-lg bg-fg px-3.5 text-sm font-medium text-canvas hover:opacity-90 disabled:opacity-40",
-  secondary: "inline-flex h-9 items-center gap-2 rounded-lg border border-edge bg-raised px-3.5 text-sm hover:bg-sunk disabled:opacity-40",
-  danger: "inline-flex h-8 items-center gap-2 rounded-lg border border-edge px-3 text-sm text-bad hover:border-bad/40 hover:bg-bad/10 disabled:opacity-40",
+/** A time as the browser's local date and time, or the text as given when it is not a time. */
+export const formatTime = (iso: string) => {
+  const time = new Date(iso);
+  if (Number.isNaN(time.getTime())) return iso;
+  return time.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 };
+
+/** A duration in milliseconds, short. */
+export const formatDuration = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`);
+
+/** One admin change in words. */
+export const describeChange = ({ kind, key, value }: Change) => {
+  if (kind === "tool") return `${key} ${value === true ? "on" : "off"}`;
+  if (value === null) return "Instructions reset to the configured ones";
+  return `Instructions: ${String(value).slice(0, MAX_INSTRUCTION_CHARS)}`;
+};
+
+/** The tone and label of how a request ended; null is a request still running. */
+export const describeStatus = (status: string | null): [Tone, string] => {
+  if (!status) return ["plain", "Running"];
+  return STATUSES[status] ?? ["plain", status];
+};
+
+/** An event kind in words: tool_call becomes Tool call. */
+export const describeKind = (kind: string) => {
+  const words = spaced(kind);
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+/** The first short fields of a trace event, as one line. */
+export const describeEvent = ({ at: _at, kind: _kind, ...fields }: TraceEvent) =>
+  Object.entries(fields)
+    .filter(([, value]) => ["string", "number", "boolean"].includes(typeof value))
+    .slice(0, MAX_FIELDS)
+    .map(([name, value]) => `${spaced(name)}: ${String(value).slice(0, MAX_FIELD_CHARS)}`)
+    .join(", ");
+
+/** What the guardrail did on a request, or null when it did nothing. */
+export const describeGuardrail = ({ guardrail_blocks: blocks, guardrail_redactions: redactions }: TraceSummary) => {
+  const parts: string[] = [];
+  if (blocks) parts.push(`${blocks} blocked`);
+  if (redactions) parts.push(`${redactions} redacted`);
+  return parts.length > 0 ? `${parts.join(", ")} by the guardrail` : null;
+};
+
+/** The overview figures for the newest traces. */
+export const summarizeTraces = (traces: TraceSummary[]) => {
+  const finished = traces.filter((trace) => trace.status !== null);
+  const answered = finished.filter((trace) => trace.status === "answered");
+  return {
+    requests: traces.length,
+    medianMs: median(finished.map((trace) => trace.duration_ms)),
+    tokens: traces.reduce((total, trace) => total + trace.tokens, 0),
+    answeredPercent: finished.length > 0 ? Math.round((answered.length / finished.length) * 100) : null,
+    users: new Set(traces.map((trace) => trace.user_id)).size,
+  };
+};
+
+/** The middle value, the lower one of two, or null for no values. */
+const median = (values: number[]) => {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor((sorted.length - 1) / 2)];
+};
+
+const spaced = (name: string) => name.replace(/_/g, " ");

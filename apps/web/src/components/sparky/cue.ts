@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import type { Mood } from "./Sparky";
 
+/** The window event a cue sends. */
 const EVENT = "sparky:cue";
+
+/** How long a hop takes. */
 const HOP_MS = 900;
 
 // any part of the page can say "something good happened" and every sparky on screen hops. a
@@ -28,13 +31,13 @@ export const useCue = (rest: Mood = "idle"): Mood => {
   return mood;
 };
 
-/** done for a moment once is turns true, then rest. */
-export const useHopWhen = (is: boolean, rest: Mood = "idle"): Mood => {
-  const [over, setOver] = useState(false);
+/** A mood that is done for a moment when isPleased turns true, then rest. */
+export const useHopWhen = (isPleased: boolean, rest: Mood = "idle"): Mood => {
+  const [isOver, setIsOver] = useState(false);
   useEffect(() => {
-    if (!is) return;
-    const timer = window.setTimeout(() => setOver(true), HOP_MS);
+    if (!isPleased) return;
+    const timer = window.setTimeout(() => setIsOver(true), HOP_MS);
     return () => window.clearTimeout(timer);
-  }, [is]);
-  return is && !over ? "done" : rest;
+  }, [isPleased]);
+  return isPleased && !isOver ? "done" : rest;
 };

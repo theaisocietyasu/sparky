@@ -1,8 +1,8 @@
-import { liveResult, sourceLabel, thoughtStep, toolDone, type Args } from "./format";
+import { liveResult, sourceLabel, thoughtStep, toolDone } from "./format";
 import { PEOPLE, type Author, type LinkButton } from "./people";
 
 /** One live source the bot reaches, as the engine names it. */
-type Live = { key: string; label: string; url: string };
+type Source = { key: string; label: string; url: string };
 
 /** Live sources search can name, with the keys Platform publishes and labels for the buttons. */
 export const LIVE = {
@@ -12,20 +12,10 @@ export const LIVE = {
   shuttles: { key: "shuttles", label: "ASU Shuttle Tracker", url: "https://asu-shuttles.rider.peaktransit.com/" },
   studyRooms: { key: "study_rooms", label: "ASU Library Study Rooms", url: "https://asu.libcal.com/r/accessible/availability" },
   dining: { key: "dining", label: "Sun Devil Dining", url: "https://asu.campusdish.com/" },
-} satisfies Record<string, Live>;
+} satisfies Record<string, Source>;
 
 /** One search call: its arguments, and the page text it brought back. */
-export type LiveCall = { source: Live; query: string; text: string };
-
-/** The arguments of a search call. */
-const argsOf = (call: LiveCall): Args => ({ query: call.query, source: call.source.key });
-
-/** The progress line of a search call once it returned. */
-export const done = (call: LiveCall) =>
-  toolDone("search", argsOf(call), liveResult(call.source.key, call.source.url, call.text));
-
-/** The link button a cited source puts under the answer. */
-export const button = (source: Live): LinkButton => ({ label: sourceLabel(source.label), href: source.url });
+type Search = { source: Source; query: string; text: string };
 
 /** One question and the finished reply, as a student would see it in a thread. */
 export type Example = {
@@ -33,7 +23,7 @@ export type Example = {
   asker: Author;
   question: string;
   thought: string;
-  calls: LiveCall[];
+  calls: Search[];
   answer: string;
 };
 
@@ -90,4 +80,11 @@ export const EXAMPLES: Example[] = [
 ];
 
 /** The steps a finished example shows: the thought, then each call that returned. */
-export const stepsOf = (example: Example) => [thoughtStep(example.thought), ...example.calls.map((c) => done(c))];
+export const stepsOf = (example: Example) => [thoughtStep(example.thought), ...example.calls.map(searchDone)];
+
+/** The link button a cited source puts under the answer. */
+export const toButton = (source: Source): LinkButton => ({ label: sourceLabel(source.label), href: source.url });
+
+/** The progress line of a search call once it returned. */
+const searchDone = ({ source, query, text }: Search) =>
+  toolDone("search", { query, source: source.key }, liveResult(source.key, source.url, text));

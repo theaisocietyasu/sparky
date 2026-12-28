@@ -1,4 +1,4 @@
-import type { TargetAndTransition, Transition } from "motion/react";
+import { type TargetAndTransition, type Transition, useReducedMotion } from "motion/react";
 
 /** The springs every student page shares, so motion on one surface feels like motion on the next. */
 export const spring = {
@@ -12,6 +12,12 @@ export const spring = {
 
 /** A strong ease-out for fades. */
 export const EASE = [0.23, 1, 0.32, 1] as const;
+
+/** The same ease-out, a little slower to stop, for words and pictures that travel. */
+export const EASE_TRAVEL = [0.22, 1, 0.36, 1] as const;
+
+/** Whether the reader asked for no motion, so everything appears in place. */
+export const useStill = () => useReducedMotion() ?? false;
 
 /** How a message, card or row arrives: up, sharp and opaque out of a soft blur. */
 export const arrive = (still: boolean, from: Partial<{ y: number; x: number; scale: number }> = {}): false | TargetAndTransition =>

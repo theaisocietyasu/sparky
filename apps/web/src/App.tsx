@@ -4,7 +4,7 @@ import Home from "./pages/Home";
 import NotFound from "./pages/NotFound";
 
 // The app pages load on first visit, so the landing page does not carry the chat, markdown or admin code.
-const Signed = lazy(() => import("./app/session"));
+const Signed = lazy(() => import("./app/Signed"));
 const Chat = lazy(() => import("./pages/Chat"));
 const Settings = lazy(() => import("./pages/settings/Settings"));
 const AdminLayout = lazy(() => import("./pages/admin/Layout"));
@@ -19,11 +19,11 @@ const Sources = lazy(() => import("./pages/admin/Sources"));
 const Limits = lazy(() => import("./pages/admin/Limits"));
 const Guardrails = lazy(() => import("./pages/admin/Guardrails"));
 
-const Blank = () => <div className="min-h-screen bg-canvas" />;
+const BlankPage = () => <div className="min-h-screen bg-canvas" />;
 
 const App = () => (
   <BrowserRouter>
-    <Suspense fallback={<Blank />}>
+    <Suspense fallback={<BlankPage />}>
       <Routes>
         <Route path="/" element={<Home />} />
         <Route element={<Signed />}>
