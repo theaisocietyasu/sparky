@@ -1,6 +1,6 @@
 # Contributing
 
-[AGENTS.md](AGENTS.md) has the commands, layering rules, and conventions every change follows. Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before changing a boundary. Both apply to people and coding agents.
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the layering rules and [how the code is written](docs/ARCHITECTURE.md#how-the-code-is-written): file order, names and functions. Every change follows them. The commands are below.
 
 <!-- shared: start -->
 ## Principles

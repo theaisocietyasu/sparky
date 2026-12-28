@@ -10,7 +10,7 @@ Work order is in [#79](https://github.com/theaisocietyasu/sparky/issues/79). Sco
 |---|---|---|
 | Engine, Discord bot, console | tokio, axum, serenity, ratatui, serde, thiserror, figment | `apps/engine`, `apps/discord`, `apps/cli` |
 | Model and embed clients | Rig (`rig-core`) OpenAI-compatible client | `apps/engine/src/runtime/model/rig_openai/` |
-| MCP | `rmcp` | `apps/engine/src/runtime/tools/mcp.rs` |
+| MCP | `rmcp` | `apps/engine/src/runtime/tools/mcp/` |
 | Conversations, memories, confirmations | one SQLite file through `sqlx`, engine only | `apps/engine/src/stores/sqlite/` |
 | Knowledge, live ASU queries | Platform HTTP API and MCP | [asusoda/platform](https://github.com/asusoda/platform) |
 | Web | Vite, React, TypeScript, shadcn | `apps/web` |
@@ -44,7 +44,7 @@ apps/
     src/core/     config, telemetry, types, traits, tests
     src/runtime/  harness (loop, prompt, memory, safety, compaction, trace), model, tools
     src/stores/   platform/ (HTTP client), sqlite/ (local store)
-    src/routes/   chat, confirm, conversation, profile, sandbox, health, auth
+    src/routes/   chat, conversation, memories, canvas, notifications, sandbox, web, home, admin, health; gate/ checks who asks
     src/wiring/   builds every dependency from config
   discord/    Rust. serenity bot, HTTP client of the engine. Never links it.
   cli/        Rust. `sparky` developer console.
@@ -55,7 +55,7 @@ docs/         this file, ROADMAP.md, DEBUGGING.md
 .sparky/      ignored local state: traces, logs, eval reports
 ```
 
-Every app has a `core/` (config, telemetry, types, traits, tests). Domain modules import from `core`, never the other way. An ASU domain such as library or events is a module in `runtime/tools/knowledge/search/sources/`, not a folder.
+Every app has a `core/` (config, telemetry, types, traits, tests). Domain modules import from `core`, never the other way. ASU sources such as the library or events are not in this repo: Platform owns them, and `search` takes the list from it.
 
 ## System context
 
@@ -113,7 +113,7 @@ sequenceDiagram
 
 ### Admin
 
-`/admin/*` (`routes/admin.rs`) takes the token or a session with the first `policy.write_roles` role.
+`/admin/*` (`routes/admin/`) takes the token or a session with the first `policy.write_roles` role.
 
 | Route | Does |
 |---|---|
@@ -614,6 +614,35 @@ flowchart LR
 | `sparkyai-runpod` | everything plus both models for one pod |
 
 CD rebuilds only changed images. Details in [deploy/README.md](../deploy/README.md).
+
+## How the code is written
+
+The same rules hold in every app, in Rust, TypeScript and Python, so a file you have not read yet looks like the ones you have.
+
+**A file reads from top to bottom.** A line that says what it is for, then imports (standard library, other packages, our own modules), constants, types, public functions or the component, and the helpers they call. `mod.rs` and index files say what the folder holds and re-export it. A script starts with `main`, which shows the steps in order.
+
+**A function does one thing and its name is a verb.**
+
+| Verb | Meaning |
+|---|---|
+| `get`, `find`, `list` | one that must exist, one that may not, many |
+| `load`, `read`, `fetch` | from disk or the store, a file or a reading, over the network |
+| `save`, `remove`, `cancel`, `mark` | a change a person asked for |
+| `build_`, `parse_`, `render_`, `draw_` | make a value, text to a value, a value to text, a value to the screen |
+| `to_`, `x_to_y` | convert between two shapes |
+| `validate_`, `ensure_`, `require_` | check a value, check the state, return the thing or the error |
+| `on_`, `onX` | react to an event |
+| `is_`, `has_`, `may_`, `can_` | a question with a yes or no answer |
+
+**One thing has one name.** An error is `error`, never `e` or `err`. Names are written out: `config`, `request`, `response`, `message`, `index`. Only `ctx` stays short, for the `RequestContext` that goes everywhere. Numbers carry their unit: `_bytes`, `_ms`, `_secs`, `_chars`. A resource has the same name in the route, the tool, the store and the web client.
+
+**A long function is a list of steps.** When a function grows past one screen, each step becomes a function with a name, and the first function shows only the order. Values that always travel together become a struct, a dataclass or an object. A number with a meaning becomes a constant.
+
+**The easy form wins.** A `for` loop, a `match` or an early return is better than a chain that needs to be decoded.
+
+**What shares behaviour shares a type.** A trait (Rust) or a base class (Python, `JsonHandler` in the bench stubs) holds what every kind does, and each kind writes only its own part. No base for a single kind.
+
+**Web:** one component per file. Calls to the engine live in the `client.ts` of their area, state in a `useX.ts` hook, and a page only puts the two on the screen.
 
 ## Not built
 

@@ -31,7 +31,8 @@ Bot routes need the bearer `SPARKY_ENGINE__SERVICE_TOKEN`. `/web` and `/admin` u
 src/core/       config, telemetry, types, traits, tests. Imports nothing else in the crate.
 src/runtime/    harness (loop, prompt assembly, safety, compaction, tracing),
                 model (Rig client, slot limit),
-                tools (knowledge, account, memory, remind, chats, calculate, page, papers, wiki, mcp, sandbox),
+                tools: knowledge/ (search, page, papers, wiki), account/ (memory, reminders, settings,
+                chats, canvas, upcoming), calculate, mcp, sandbox,
                 nudge (the background loop and its rules)
 src/stores/     sqlite/: conversations, memories, confirmations, reminders, nudges, canvas, backups, prune;
                 platform/: knowledge search, live queries and saved pages over the Platform HTTP API

@@ -7,8 +7,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use tracing::Instrument;
 use tracing::field::Empty;
+use tracing::{Instrument, Span};
 
 use crate::core::text::cut_bytes;
 use crate::core::traits::model::ModelProvider;
@@ -85,9 +85,29 @@ impl Task {
             temperature: self.config.temperature,
             thinking: false,
         };
-        let limit = self.config.max_span_value_chars;
-        let prompt = cut_bytes(&json(&request.messages), limit);
-        let span = tracing::info_span!(
+        let span = self.span(ctx, &request);
+        // the student is waiting for the real answer, so a side job never gets more time than the
+        // turn itself has.
+        let budget = self.config.timeout.min(ctx.remaining());
+        let call = self.model.generate(ctx, request).instrument(span.clone());
+        let response = tokio::time::timeout(budget, call)
+            .await
+            .map_err(|_| ModelError::Transport(format!("{} timed out", self.name)))??;
+        super::call::record_reply(&span, &response, self.config.max_span_value_chars);
+        let text = response.content.trim().to_owned();
+        if text.is_empty() {
+            return Err(ModelError::Malformed(format!(
+                "{} answered with nothing",
+                self.name
+            )));
+        }
+        Ok(text)
+    }
+
+    /// The span the model call runs under, with GenAI and OpenInference fields for Phoenix.
+    fn span(&self, ctx: &RequestContext, request: &ModelRequest) -> Span {
+        let prompt = cut_bytes(&json(&request.messages), self.config.max_span_value_chars);
+        tracing::info_span!(
             "task",
             "gen_ai.operation.name" = "chat",
             "gen_ai.provider.name" = %self.config.provider_name,
@@ -99,7 +119,6 @@ impl Task {
             "gen_ai.usage.output_tokens" = Empty,
             "gen_ai.input.messages" = %prompt,
             "gen_ai.output.messages" = Empty,
-            // OpenInference, read by the Phoenix trace UI.
             "openinference.span.kind" = "LLM",
             "input.value" = %prompt,
             "input.mime_type" = "application/json",
@@ -115,22 +134,6 @@ impl Task {
             "sparky.tools" = "[]",
             "sparky.step" = 0,
             "sparky.attempt" = 0,
-        );
-        // the student is waiting for the real answer, so a side job never gets more time than the
-        // turn itself has.
-        let budget = self.config.timeout.min(ctx.remaining());
-        let call = self.model.generate(ctx, request).instrument(span.clone());
-        let response = tokio::time::timeout(budget, call)
-            .await
-            .map_err(|_| ModelError::Transport(format!("{} timed out", self.name)))??;
-        super::call::record_reply(&span, &response, limit);
-        let text = response.content.trim().to_owned();
-        if text.is_empty() {
-            return Err(ModelError::Malformed(format!(
-                "{} answered with nothing",
-                self.name
-            )));
-        }
-        Ok(text)
+        )
     }
 }

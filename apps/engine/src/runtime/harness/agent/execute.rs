@@ -13,6 +13,7 @@ use super::spans::record_failure;
 use super::step::StepOutcome;
 use crate::core::clock::elapsed_ms;
 use crate::core::text::cut_bytes;
+use crate::core::traits::tools::Tool;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::conversation::message::{Message, ToolCall};
 use crate::core::types::safety::redact::{masked, redact, redact_text};
@@ -103,7 +104,7 @@ impl Agent {
                 sources: Vec::new(),
             };
         };
-        let definition = tool.definition();
+        let risk = tool.definition().risk;
         let arguments = redact(&call.arguments);
         self.deps.trace.emit(
             ctx,
@@ -115,34 +116,12 @@ impl Agent {
             },
         );
 
-        // a slow tool can ask for more time than the default, but never more than the turn has
-        // left.
-        let declared = definition
-            .timeout_secs
-            .map_or(self.config.tool_timeout, Duration::from_secs);
-        let limit = declared.min(room);
-        let span = tool_span(ctx, step, call, &arguments, definition.risk);
+        let span = tool_span(ctx, step, call, &arguments, risk);
         let started = Instant::now();
-        let running = tool
-            .call(ctx, call.arguments.clone())
-            .instrument(span.clone());
-        let output = tokio::select! {
-            () = ctx.cancel.cancelled() => Err(ToolError::Cancelled),
-            finished = tokio::time::timeout(limit, running) => {
-                finished.unwrap_or(Err(ToolError::Timeout))
-            }
-        };
-        let outcome = match output {
-            Ok(output) => ToolOutcome {
-                result: Ok(output.content),
-                sources: output.sources,
-            },
-            Err(error) => ToolOutcome {
-                result: Err(error),
-                sources: Vec::new(),
-            },
-        };
-
+        let outcome = self
+            .call_within(ctx, tool.as_ref(), call, room)
+            .instrument(span.clone())
+            .await;
         self.deps.trace.emit(
             ctx,
             TraceEvent::ToolCall {
@@ -151,14 +130,48 @@ impl Agent {
                 tool: call.name.clone(),
                 arguments,
                 result: match &outcome.result {
-                    Ok(text) => Ok(traced_result(definition.risk, text, TRACE_RESULT_CHARS)),
+                    Ok(text) => Ok(traced_result(risk, text, TRACE_RESULT_CHARS)),
                     Err(error) => Err(error.to_string()),
                 },
                 duration_ms: elapsed_ms(started),
             },
         );
-        record_result(&span, definition.risk, &outcome.result);
+        record_result(&span, risk, &outcome.result);
         outcome
+    }
+
+    /// Calls a tool until it answers, its time is up, or the turn is cancelled.
+    async fn call_within(
+        &self,
+        ctx: &RequestContext,
+        tool: &dyn Tool,
+        call: &ToolCall,
+        room: Duration,
+    ) -> ToolOutcome {
+        // a slow tool can ask for more time than the default, but never more than the turn has
+        // left.
+        let declared = tool
+            .definition()
+            .timeout_secs
+            .map_or(self.config.tool_timeout, Duration::from_secs);
+        let limit = declared.min(room);
+        let running = tool.call(ctx, call.arguments.clone());
+        let output = tokio::select! {
+            () = ctx.cancel.cancelled() => Err(ToolError::Cancelled),
+            finished = tokio::time::timeout(limit, running) => {
+                finished.unwrap_or(Err(ToolError::Timeout))
+            }
+        };
+        match output {
+            Ok(output) => ToolOutcome {
+                result: Ok(output.content),
+                sources: output.sources,
+            },
+            Err(error) => ToolOutcome {
+                result: Err(error),
+                sources: Vec::new(),
+            },
+        }
     }
 
     // a tool result can be huge, like a whole club directory. if we paste all of it the prompt is

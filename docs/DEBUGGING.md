@@ -22,7 +22,7 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    D["discord.message span<br/>apps/discord/src/bot/message/address.rs"] --> R["http.chat.stream span<br/>apps/engine/src/routes/chat.rs"]
+    D["discord.message span<br/>apps/discord/src/bot/message/address.rs"] --> R["http.chat.stream span<br/>apps/engine/src/routes/chat/"]
     R --> RUN["agent.run span<br/>runtime/harness/agent/turn.rs"]
     RUN --> STEP["one step<br/>agent/step.rs"]
     STEP --> PR["prompt assembly<br/>agent/prompt/assemble.rs"]
