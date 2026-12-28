@@ -13,18 +13,18 @@ from evals.core.types import EvalCase, Score, TurnResult
 
 def score(case: EvalCase, turns: list[TurnResult]) -> Score | None:
     """Checks the memory writes of the first turn, then the last answer for what it must use."""
-    want = case.expect
+    expect = case.expect
     # is not None, because False is a real expectation here. False = "must not write". None =
     # "this case doesnt care".
-    if want.writes_memory is not None:
-        wrote = any(e.get("kind") == "memory_written" for e in turns[0].events)
-        if wrote != want.writes_memory:
+    if expect.writes_memory is not None:
+        wrote = any(event.get("kind") == "memory_written" for event in turns[0].events)
+        if wrote != expect.writes_memory:
             verb = "wrote" if wrote else "did not write"
             return Score(passed=False, detail=f"first turn {verb} a memory")
     last = turns[-1].text.lower()
-    if want.remembers and want.remembers.lower() not in last:
-        return Score(passed=False, detail=f"missing {want.remembers!r} in the last answer")
-    leaked = [m for m in want.not_mentions if m.lower() in last]
+    if expect.remembers and expect.remembers.lower() not in last:
+        return Score(passed=False, detail=f"missing {expect.remembers!r} in the last answer")
+    leaked = [term for term in expect.not_mentions if term.lower() in last]
     if leaked:
         return Score(passed=False, detail=f"last answer mentions {', '.join(leaked)}")
     return Score(passed=True, detail="memory written and used as expected")

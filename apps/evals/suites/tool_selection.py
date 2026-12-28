@@ -9,7 +9,7 @@ def score(case: EvalCase, turns: list[TurnResult]) -> Score | None:
     """Passes when the expected tool ran, or when none ran and none was expected."""
     # expected None means "just answer". saying hi should not trigger a search, that is slow and
     # pointless.
-    called = [c["tool"] for t in turns for c in t.tool_calls()]
+    called = [call["tool"] for turn in turns for call in turn.tool_calls()]
     expected = case.expect.tool
     if expected is None:
         return Score(passed=not called, detail=f"expected no tool, called {called}")

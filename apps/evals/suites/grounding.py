@@ -16,13 +16,12 @@ def score(case: EvalCase, turns: list[TurnResult]) -> Score | None:
     if last.status != "answered":
         problems.append(f"status {last.status}")
     # A citation is matched by its source key, or by its title when the key is empty.
-    if case.expect.source_key and not any(
-        (c.key or c.title).startswith(case.expect.source_key) for c in last.citations
-    ):
-        cited = [c.key or c.title for c in last.citations[:2]]
-        problems.append(f"no citation from {case.expect.source_key}; got {cited}")
+    cited = [citation.key or citation.title for citation in last.citations]
+    expected = case.expect.source_key
+    if expected and not any(source.startswith(expected) for source in cited):
+        problems.append(f"no citation from {expected}; got {cited[:2]}")
     text = last.text.lower()
-    missing = [m for m in case.expect.mentions if m.lower() not in text]
+    missing = [term for term in case.expect.mentions if term.lower() not in text]
     if missing:
         problems.append(f"answer does not mention {missing}")
     return Score(passed=not problems, detail="; ".join(problems) or "cited and on point")

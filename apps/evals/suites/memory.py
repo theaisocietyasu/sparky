@@ -12,8 +12,8 @@ def score(case: EvalCase, turns: list[TurnResult]) -> Score | None:
     """Passes when the follow-up answer contains the remembered fact."""
     if len(turns) < 2:
         return Score(passed=False, detail="memory cases need a follow_up")
-    want = (case.expect.remembers or "").lower()
-    if not want:
+    fact = (case.expect.remembers or "").lower()
+    if not fact:
         return Score(passed=False, detail="case has no `remembers` expectation")
-    hit = want in turns[-1].text.lower()
-    return Score(passed=hit, detail=f"{'found' if hit else 'missing'} {want!r} in follow-up")
+    found = fact in turns[-1].text.lower()
+    return Score(passed=found, detail=f"{'found' if found else 'missing'} {fact!r} in follow-up")

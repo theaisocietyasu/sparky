@@ -13,6 +13,7 @@ just eval run | baseline | compare
 | `cases/` | hand-written ASU questions with expectations; add a line and it runs |
 | `heldout/` | cases kept out of tuning, run only on request |
 | `baseline.json` | accepted suite rates, once one has been promoted |
+| `charts/` | draws the README and site charts: `canvas.py` is the kit, `forms.py` the chart forms, `__main__.py` the numbers. Run `python3 apps/evals/charts` |
 | `core/` | settings (the `[evals]` section of `sparky.toml`) and shared types |
 
 Reports go under `.sparky/evals/`. Engine traces are read from `.sparky/traces/`. Golden cases and the promoted baseline are committed here. Evals need a live engine.

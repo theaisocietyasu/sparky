@@ -66,7 +66,7 @@ class TurnResult(BaseModel):
 
     def tool_calls(self) -> list[dict[str, Any]]:
         """The tool_call events of this turn, in order."""
-        return [e for e in self.events if e["kind"] == "tool_call"]
+        return [event for event in self.events if event["kind"] == "tool_call"]
 
 
 # passed alone is useless when something breaks at night. the detail says why, like "expected

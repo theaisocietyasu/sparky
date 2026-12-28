@@ -15,14 +15,6 @@ from pydantic_settings import (
 )
 
 
-def _toml_files() -> tuple[Path, ...]:
-    """Where sparky.toml is looked for. SPARKY_CONFIG_FILE overrides both paths."""
-    override = os.environ.get("SPARKY_CONFIG_FILE")
-    if override:
-        return (Path(override),)
-    return (Path("../../sparky.toml"), Path("sparky.toml"))
-
-
 class Evals(BaseModel):
     engine_url: str = "http://localhost:8080"
     # Bearer token the engine /chat route requires.
@@ -74,4 +66,13 @@ class Settings(BaseSettings):
 
 @lru_cache(maxsize=1)
 def settings() -> Settings:
+    """The settings, read once."""
     return Settings()
+
+
+def _toml_files() -> tuple[Path, ...]:
+    """Where sparky.toml is looked for. SPARKY_CONFIG_FILE overrides both paths."""
+    override = os.environ.get("SPARKY_CONFIG_FILE")
+    if override:
+        return (Path(override),)
+    return (Path("../../sparky.toml"), Path("sparky.toml"))

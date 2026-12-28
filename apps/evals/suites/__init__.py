@@ -42,4 +42,6 @@ _MODULES = (
 )
 
 #: Every suite by name, in report order.
-SUITES: dict[str, Scorer] = {m.__name__.rsplit(".", 1)[-1]: m.score for m in _MODULES}
+SUITES: dict[str, Scorer] = {
+    module.__name__.rsplit(".", 1)[-1]: module.score for module in _MODULES
+}
