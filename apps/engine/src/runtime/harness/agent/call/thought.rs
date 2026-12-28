@@ -1,13 +1,13 @@
 //! What the model was thinking on one step, and the answer with that thinking taken out.
 
 /// Opening tag of inline reasoning.
-const OPEN: &str = "<think>";
+pub(super) const OPEN_TAG: &str = "<think>";
 /// Closing tag of inline reasoning.
-const CLOSE: &str = "</think>";
+const CLOSE_TAG: &str = "</think>";
 
 /// The thought a response carries and text left for user; provider reasoning wins over inline tags.
 pub fn split(reasoning: &str, content: &str) -> (Option<String>, String) {
-    let (inline, visible) = lift(content);
+    let (inline, visible) = take_out_tags(content);
     let thought = [reasoning.trim(), inline.trim()]
         .into_iter()
         .find(|text| !text.is_empty())
@@ -16,20 +16,20 @@ pub fn split(reasoning: &str, content: &str) -> (Option<String>, String) {
 }
 
 /// The inline reasoning of content and what is left once it is removed.
-fn lift(content: &str) -> (String, String) {
+fn take_out_tags(content: &str) -> (String, String) {
     let mut thought = String::new();
     let mut visible = String::new();
     let mut rest = content;
-    while let Some(open) = rest.find(OPEN) {
+    while let Some(open) = rest.find(OPEN_TAG) {
         visible.push_str(&rest[..open]);
-        let after = &rest[open + OPEN.len()..];
-        let Some(close) = after.find(CLOSE) else {
+        let after = &rest[open + OPEN_TAG.len()..];
+        let Some(close) = after.find(CLOSE_TAG) else {
             // An unclosed tag runs to the end of the content.
             push_line(&mut thought, after);
             return (thought, visible.trim().to_owned());
         };
         push_line(&mut thought, &after[..close]);
-        rest = &after[close + CLOSE.len()..];
+        rest = &after[close + CLOSE_TAG.len()..];
     }
     visible.push_str(rest);
     (thought, visible.trim().to_owned())

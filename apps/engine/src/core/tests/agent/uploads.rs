@@ -295,7 +295,10 @@ async fn every_document_kind_comes_out_as_text_in_the_real_sandbox() {
     use std::time::Duration;
 
     use crate::core::types::tools::sandbox::Limits;
-    use crate::runtime::harness::agent::uploads::{converted, terms, to_text};
+    use crate::runtime::harness::agent::uploads::convert::{
+        TextLimits, convert_command, parse_converted,
+    };
+    use crate::runtime::harness::agent::uploads::passages::search_terms;
     use crate::runtime::tools::sandbox::ContainerSandbox;
 
     let s = ContainerSandbox::new(Limits {
@@ -332,6 +335,11 @@ echo made"#;
     };
     assert!(out.stdout.contains("made"), "{}", out.stderr);
 
+    let limits = TextLimits {
+        preview_chars: 800,
+        match_chars: 2_400,
+        ocr_pages: 3,
+    };
     for (path, question, want, ocr) in [
         (
             "/tmp/upload-syllabus.docx",
@@ -363,7 +371,7 @@ echo made"#;
             .run(
                 &ctx,
                 &SandboxRequest {
-                    command: to_text(path, &terms(question), 800, 2_400, 3),
+                    command: convert_command(path, &search_terms(question), &limits),
                     session: Some(session.into()),
                 },
             )
@@ -371,18 +379,18 @@ echo made"#;
         else {
             unreachable!("the runtime answered")
         };
-        let (read_by_ocr, chars, preview, matches) = converted(&out.stdout);
+        let text = parse_converted(&out.stdout);
         assert!(
-            chars > 0,
+            text.chars > 0,
             "{path}: no text. stdout {} stderr {}",
             out.stdout,
             out.stderr
         );
-        assert_eq!(read_by_ocr, ocr, "{path}");
+        assert_eq!(text.read_by_ocr, ocr, "{path}");
         let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
-            flat(&preview).contains(want) || flat(&matches).contains(want),
-            "{path}: {want} not found in preview {preview:?} or matches {matches:?}"
+            flat(&text.preview).contains(want) || flat(&text.matches).contains(want),
+            "{path}: {want} not found in {text:?}"
         );
     }
 }
@@ -462,9 +470,9 @@ async fn a_file_the_engine_cannot_read_is_named_with_the_reason() {
 
 #[test]
 fn passages_rank_lines_by_the_question_words() {
-    use crate::runtime::harness::agent::read::passages;
+    use crate::runtime::harness::agent::uploads::passages::find_passages;
     let text = "intro\nnothing here\nmore filler\n\n\n\n\n\n\nfinal exam is in May\nroom 101\n";
-    let found = passages(text, &["exam".into(), "may".into()], 1_000);
+    let found = find_passages(text, &["exam".into(), "may".into()], 1_000);
     assert!(found.contains("final exam is in May"), "{found}");
     assert!(!found.contains("intro"), "{found}");
 }
@@ -480,9 +488,9 @@ fn an_oversized_inline_file_is_not_accepted() {
 
 #[test]
 fn a_pdf_is_read_in_the_engine() {
-    use crate::runtime::harness::agent::read;
+    use crate::runtime::harness::agent::uploads::read::read_text;
     let file = inline("syllabus.pdf", "application/pdf", b"");
-    let Ok(out) = read::text(&file, include_bytes!("fixtures/syllabus.pdf")) else {
+    let Ok(out) = read_text(&file, include_bytes!("fixtures/syllabus.pdf")) else {
         unreachable!("the fixture has a text layer")
     };
     assert!(out.contains("Midterm exam: October 14"), "{out}");

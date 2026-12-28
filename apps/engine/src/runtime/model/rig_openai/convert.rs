@@ -45,7 +45,7 @@ pub(crate) fn to_rig(
             Role::System => preamble.push(message.content.clone()),
             // A summary joins the preamble as operator context.
             Role::Summary => {
-                preamble.push(format!("Summary of earlier turns: {}", message.content))
+                preamble.push(format!("Summary of earlier turns: {}", message.content));
             }
             Role::User => history.push(user_message(message)),
             Role::Assistant => {

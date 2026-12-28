@@ -1,7 +1,9 @@
 //! The configurable wording assembly writes around the prompt sections.
 
 pub mod assemble;
+mod blocks;
 pub mod capability;
+mod fit;
 
 use crate::core::types::agent::assemble::Templates;
 

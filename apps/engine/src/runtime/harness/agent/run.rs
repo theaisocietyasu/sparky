@@ -11,7 +11,7 @@ use crate::core::types::conversation::message::Message;
 use crate::core::types::knowledge::evidence::Citation;
 use crate::core::types::memory::Memory;
 use crate::core::types::model::Usage;
-use crate::core::types::tools::ToolRun;
+use crate::core::types::tools::{ToolError, ToolRun};
 
 /// What one request loaded before its first model call.
 pub(super) struct Inputs {
@@ -19,6 +19,13 @@ pub(super) struct Inputs {
     pub(super) memory: Vec<Memory>,
     /// One prompt line per file the user attached.
     pub(super) uploads: Vec<String>,
+}
+
+/// What one tool call gave back.
+pub(super) struct ToolOutcome {
+    pub(super) result: Result<String, ToolError>,
+    /// Pages the tool read, for the source chips.
+    pub(super) sources: Vec<Citation>,
 }
 
 /// Mutable state carried across steps.
@@ -78,9 +85,23 @@ impl<'a> Run<'a> {
         }
     }
 
+    // the model never sees a rust error. a failed tool just reads as "error: why it failed", and
+    // it can try something else.
+    /// Notes that a tool ran and what it read, and returns the text the model gets back.
+    pub(super) fn record_tool(&mut self, tool: &str, outcome: ToolOutcome) -> String {
+        self.cite(outcome.sources);
+        self.tool_runs.push(ToolRun {
+            tool: tool.to_owned(),
+            ok: outcome.result.is_ok(),
+        });
+        outcome
+            .result
+            .unwrap_or_else(|error| format!("error: {error}"))
+    }
+
     /// Adds the sources a tool read, skipping any that would show as the same chip.
-    pub(super) fn cite(&mut self, found: Vec<Citation>) {
-        for citation in found {
+    fn cite(&mut self, sources: Vec<Citation>) {
+        for citation in sources {
             // two different urls can still look like the same chip to a student (same title, same
             // site), so we compare what they would see and not only the url.
             let shown =
@@ -102,6 +123,23 @@ impl<'a> Run<'a> {
         // the answer itself and it should get everything.
         if room.is_zero() { left } else { room }
     }
+
+    /// Whether a run that ran out of gathering time has time left for one answer.
+    pub(super) fn can_still_answer(&self) -> bool {
+        !self.force_answer && !self.ctx.remaining().is_zero()
+    }
+
+    /// The turns of this request after the input, which prompt assembly appends itself.
+    pub(super) fn turns_after_input(&self) -> &[Message] {
+        self.new_turns
+            .get(self.appended_by_assembly..)
+            .unwrap_or_default()
+    }
+}
+
+/// Milliseconds since started.
+pub(super) fn elapsed_ms(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 /// The host of a URL without its www prefix, as a source chip shows it.

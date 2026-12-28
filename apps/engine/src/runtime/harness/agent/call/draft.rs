@@ -4,11 +4,8 @@
 // edit and a guardrail check, and half a sentence looks broken anyway. so we hold text back until
 // a sentence or a line ends, then let it out in one go.
 
-use super::thought;
+use super::thought::{self, OPEN_TAG};
 use crate::core::types::model::ModelDelta;
-
-/// Opening tag of inline reasoning, which a partly written answer must not show.
-const OPEN: &str = "<think>";
 
 /// Something ready to show.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,23 +58,23 @@ impl Draft {
         } else {
             self.reasoning.clone()
         };
-        let mut out = Vec::new();
+        let mut releases = Vec::new();
         let answering = !visible.trim().is_empty() && !is_opening_tag(&visible);
         if answering {
             if !self.thought_released && !reasoning.trim().is_empty() {
                 self.thought_released = true;
-                out.push(Release::Thought(reasoning));
+                releases.push(Release::Thought(reasoning));
             }
             if let Some(answer) = self.next_answer(&visible) {
-                out.push(Release::Answer(answer));
+                releases.push(Release::Answer(answer));
             }
         } else if reasoning.len() > self.shown_reasoning
             && ends_block(&reasoning, self.shown_reasoning)
         {
             self.shown_reasoning = reasoning.len();
-            out.push(Release::Reasoning(reasoning));
+            releases.push(Release::Reasoning(reasoning));
         }
-        out
+        releases
     }
 
     /// Stops releasing answer text for the rest of the call.
@@ -128,7 +125,7 @@ fn block_end(text: &str) -> Option<usize> {
     let mut end = None;
     let mut chars = text.char_indices().peekable();
     while let Some((index, character)) = chars.next() {
-        let next_is_space = chars.peek().is_some_and(|(_, n)| n.is_whitespace());
+        let next_is_space = chars.peek().is_some_and(|(_, next)| next.is_whitespace());
         if character == '\n' || (matches!(character, '.' | '!' | '?' | ':') && next_is_space) {
             end = Some(index + character.len_utf8());
         }
@@ -140,5 +137,5 @@ fn block_end(text: &str) -> Option<usize> {
 // still turn into the tag we show nothing.
 /// Whether text is the start of an inline reasoning tag still being written.
 fn is_opening_tag(text: &str) -> bool {
-    text.len() < OPEN.len() && OPEN.starts_with(text)
+    text.len() < OPEN_TAG.len() && OPEN_TAG.starts_with(text)
 }

@@ -23,12 +23,12 @@ flowchart LR
 ```mermaid
 flowchart TD
     D["discord.message span<br/>apps/discord/src/bot/message/address.rs"] --> R["http.chat.stream span<br/>apps/engine/src/routes/chat.rs"]
-    R --> RUN["agent.run span<br/>runtime/harness/agent/mod.rs"]
+    R --> RUN["agent.run span<br/>runtime/harness/agent/turn.rs"]
     RUN --> STEP["one step<br/>agent/step.rs"]
     STEP --> PR["prompt assembly<br/>agent/prompt/assemble.rs"]
-    STEP --> LLM["llm span<br/>agent/call/mod.rs"]
-    STEP --> POL["policy, held actions<br/>agent/execute.rs authorize_all"]
-    STEP --> TOOL["tool span<br/>agent/execute.rs run_tool"]
+    STEP --> LLM["llm span<br/>agent/call/attempt.rs"]
+    STEP --> POL["policy, held actions<br/>agent/authorize.rs"]
+    STEP --> TOOL["tool span<br/>agent/execute.rs"]
     TOOL --> T["the tool itself<br/>runtime/tools/"]
     RUN --> STORE["conversations, memories, confirmations<br/>stores/sqlite/"]
 ```

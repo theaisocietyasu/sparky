@@ -485,7 +485,7 @@ async fn stateful_tools_run_in_order() {
 fn backoff_grows_and_spreads_retries_across_requests() {
     use uuid::Uuid;
 
-    use crate::runtime::harness::agent::call::backoff;
+    use crate::runtime::harness::agent::call::retry::backoff;
 
     let id = Uuid::from_u128(0);
     let plenty = Duration::from_mins(1);
