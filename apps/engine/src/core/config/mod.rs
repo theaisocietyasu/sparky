@@ -474,50 +474,59 @@ fn validate_integrations(config: &Config) -> Result<(), ConfigError> {
 }
 
 /// Rejects nudge settings that could never send or would send at an hour that does not exist.
-fn validate_nudges(n: &Nudges) -> Result<(), ConfigError> {
-    if !n.enabled {
+fn validate_nudges(nudges: &Nudges) -> Result<(), ConfigError> {
+    if !nudges.enabled {
         return Ok(());
     }
     let invalid = |reason: &str| Err(ConfigError::Invalid(format!("nudges: {reason}")));
-    if n.tick_secs == 0 || n.active_days == 0 || n.ask_timeout_secs == 0 || n.keep_days == 0 {
+    if nudges.tick_secs == 0
+        || nudges.active_days == 0
+        || nudges.ask_timeout_secs == 0
+        || nudges.keep_days == 0
+    {
         return invalid(
             "tick_secs, active_days, ask_timeout_secs and keep_days must be at least 1",
         );
     }
     let hours = [
-        u32::from(n.quiet_start),
-        u32::from(n.quiet_end),
-        n.brief_hour,
-        n.week_plan_hour,
-        n.event_hour,
-        n.study_hour,
-        n.calendar_hour,
-        n.opportunity_hour,
-        n.wins_hour,
-        n.tip_hour,
+        u32::from(nudges.quiet_start),
+        u32::from(nudges.quiet_end),
+        nudges.brief_hour,
+        nudges.week_plan_hour,
+        nudges.event_hour,
+        nudges.study_hour,
+        nudges.calendar_hour,
+        nudges.opportunity_hour,
+        nudges.wins_hour,
+        nudges.tip_hour,
     ];
     if hours.iter().any(|hour| *hour > 23) {
         return invalid("every hour must be 0 to 23");
     }
-    if !(1..=7).contains(&n.calendar_weekday) || !(1..=7).contains(&n.opportunity_weekday) {
+    if !(1..=7).contains(&nudges.calendar_weekday) || !(1..=7).contains(&nudges.opportunity_weekday)
+    {
         return invalid(
             "calendar_weekday and opportunity_weekday must be 1 for Monday to 7 for Sunday",
         );
     }
-    if n.after_due_hours < 2 || n.tips_days < 1 {
+    if nudges.after_due_hours < 2 || nudges.tips_days < 1 {
         return invalid("after_due_hours must be at least 2 and tips_days at least 1");
     }
-    if n.brief_days < 1 || n.due_soon_hours < 1 || n.start_early_days < 1 || n.new_item_days < 1 {
+    if nudges.brief_days < 1
+        || nudges.due_soon_hours < 1
+        || nudges.start_early_days < 1
+        || nudges.new_item_days < 1
+    {
         return invalid(
             "brief_days, due_soon_hours, start_early_days and new_item_days must be at least 1",
         );
     }
-    if n.follow_up_days < 1 || n.follow_up_max_days <= n.follow_up_days {
+    if nudges.follow_up_days < 1 || nudges.follow_up_max_days <= nudges.follow_up_days {
         return invalid(
             "follow_up_max_days must be more than follow_up_days, which must be at least 1",
         );
     }
-    if n.nothing.trim().is_empty() {
+    if nudges.nothing.trim().is_empty() {
         return invalid("nothing is empty");
     }
     Ok(())

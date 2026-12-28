@@ -169,11 +169,11 @@ pub async fn callback(
 /// The signed-in student, or 401.
 pub async fn me(State(state): State<WebState>, headers: HeaderMap) -> Response {
     match state.auth.session(&headers) {
-        Some(s) => Json(MeResponse {
-            user_id: s.user_id,
-            name: s.name,
-            roles: s.roles,
-            expires_at: s.expires_at,
+        Some(session) => Json(MeResponse {
+            user_id: session.user_id,
+            name: session.name,
+            roles: session.roles,
+            expires_at: session.expires_at,
         })
         .into_response(),
         None => (StatusCode::UNAUTHORIZED, "not signed in").into_response(),

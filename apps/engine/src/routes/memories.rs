@@ -107,7 +107,7 @@ pub async fn list(
             memories: memories
                 .iter()
                 .enumerate()
-                .map(|(at, m)| state.listed(at + 1, m))
+                .map(|(index, memory)| state.listed(index + 1, memory))
                 .collect(),
         })
         .into_response(),

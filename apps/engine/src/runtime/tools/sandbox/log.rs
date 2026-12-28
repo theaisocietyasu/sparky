@@ -61,8 +61,10 @@ impl CommandLog {
     /// Takes the command of ticket out of the running list, if it is still there.
     fn take_running(&self, ticket: u64) -> Option<SandboxCommand> {
         let mut running = held(&self.running);
-        let at = running.iter().position(|(t, _)| *t == ticket)?;
-        Some(running.remove(at).1)
+        let position = running
+            .iter()
+            .position(|(held_ticket, _)| *held_ticket == ticket)?;
+        Some(running.remove(position).1)
     }
 
     /// Puts an ended command in the log, dropping the oldest once the log is full.

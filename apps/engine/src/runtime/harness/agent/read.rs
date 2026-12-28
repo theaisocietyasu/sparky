@@ -65,8 +65,8 @@ pub fn preview(text: &str, preview: usize) -> String {
 pub fn passages(text: &str, terms: &[String], limit: usize) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let mut ranked: Vec<(usize, usize)> = Vec::new();
-    for i in 0..lines.len() {
-        let window = lines[i.saturating_sub(1)..(i + 3).min(lines.len())]
+    for index in 0..lines.len() {
+        let window = lines[index.saturating_sub(1)..(index + 3).min(lines.len())]
             .join(" ")
             .to_lowercase();
         let score = terms
@@ -74,20 +74,20 @@ pub fn passages(text: &str, terms: &[String], limit: usize) -> String {
             .filter(|term| window.contains(term.as_str()))
             .count();
         if score > 0 {
-            ranked.push((score, i));
+            ranked.push((score, index));
         }
     }
     ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     let mut kept: Vec<usize> = Vec::new();
     let mut used = 0;
     let mut out = String::new();
-    for (_, i) in ranked {
+    for (_, index) in ranked {
         // neighbours of a good line also score well, so without this we'd show the same paragraph
         // five times.
-        if kept.iter().any(|&picked| i.abs_diff(picked) < 5) {
+        if kept.iter().any(|&picked| index.abs_diff(picked) < 5) {
             continue;
         }
-        let block = lines[i.saturating_sub(1)..(i + 5).min(lines.len())]
+        let block = lines[index.saturating_sub(1)..(index + 5).min(lines.len())]
             .iter()
             .map(|line| line.trim_end())
             .collect::<Vec<_>>()
@@ -96,9 +96,9 @@ pub fn passages(text: &str, terms: &[String], limit: usize) -> String {
         if used + block.len() > limit {
             continue;
         }
-        kept.push(i);
+        kept.push(index);
         used += block.len();
-        let _ = write!(out, "[line {}]\n{block}\n\n", i + 1);
+        let _ = write!(out, "[line {}]\n{block}\n\n", index + 1);
         if kept.len() == 8 {
             break;
         }

@@ -137,8 +137,8 @@ impl Nudger {
         prefs: &NudgePrefs,
         now: DateTime<Utc>,
     ) -> Result<usize, String> {
-        let s = &self.settings;
-        let local = now.with_timezone(&s.offset);
+        let settings = &self.settings;
+        let local = now.with_timezone(&settings.offset);
         let hour = u8::try_from(local.hour()).unwrap_or(0);
         if prefs.quiet_at(hour) {
             return Ok(0);
@@ -152,7 +152,7 @@ impl Nudger {
             .count_since(who, midnight)
             .await
             .map_err(|error| format!("counting nudges sent today: {error}"))?;
-        Ok(s.daily_cap.saturating_sub(today))
+        Ok(settings.daily_cap.saturating_sub(today))
     }
 
     // the hard part of sending things on your own is not sending, its not being annoying. so the
@@ -160,13 +160,13 @@ impl Nudger {
     // look.
     /// The nudges for one student. Returns how many went out.
     pub async fn person(&self, who: &Person, now: DateTime<Utc>) -> Result<usize, String> {
-        let s = &self.settings;
+        let settings = &self.settings;
         let prefs = self
             .store
             .prefs(who)
             .await
             .map_err(|error| format!("reading nudge settings: {error}"))?
-            .unwrap_or_else(|| s.defaults.clone());
+            .unwrap_or_else(|| settings.defaults.clone());
         let mut room = self.room_today(who, &prefs, now).await?;
         if room == 0 {
             return Ok(0);
@@ -184,13 +184,13 @@ impl Nudger {
         // went out already. then the real facts get the answer.
         let probe = Facts {
             now,
-            offset: s.offset,
+            offset: settings.offset,
             items: &items,
             memories: &memories,
             sent: &empty,
             first_seen,
         };
-        let mut keys = rules::candidate_keys(&probe, &s.rules);
+        let mut keys = rules::candidate_keys(&probe, &settings.rules);
         let asks = self.asks(&probe);
         keys.extend(asks.iter().map(|ask| ask.key.clone()));
         let sent: HashSet<String> = self
@@ -206,7 +206,7 @@ impl Nudger {
         };
 
         let mut out = 0;
-        for action in rules::all(&facts, &s.rules) {
+        for action in rules::all(&facts, &settings.rules) {
             match action {
                 Action::Mark(kind, keys) => {
                     self.store
@@ -253,11 +253,11 @@ impl Nudger {
         ctx: &RequestContext,
         now: DateTime<Utc>,
     ) -> Vec<(&'static str, UpcomingItem)> {
-        let r = &self.settings.rules;
-        let days = r
+        let rules = &self.settings.rules;
+        let days = rules
             .brief_days
-            .max(r.new_item_days)
-            .max(r.start_early_days + 1);
+            .max(rules.new_item_days)
+            .max(rules.start_early_days + 1);
         let (from, until) = (now - Duration::days(7), now + Duration::days(days));
         let mut out = Vec::new();
         for source in &self.sources {
@@ -284,60 +284,69 @@ impl Nudger {
     }
 
     /// The nudges the background agent writes that are due now, most useful first.
-    fn asks(&self, f: &Facts<'_>) -> Vec<Ask> {
-        let s = &self.settings;
+    fn asks(&self, facts: &Facts<'_>) -> Vec<Ask> {
+        let settings = &self.settings;
         if self.background.is_none() {
             return Vec::new();
         }
-        let local = f.local();
+        let local = facts.local();
         let (hour, today) = (local.hour(), local.date_naive());
         let mut out = Vec::new();
-        if (s.study_hour..21).contains(&hour) {
-            let tomorrow_end = f.now + Duration::hours(30);
-            if let Some((_, item)) = f.items.iter().find(|(tool, item)| {
-                *tool != REMIND && *tool != REMEMBER && item.at > f.now && item.at <= tomorrow_end
+        if (settings.study_hour..21).contains(&hour) {
+            let tomorrow_end = facts.now + Duration::hours(30);
+            if let Some((_, item)) = facts.items.iter().find(|(tool, item)| {
+                *tool != REMIND
+                    && *tool != REMEMBER
+                    && item.at > facts.now
+                    && item.at <= tomorrow_end
             }) {
                 out.push(Ask {
                     kind: NudgeKind::Study,
                     key: day_key("study", today),
-                    instruction: s
+                    instruction: settings
                         .study_prompt
                         .replace("{item}", &item.title)
-                        .replace("{due}", &when(item, f.now, f.offset))
-                        .replace("{nothing}", &s.nothing),
+                        .replace("{due}", &when(item, facts.now, facts.offset))
+                        .replace("{nothing}", &settings.nothing),
                 });
             }
         }
-        let knows_them = f
+        let knows_them = facts
             .memories
             .iter()
             .any(|memory| matches!(memory.kind, MemoryKind::Fact | MemoryKind::Preference));
-        let busy = rules::exam_week_on(f, &s.rules);
+        let busy = rules::exam_week_on(facts, &settings.rules);
         if knows_them
             && !busy
-            && local.weekday().number_from_monday() == s.opportunity_weekday
-            && (s.opportunity_hour..20).contains(&hour)
+            && local.weekday().number_from_monday() == settings.opportunity_weekday
+            && (settings.opportunity_hour..20).contains(&hour)
         {
             out.push(Ask {
                 kind: NudgeKind::Opportunity,
                 key: week_key("opportunity", today),
-                instruction: s.opportunity_prompt.replace("{nothing}", &s.nothing),
+                instruction: settings
+                    .opportunity_prompt
+                    .replace("{nothing}", &settings.nothing),
             });
         }
-        if knows_them && !busy && (s.event_hour..20).contains(&hour) {
+        if knows_them && !busy && (settings.event_hour..20).contains(&hour) {
             out.push(Ask {
                 kind: NudgeKind::Event,
                 key: day_key("event", today),
-                instruction: s.event_prompt.replace("{nothing}", &s.nothing),
+                instruction: settings
+                    .event_prompt
+                    .replace("{nothing}", &settings.nothing),
             });
         }
-        if local.weekday().number_from_monday() == s.calendar_weekday
-            && (s.calendar_hour..20).contains(&hour)
+        if local.weekday().number_from_monday() == settings.calendar_weekday
+            && (settings.calendar_hour..20).contains(&hour)
         {
             out.push(Ask {
                 kind: NudgeKind::Calendar,
                 key: week_key("calendar", today),
-                instruction: s.calendar_prompt.replace("{nothing}", &s.nothing),
+                instruction: settings
+                    .calendar_prompt
+                    .replace("{nothing}", &settings.nothing),
             });
         }
         out

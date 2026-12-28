@@ -29,8 +29,8 @@ impl MemoryKind {
     }
 
     /// Parses a database column value.
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
             "fact" => Some(Self::Fact),
             "preference" => Some(Self::Preference),
             "task" => Some(Self::Task),

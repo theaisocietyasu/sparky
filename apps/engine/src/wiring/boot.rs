@@ -84,19 +84,19 @@ pub(super) fn fits_the_sections(
     tools: &ToolSet,
 ) -> anyhow::Result<()> {
     let cpt = config.agent.chars_per_token;
-    let p = &config.prompt;
+    let prompt = &config.prompt;
     let system = [
         system_prompt,
-        &p.role_line,
-        &p.memory_rules,
-        &p.discovery_rules,
-        &p.proactive_rules,
-        &p.onboarding_rules,
-        &p.widget_rules,
-        &p.date_line,
+        &prompt.role_line,
+        &prompt.memory_rules,
+        &prompt.discovery_rules,
+        &prompt.proactive_rules,
+        &prompt.onboarding_rules,
+        &prompt.widget_rules,
+        &prompt.date_line,
     ]
     .join("\n\n");
-    let capabilities = format!("{}\n{capabilities}", p.capabilities_header);
+    let capabilities = format!("{}\n{capabilities}", prompt.capabilities_header);
     let measured = [
         ("system prompt and rules", estimate(&system, cpt)),
         ("capabilities", estimate(&capabilities, cpt)),

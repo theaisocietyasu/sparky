@@ -170,12 +170,12 @@ pub async fn tools(State(state): State<AdminState>, headers: HeaderMap) -> Respo
     let listed: Vec<ToolState> = set
         .all()
         .map(|tool| {
-            let d = tool.definition();
+            let definition = tool.definition();
             ToolState {
-                on: set.is_on(&d.name),
-                name: d.name,
-                description: d.description,
-                private: d.private,
+                on: set.is_on(&definition.name),
+                name: definition.name,
+                description: definition.description,
+                private: definition.private,
             }
         })
         .collect();

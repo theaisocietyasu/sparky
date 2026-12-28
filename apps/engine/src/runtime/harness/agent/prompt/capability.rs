@@ -74,8 +74,8 @@ pub fn render(capabilities: &[Capability]) -> String {
         return String::new();
     }
     let mut out = String::new();
-    for c in capabilities {
-        let confirmed = if c.risk >= RiskClass::ExternalWrite {
+    for capability in capabilities {
+        let confirmed = if capability.risk >= RiskClass::ExternalWrite {
             " [needs the user to approve it first]"
         } else {
             ""
@@ -83,10 +83,10 @@ pub fn render(capabilities: &[Capability]) -> String {
         let _ = writeln!(
             out,
             "- {} ({}){}: {}",
-            c.name,
-            c.kind.as_str(),
+            capability.name,
+            capability.kind.as_str(),
             confirmed,
-            c.description.trim()
+            capability.description.trim()
         );
     }
     out

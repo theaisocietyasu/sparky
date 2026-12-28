@@ -291,14 +291,14 @@ pub(crate) fn html_title(html: &str) -> Option<String> {
 pub(crate) fn html_text(html: &str) -> String {
     let mut out = String::with_capacity(html.len() / 4);
     let lower = html.to_ascii_lowercase();
-    let mut i = 0;
-    while i < html.len() {
-        let Some(rel) = lower[i..].find('<') else {
-            out.push_str(html.get(i..).unwrap_or_default());
+    let mut index = 0;
+    while index < html.len() {
+        let Some(rel) = lower[index..].find('<') else {
+            out.push_str(html.get(index..).unwrap_or_default());
             break;
         };
-        out.push_str(html.get(i..i + rel).unwrap_or_default());
-        let tag_start = i + rel;
+        out.push_str(html.get(index..index + rel).unwrap_or_default());
+        let tag_start = index + rel;
         let skipped = ["script", "style", "noscript", "svg", "template", "head"]
             .iter()
             .find(|name| {
@@ -312,7 +312,7 @@ pub(crate) fn html_text(html: &str) -> String {
             match lower[tag_start..].find(&close) {
                 Some(end) => {
                     let after = tag_start + end;
-                    i = lower[after..]
+                    index = lower[after..]
                         .find('>')
                         .map_or(html.len(), |gt| after + gt + 1);
                 }
@@ -330,7 +330,7 @@ pub(crate) fn html_text(html: &str) -> String {
                 .iter()
                 .any(|block| tag.starts_with(block));
                 out.push(if block { '\n' } else { ' ' });
-                i = tag_start + gt + 1;
+                index = tag_start + gt + 1;
             }
             None => break,
         }

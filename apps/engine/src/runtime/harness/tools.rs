@@ -67,8 +67,8 @@ impl ToolSet {
     pub fn definitions(&self) -> Vec<ToolDefinition> {
         self.tools
             .iter()
-            .filter(|(name, t)| t.available() && self.is_on(name))
-            .map(|(_, t)| t.definition())
+            .filter(|(name, tool)| tool.available() && self.is_on(name))
+            .map(|(_, tool)| tool.definition())
             .collect()
     }
 
@@ -138,22 +138,22 @@ fn bare(name: &str) -> String {
 fn distance(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
     let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.chars().enumerate() {
+    for (row_index, from_char) in a.chars().enumerate() {
         let mut last = row[0];
-        row[0] = i + 1;
-        for (j, cb) in b.iter().enumerate() {
-            let next = (row[j + 1] + 1)
-                .min(row[j] + 1)
-                .min(last + usize::from(ca != *cb));
-            last = row[j + 1];
-            row[j + 1] = next;
+        row[0] = row_index + 1;
+        for (column, to_char) in b.iter().enumerate() {
+            let next = (row[column + 1] + 1)
+                .min(row[column] + 1)
+                .min(last + usize::from(from_char != *to_char));
+            last = row[column + 1];
+            row[column + 1] = next;
         }
     }
     row[b.len()]
 }
 
 impl std::fmt::Debug for ToolSet {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_list().entries(self.tools.keys()).finish()
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_list().entries(self.tools.keys()).finish()
     }
 }

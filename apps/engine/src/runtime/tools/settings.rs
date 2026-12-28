@@ -284,13 +284,17 @@ impl Tool for SettingsTool {
     async fn call(&self, ctx: &RequestContext, args: Value) -> Result<ToolOutput, ToolError> {
         let args: SettingsArgs = serde_json::from_value(args)
             .map_err(|error| ToolError::InvalidArguments(format!("settings arguments: {error}")))?;
-        let s = &self.stores;
+        let stores = &self.stores;
         let content = match args.action.as_str() {
-            "show" => s.summary(ctx).await?,
-            "quiet_hours" => s.set_quiet(ctx, args.quiet_start, args.quiet_end).await?,
-            "nudges_off" => s.switch(ctx, &args.kinds, false).await?,
-            "nudges_on" => s.switch(ctx, &args.kinds, true).await?,
-            "connect" => s.connect(args.account.as_deref())?,
+            "show" => stores.summary(ctx).await?,
+            "quiet_hours" => {
+                stores
+                    .set_quiet(ctx, args.quiet_start, args.quiet_end)
+                    .await?
+            }
+            "nudges_off" => stores.switch(ctx, &args.kinds, false).await?,
+            "nudges_on" => stores.switch(ctx, &args.kinds, true).await?,
+            "connect" => stores.connect(args.account.as_deref())?,
             other => {
                 return Err(ToolError::InvalidArguments(format!(
                     "{other} is not an action; use show, quiet_hours, nudges_off, nudges_on or connect"
@@ -327,11 +331,11 @@ impl Tool for DisconnectTool {
             .get("account")
             .and_then(Value::as_str)
             .map_or_default(|action| action.trim().to_ascii_lowercase());
-        let s = &self.stores;
-        let Some(feeds) = s.canvas.as_ref().filter(|_| account == "canvas") else {
+        let stores = &self.stores;
+        let Some(feeds) = stores.canvas.as_ref().filter(|_| account == "canvas") else {
             return Err(ToolError::InvalidArguments(format!(
                 "account is one of: {}",
-                s.account_names().join(", ")
+                stores.account_names().join(", ")
             )));
         };
         let removed = feeds

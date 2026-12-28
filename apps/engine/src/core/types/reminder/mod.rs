@@ -26,8 +26,8 @@ impl Repeat {
     }
 
     /// Parses a database column value.
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
             "once" => Some(Self::Once),
             "daily" => Some(Self::Daily),
             "weekly" => Some(Self::Weekly),

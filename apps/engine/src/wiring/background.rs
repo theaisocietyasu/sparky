@@ -56,53 +56,57 @@ pub(super) fn start(
     let Some(store) = stores.nudges.clone() else {
         return Ok(());
     };
-    let n = &config.nudges;
+    let nudges = &config.nudges;
     let offset = FixedOffset::east_opt(config.prompt.utc_offset_hours * 3600)
         .ok_or_else(|| anyhow::anyhow!("prompt.utc_offset_hours is out of range"))?;
     let settings = Settings {
         rules: Rules {
-            brief_hour: n.brief_hour,
-            brief_days: n.brief_days,
-            week_plan_hour: n.week_plan_hour,
-            due_soon_hours: n.due_soon_hours,
-            start_early_days: n.start_early_days,
-            big_work: n.big_work.iter().map(|word| word.to_lowercase()).collect(),
-            new_item_days: n.new_item_days,
-            follow_up_days: n.follow_up_days,
-            follow_up_max_days: n.follow_up_max_days,
-            after_due_hours: n.after_due_hours,
-            after_due_lines: n.after_due_lines.clone(),
-            exam_words: n
+            brief_hour: nudges.brief_hour,
+            brief_days: nudges.brief_days,
+            week_plan_hour: nudges.week_plan_hour,
+            due_soon_hours: nudges.due_soon_hours,
+            start_early_days: nudges.start_early_days,
+            big_work: nudges
+                .big_work
+                .iter()
+                .map(|word| word.to_lowercase())
+                .collect(),
+            new_item_days: nudges.new_item_days,
+            follow_up_days: nudges.follow_up_days,
+            follow_up_max_days: nudges.follow_up_max_days,
+            after_due_hours: nudges.after_due_hours,
+            after_due_lines: nudges.after_due_lines.clone(),
+            exam_words: nudges
                 .exam_words
                 .iter()
                 .map(|word| word.to_lowercase())
                 .collect(),
-            exam_week_min: n.exam_week_min,
-            exam_week_lines: n.exam_week_lines.clone(),
-            wins_hour: n.wins_hour,
-            wins_min: n.wins_min,
-            wins_lines: n.wins_lines.clone(),
-            tips_days: n.tips_days,
-            tip_hour: n.tip_hour,
-            tips: n.tips.clone(),
+            exam_week_min: nudges.exam_week_min,
+            exam_week_lines: nudges.exam_week_lines.clone(),
+            wins_hour: nudges.wins_hour,
+            wins_min: nudges.wins_min,
+            wins_lines: nudges.wins_lines.clone(),
+            tips_days: nudges.tips_days,
+            tip_hour: nudges.tip_hour,
+            tips: nudges.tips.clone(),
         },
-        active_days: i64::from(n.active_days),
-        daily_cap: n.daily_cap,
+        active_days: i64::from(nudges.active_days),
+        daily_cap: nudges.daily_cap,
         defaults: defaults(config),
         offset,
-        event_hour: n.event_hour,
-        study_hour: n.study_hour,
-        calendar_weekday: n.calendar_weekday,
-        calendar_hour: n.calendar_hour,
-        ask_timeout: Duration::from_secs(n.ask_timeout_secs),
-        keep_days: i64::from(n.keep_days),
-        nothing: n.nothing.clone(),
-        event_prompt: n.event_prompt.clone(),
-        calendar_prompt: n.calendar_prompt.clone(),
-        study_prompt: n.study_prompt.clone(),
-        opportunity_weekday: n.opportunity_weekday,
-        opportunity_hour: n.opportunity_hour,
-        opportunity_prompt: n.opportunity_prompt.clone(),
+        event_hour: nudges.event_hour,
+        study_hour: nudges.study_hour,
+        calendar_weekday: nudges.calendar_weekday,
+        calendar_hour: nudges.calendar_hour,
+        ask_timeout: Duration::from_secs(nudges.ask_timeout_secs),
+        keep_days: i64::from(nudges.keep_days),
+        nothing: nudges.nothing.clone(),
+        event_prompt: nudges.event_prompt.clone(),
+        calendar_prompt: nudges.calendar_prompt.clone(),
+        study_prompt: nudges.study_prompt.clone(),
+        opportunity_weekday: nudges.opportunity_weekday,
+        opportunity_hour: nudges.opportunity_hour,
+        opportunity_prompt: nudges.opportunity_prompt.clone(),
     };
     let background: Arc<dyn Background> = Arc::new(AgentBackground {
         // the background agent only gets tools that read. nobody is watching when it runs, so it
@@ -120,7 +124,7 @@ pub(super) fn start(
     );
     tokio::spawn(run_nudges(
         Arc::new(nudger),
-        Duration::from_secs(n.tick_secs),
+        Duration::from_secs(nudges.tick_secs),
     ));
     Ok(())
 }

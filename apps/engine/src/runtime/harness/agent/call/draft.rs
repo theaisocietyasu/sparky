@@ -127,10 +127,10 @@ fn ends_block(text: &str, shown: usize) -> bool {
 fn block_end(text: &str) -> Option<usize> {
     let mut end = None;
     let mut chars = text.char_indices().peekable();
-    while let Some((i, c)) = chars.next() {
+    while let Some((index, character)) = chars.next() {
         let next_is_space = chars.peek().is_some_and(|(_, n)| n.is_whitespace());
-        if c == '\n' || (matches!(c, '.' | '!' | '?' | ':') && next_is_space) {
-            end = Some(i + c.len_utf8());
+        if character == '\n' || (matches!(character, '.' | '!' | '?' | ':') && next_is_space) {
+            end = Some(index + character.len_utf8());
         }
     }
     end

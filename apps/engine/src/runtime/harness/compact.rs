@@ -35,19 +35,19 @@ impl ChatCompactor {
 /// Renders turns as the transcript the chat agent reads.
 pub fn transcript(turns: &[Message]) -> String {
     let mut out = String::new();
-    for m in turns {
-        let who = match m.role {
+    for message in turns {
+        let who = match message.role {
             Role::User => "User",
             Role::Assistant => "Sparky",
             Role::Tool => "Tool result",
             Role::System => "Instructions",
             Role::Summary => "Earlier summary",
         };
-        let text = m.content.trim();
+        let text = message.content.trim();
         if !text.is_empty() {
             let _ = writeln!(out, "{who}: {text}");
         }
-        for call in &m.tool_calls {
+        for call in &message.tool_calls {
             let _ = writeln!(out, "Sparky called {} with {}", call.name, call.arguments);
         }
     }

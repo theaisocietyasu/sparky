@@ -166,14 +166,14 @@ pub(super) fn admin_state(
 
 /// The guardrail and policy settings as GET /admin/guardrails shows them.
 fn guardrails(config: &Config) -> AdminGuardrails {
-    let g = &config.guardrail;
+    let guardrail = &config.guardrail;
     AdminGuardrails {
-        enabled: g.enabled,
-        denied_phrases: g.denied_phrases.clone(),
-        protected_terms: g.protected_terms.clone(),
-        redaction: g.redaction.clone(),
-        max_answer_chars: g.max_answer_chars,
-        replacement: g.replacement.clone(),
+        enabled: guardrail.enabled,
+        denied_phrases: guardrail.denied_phrases.clone(),
+        protected_terms: guardrail.protected_terms.clone(),
+        redaction: guardrail.redaction.clone(),
+        max_answer_chars: guardrail.max_answer_chars,
+        replacement: guardrail.replacement.clone(),
         write_roles: config.policy.write_roles.clone(),
         allow_authenticated_reads: config.policy.allow_authenticated_reads,
         confirm_from: serde_json::to_value(config.policy.confirm_from)

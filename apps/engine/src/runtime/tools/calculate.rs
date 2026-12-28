@@ -105,8 +105,8 @@ fn describe(date: NaiveDate) -> String {
 
 /// A day count as weeks and days.
 fn weeks(days: i64) -> String {
-    let (w, d) = (days.abs() / 7, days.abs() % 7);
-    format!("{w} weeks and {d} days")
+    let (weeks, rest) = (days.abs() / 7, days.abs() % 7);
+    format!("{weeks} weeks and {rest} days")
 }
 
 /// The full English name of a weekday.
@@ -225,40 +225,40 @@ enum Token {
 fn tokenize(text: &str) -> Result<Vec<Token>, String> {
     let chars: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
-        if c.is_whitespace() {
-            i += 1;
-        } else if c.is_ascii_digit() || c == '.' {
-            let start = i;
-            while i < chars.len()
-                && (chars[i].is_ascii_digit() || chars[i] == '.' || chars[i] == '_')
+    let mut index = 0;
+    while index < chars.len() {
+        let character = chars[index];
+        if character.is_whitespace() {
+            index += 1;
+        } else if character.is_ascii_digit() || character == '.' {
+            let start = index;
+            while index < chars.len()
+                && (chars[index].is_ascii_digit() || chars[index] == '.' || chars[index] == '_')
             {
-                i += 1;
+                index += 1;
             }
-            let raw: String = chars[start..i]
+            let raw: String = chars[start..index]
                 .iter()
                 .filter(|character| **character != '_')
                 .collect();
-            let n = raw
+            let number = raw
                 .parse::<f64>()
                 .map_err(|_| format!("{raw} is not a number"))?;
-            out.push(Token::Number(n));
-        } else if c.is_ascii_alphabetic() {
-            let start = i;
-            while i < chars.len() && chars[i].is_ascii_alphanumeric() {
-                i += 1;
+            out.push(Token::Number(number));
+        } else if character.is_ascii_alphabetic() {
+            let start = index;
+            while index < chars.len() && chars[index].is_ascii_alphanumeric() {
+                index += 1;
             }
             out.push(Token::Name(
-                chars[start..i]
+                chars[start..index]
                     .iter()
                     .collect::<String>()
                     .to_ascii_lowercase(),
             ));
         } else {
-            out.push(match c {
-                '+' | '-' | '*' | '/' | '%' | '^' => Token::Op(c),
+            out.push(match character {
+                '+' | '-' | '*' | '/' | '%' | '^' => Token::Op(character),
                 '\u{d7}' => Token::Op('*'),
                 '\u{f7}' => Token::Op('/'),
                 '(' => Token::Open,
@@ -266,7 +266,7 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
                 ',' => Token::Comma,
                 other => return Err(format!("{other} is not part of arithmetic")),
             });
-            i += 1;
+            index += 1;
         }
     }
     Ok(out)
@@ -288,10 +288,10 @@ impl Parser {
     /// Takes the next token when it is the operator op.
     fn take_op(&mut self, ops: &[char]) -> Option<char> {
         match self.peek() {
-            Some(Token::Op(c)) if ops.contains(c) => {
-                let c = *c;
+            Some(Token::Op(op)) if ops.contains(op) => {
+                let op = *op;
                 self.at += 1;
-                Some(c)
+                Some(op)
             }
             _ => None,
         }
@@ -454,7 +454,7 @@ fn describe_token(token: &Token) -> String {
     match token {
         Token::Number(n) => format_number(*n),
         Token::Name(n) => n.clone(),
-        Token::Op(c) => c.to_string(),
+        Token::Op(character) => character.to_string(),
         Token::Open => "(".into(),
         Token::Close => ")".into(),
         Token::Comma => ",".into(),

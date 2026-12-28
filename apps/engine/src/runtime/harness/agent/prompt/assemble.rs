@@ -18,30 +18,32 @@ use crate::core::types::model::tokens::estimate;
 // the first message, that was too early, it learned one thing and gave up. it stops once it knows
 // enough facts.
 /// Whether fewer fact and preference memories than onboarded_at describe the student.
-fn getting_to_know(s: &Sections<'_>) -> bool {
-    let known = s
+fn getting_to_know(sections: &Sections<'_>) -> bool {
+    let known = sections
         .memory
         .iter()
         .filter(|memory| matches!(memory.kind, MemoryKind::Fact | MemoryKind::Preference))
         .count();
-    known < s.templates.onboarded_at
+    known < sections.templates.onboarded_at
 }
 
 /// The first system message: instructions, who is asking, private-turn rules, and the date.
-fn system_block(ctx: &RequestContext, s: &Sections<'_>) -> String {
+fn system_block(ctx: &RequestContext, sections: &Sections<'_>) -> String {
     let role_line = if ctx.roles.is_empty() {
-        s.templates
+        sections
+            .templates
             .role_line_no_roles
             .replace("{user}", &ctx.user_id)
     } else {
-        s.templates
+        sections
+            .templates
             .role_line
             .replace("{user}", &ctx.user_id)
             .replace("{roles}", &ctx.roles.join(", "))
     };
-    let mut system = format!("{}\n\n{role_line}", s.system.trim());
+    let mut system = format!("{}\n\n{role_line}", sections.system.trim());
     if ctx.visibility == Visibility::Private {
-        for rules in private_rules(ctx, s) {
+        for rules in private_rules(ctx, sections) {
             let rules = rules.trim();
             if !rules.is_empty() {
                 system.push_str("\n\n");
@@ -49,53 +51,62 @@ fn system_block(ctx: &RequestContext, s: &Sections<'_>) -> String {
             }
         }
     }
-    if !s.date.is_empty() {
+    if !sections.date.is_empty() {
         system.push('\n');
-        system.push_str(&s.templates.date_line.replace("{date}", s.date));
+        system.push_str(
+            &sections
+                .templates
+                .date_line
+                .replace("{date}", sections.date),
+        );
     }
     system
 }
 
 /// Rule sections added only on a private turn, in prompt order.
-fn private_rules<'a>(ctx: &RequestContext, s: &Sections<'a>) -> [&'a str; 5] {
-    let onboarding = if getting_to_know(s) {
-        s.templates.onboarding_rules
+fn private_rules<'a>(ctx: &RequestContext, sections: &Sections<'a>) -> [&'a str; 5] {
+    let onboarding = if getting_to_know(sections) {
+        sections.templates.onboarding_rules
     } else {
         ""
     };
     let widgets = if ctx.widgets {
-        s.templates.widget_rules
+        sections.templates.widget_rules
     } else {
         ""
     };
     [
-        s.templates.memory_rules,
-        s.templates.discovery_rules,
-        s.templates.proactive_rules,
+        sections.templates.memory_rules,
+        sections.templates.discovery_rules,
+        sections.templates.proactive_rules,
         onboarding,
         widgets,
     ]
 }
 
 /// The capabilities block, when there is one.
-fn capabilities_block(s: &Sections<'_>) -> Option<String> {
-    let capabilities = s.capabilities.trim();
-    (!capabilities.is_empty())
-        .then(|| format!("{}\n{capabilities}", s.templates.capabilities_header.trim()))
+fn capabilities_block(sections: &Sections<'_>) -> Option<String> {
+    let capabilities = sections.capabilities.trim();
+    (!capabilities.is_empty()).then(|| {
+        format!(
+            "{}\n{capabilities}",
+            sections.templates.capabilities_header.trim()
+        )
+    })
 }
 
 /// Builds the message list within budget.
 ///
 /// Order: system, capabilities, memory, history, reply, uploads, input, this turn.
-pub fn assemble(ctx: &RequestContext, s: &Sections<'_>, budget: Budget) -> Assembled {
+pub fn assemble(ctx: &RequestContext, sections: &Sections<'_>, budget: Budget) -> Assembled {
     let mut messages = Vec::new();
     let cpt = budget.chars_per_token;
 
-    let system = system_block(ctx, s);
+    let system = system_block(ctx, sections);
     let mut used = estimate(&system, cpt);
     messages.push(Message::system(system));
 
-    if let Some(block) = capabilities_block(s) {
+    if let Some(block) = capabilities_block(sections) {
         let cost = estimate(&block, cpt);
         if cost <= budget.capabilities {
             used += cost;
@@ -104,20 +115,20 @@ pub fn assemble(ctx: &RequestContext, s: &Sections<'_>, budget: Budget) -> Assem
     }
 
     let mut memory_used = 0;
-    if let Some((block, spent, count)) = memory_block(s, budget.memory, cpt) {
+    if let Some((block, spent, count)) = memory_block(sections, budget.memory, cpt) {
         used += spent;
         memory_used = count;
         messages.push(Message::system(block));
     }
 
-    let reply = reply_block(ctx, s, budget.reply, cpt);
+    let reply = reply_block(ctx, sections, budget.reply, cpt);
     let reply_cost = reply.as_deref().map_or(0, |block| estimate(block, cpt));
-    let uploads = (!s.uploads.is_empty()).then(|| s.uploads.join("\n\n"));
+    let uploads = (!sections.uploads.is_empty()).then(|| sections.uploads.join("\n\n"));
     used += uploads.as_deref().map_or(0, |block| estimate(block, cpt));
-    let input_only = if s.input.is_empty() {
+    let input_only = if sections.input.is_empty() {
         0
     } else {
-        estimate(s.input, cpt)
+        estimate(sections.input, cpt)
     };
     // History is fitted before this turn's tool results, so a long result is cut rather than
     // the conversation so far. The boot check makes sure both have room.
@@ -127,12 +138,17 @@ pub fn assemble(ctx: &RequestContext, s: &Sections<'_>, budget: Budget) -> Assem
     let history_room = budget
         .history
         .min(budget.total.saturating_sub(used + reply_cost + input_only));
-    let (history, spent) = history_within(s.history, history_room, cpt);
+    let (history, spent) = history_within(sections.history, history_room, cpt);
     used += spent;
     messages.extend(history);
 
     let turn_room = budget.total.saturating_sub(used + reply_cost + input_only);
-    let turn = fit_turn(s.turn, turn_room, cpt, s.templates.result_cut_line);
+    let turn = fit_turn(
+        sections.turn,
+        turn_room,
+        cpt,
+        sections.templates.result_cut_line,
+    );
     let turn_cost: usize = turn
         .iter()
         .map(|message| message.estimated_tokens(cpt))
@@ -148,8 +164,11 @@ pub fn assemble(ctx: &RequestContext, s: &Sections<'_>, budget: Budget) -> Assem
         messages.push(Message::system(block));
     }
 
-    if !s.input.is_empty() {
-        messages.push(Message::user_with_images(s.input, ctx.images.clone()));
+    if !sections.input.is_empty() {
+        messages.push(Message::user_with_images(
+            sections.input,
+            ctx.images.clone(),
+        ));
     }
     used += input_cost;
     messages.extend(turn);
@@ -172,12 +191,12 @@ fn history_within(history: &[Message], budget: usize, cpt: usize) -> (Vec<Messag
     let summary = summary.filter(|message| message.estimated_tokens(cpt) <= budget);
     let mut spent = summary.map_or(0, |message| message.estimated_tokens(cpt));
     let mut kept: Vec<&Message> = Vec::new();
-    for m in rest.iter().rev() {
-        let cost = m.estimated_tokens(cpt);
+    for memory in rest.iter().rev() {
+        let cost = memory.estimated_tokens(cpt);
         if spent + cost > budget {
             break;
         }
-        kept.push(m);
+        kept.push(memory);
         spent += cost;
     }
     // kept is in reverse right now, so last() is the oldest one we kept. a tool result without
@@ -226,14 +245,14 @@ fn fit_turn(turn: &[Message], room: usize, cpt: usize, cut_line: &str) -> Vec<Me
     });
     let mut waiting = results.len();
     for i in results {
-        let Some(m) = out.get_mut(i) else {
+        let Some(memory) = out.get_mut(i) else {
             continue;
         };
         let share = left / waiting.max(1);
-        if m.estimated_tokens(cpt) > share {
-            m.content = cut(&m.content, share, cpt, cut_line);
+        if memory.estimated_tokens(cpt) > share {
+            memory.content = cut(&memory.content, share, cpt, cut_line);
         }
-        left = left.saturating_sub(m.estimated_tokens(cpt));
+        left = left.saturating_sub(memory.estimated_tokens(cpt));
         waiting -= 1;
     }
     out
@@ -259,25 +278,29 @@ fn cut(content: &str, tokens: usize, cpt: usize, cut_line: &str) -> String {
 }
 
 /// The memory section: the header and every memory that fits budget. None when there is no memory.
-fn memory_block(s: &Sections<'_>, budget: usize, cpt: usize) -> Option<(String, usize, usize)> {
-    if s.memory.is_empty() {
+fn memory_block(
+    sections: &Sections<'_>,
+    budget: usize,
+    cpt: usize,
+) -> Option<(String, usize, usize)> {
+    if sections.memory.is_empty() {
         return None;
     }
-    let mut block = format!("{}\n", s.templates.memory_header.trim());
+    let mut block = format!("{}\n", sections.templates.memory_header.trim());
     let mut spent = estimate(&block, cpt);
     let mut count = 0;
-    for m in s.memory {
-        let when = match (m.kind, m.expires_at) {
+    for memory in sections.memory {
+        let when = match (memory.kind, memory.expires_at) {
             (MemoryKind::Task, Some(due)) => format!("due {}", due.format("%Y-%m-%d")),
-            _ => m.created_at.format("%Y-%m-%d").to_string(),
+            _ => memory.created_at.format("%Y-%m-%d").to_string(),
         };
         // the [id] in front is there so the model can say "forget a1b2" and we know which memory
         // it means.
         let line = format!(
             "- [{}] {}: {} ({when})\n",
-            m.short_id(),
-            m.kind.as_str(),
-            m.content.trim()
+            memory.short_id(),
+            memory.kind.as_str(),
+            memory.content.trim()
         );
         let cost = estimate(&line, cpt);
         if spent + cost > budget {
@@ -295,7 +318,7 @@ fn memory_block(s: &Sections<'_>, budget: usize, cpt: usize) -> Option<(String, 
 /// The message of ours the caller replied to, quoted under its header and cut to budget.
 fn reply_block(
     ctx: &RequestContext,
-    s: &Sections<'_>,
+    sections: &Sections<'_>,
     budget: usize,
     cpt: usize,
 ) -> Option<String> {
@@ -303,7 +326,7 @@ fn reply_block(
     if quoted.is_empty() {
         return None;
     }
-    let header = s.templates.reply_header.trim();
+    let header = sections.templates.reply_header.trim();
     let room = budget.saturating_sub(estimate(header, cpt));
     if room == 0 {
         return None;

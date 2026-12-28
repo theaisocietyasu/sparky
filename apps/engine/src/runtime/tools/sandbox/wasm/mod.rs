@@ -149,7 +149,8 @@ impl WasmSandbox {
             })?;
         let mut shell = false;
         while let Ok(Some(entry)) = entries.next_entry().await {
-            shell |= runner::package_id(&entry.path()).is_some_and(|(n, _)| n == "wasmer/bash");
+            shell |=
+                runner::package_id(&entry.path()).is_some_and(|(name, _)| name == "wasmer/bash");
         }
         if !shell {
             return Err(SandboxError::Runtime(format!(

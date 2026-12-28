@@ -80,19 +80,17 @@ pub fn compact_schema(value: Value, max_description: usize) -> Value {
     match value {
         Value::Object(map) => Value::Object(
             map.into_iter()
-                .filter(|(word, _)| {
-                    !matches!(word.as_str(), "title" | "examples" | "$schema" | "default")
+                .filter(|(key, _)| {
+                    !matches!(key.as_str(), "title" | "examples" | "$schema" | "default")
                 })
-                .map(|(word, value)| {
-                    if word == "description"
-                        && let Value::String(s) = &value
+                .map(|(key, value)| {
+                    if key == "description"
+                        && let Value::String(description) = &value
                     {
-                        return (
-                            word,
-                            Value::String(s.chars().take(max_description).collect()),
-                        );
+                        let short = description.chars().take(max_description).collect();
+                        return (key, Value::String(short));
                     }
-                    (word, compact_schema(value, max_description))
+                    (key, compact_schema(value, max_description))
                 })
                 .collect(),
         ),
@@ -341,15 +339,15 @@ pub async fn connect(
         ));
     }
     let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
-    for t in remote {
-        let name = t.name.to_string();
+    for tool in remote {
+        let name = tool.name.to_string();
         if !allow.is_empty() && !allow.iter().any(|allowed| allowed == &name) {
             continue;
         }
         let definition = ToolDefinition {
             risk: pinned_risk(&name, risks),
-            description: model_description(&t, limits),
-            parameters: model_schema((*t.input_schema).clone(), limits),
+            description: model_description(&tool, limits),
+            parameters: model_schema((*tool.input_schema).clone(), limits),
             name: name.clone(),
             private: false,
             sequential: true,
@@ -384,19 +382,19 @@ pub async fn connect_platform(
     let config = StreamableHttpClientTransportConfig::with_uri(url).auth_header(token);
     let (peer, remote) = open(config).await?;
     let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
-    for t in remote {
-        let name = t.name.to_string();
+    for tool in remote {
+        let name = tool.name.to_string();
         if !allow.is_empty() && !allow.iter().any(|allowed| allowed == &name)
             || has_prefix(&name, skip)
         {
             continue;
         }
-        let annotations = t.annotations.as_ref();
+        let annotations = tool.annotations.as_ref();
         let mut risk = platform_risk(
             annotations.and_then(|hints| hints.read_only_hint),
             annotations.and_then(|hints| hints.destructive_hint),
         );
-        let mut schema = (*t.input_schema).clone();
+        let mut schema = (*tool.input_schema).clone();
         let private = is_private(&name, private);
         if private && risk == RiskClass::ReadPublic {
             risk = RiskClass::ReadAuthenticated;
@@ -406,7 +404,7 @@ pub async fn connect_platform(
             member: private && take_member(&mut schema),
             private,
         };
-        let mut description = model_description(&t, limits);
+        let mut description = model_description(&tool, limits);
         if let Some(at) = description.find(CONFIRM_NOTE) {
             description.truncate(at);
         }
@@ -447,11 +445,11 @@ impl Tool for McpTool {
             .map_err(|error| ToolError::Failed(error.to_string()))?;
         let mut text = String::new();
         for block in &result.content {
-            if let Some(t) = block.as_text() {
+            if let Some(piece) = block.as_text() {
                 if !text.is_empty() {
                     text.push('\n');
                 }
-                text.push_str(&t.text);
+                text.push_str(&piece.text);
             }
         }
         if is_html(&text) {

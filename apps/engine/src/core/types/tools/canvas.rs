@@ -100,19 +100,19 @@ pub fn parse_ics(text: &str, offset: FixedOffset) -> Vec<CanvasItem> {
                     items.push(item);
                 }
             }
-            ("SUMMARY", v) => {
-                if let Some(d) = current.as_mut() {
-                    d.summary = Some(unescape(v));
+            ("SUMMARY", value) => {
+                if let Some(draft) = current.as_mut() {
+                    draft.summary = Some(unescape(value));
                 }
             }
-            ("DTSTART", v) => {
-                if let Some(d) = current.as_mut() {
-                    d.start = Some((params.to_ascii_uppercase(), v.trim().to_owned()));
+            ("DTSTART", value) => {
+                if let Some(draft) = current.as_mut() {
+                    draft.start = Some((params.to_ascii_uppercase(), value.trim().to_owned()));
                 }
             }
-            ("URL", v) => {
-                if let Some(d) = current.as_mut() {
-                    d.url = Some(v.trim().to_owned());
+            ("URL", value) => {
+                if let Some(draft) = current.as_mut() {
+                    draft.url = Some(value.trim().to_owned());
                 }
             }
             _ => {}
@@ -202,9 +202,9 @@ fn unfold(text: &str) -> Vec<String> {
 fn unescape(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let mut chars = value.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
+    while let Some(character) = chars.next() {
+        if character != '\\' {
+            out.push(character);
             continue;
         }
         match chars.next() {

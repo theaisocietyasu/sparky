@@ -40,18 +40,20 @@ pub(crate) fn to_rig(
 ) -> Result<(Option<String>, Vec<RigMessage>), ModelError> {
     let mut preamble: Vec<String> = Vec::new();
     let mut history = Vec::with_capacity(messages.len());
-    for m in messages {
-        match m.role {
-            Role::System => preamble.push(m.content.clone()),
+    for message in messages {
+        match message.role {
+            Role::System => preamble.push(message.content.clone()),
             // A summary joins the preamble as operator context.
-            Role::Summary => preamble.push(format!("Summary of earlier turns: {}", m.content)),
-            Role::User => history.push(user_message(m)),
+            Role::Summary => {
+                preamble.push(format!("Summary of earlier turns: {}", message.content))
+            }
+            Role::User => history.push(user_message(message)),
             Role::Assistant => {
-                let mut content = Vec::with_capacity(m.tool_calls.len() + 1);
-                if !m.content.is_empty() {
-                    content.push(AssistantContent::text(&m.content));
+                let mut content = Vec::with_capacity(message.tool_calls.len() + 1);
+                if !message.content.is_empty() {
+                    content.push(AssistantContent::text(&message.content));
                 }
-                for call in &m.tool_calls {
+                for call in &message.tool_calls {
                     content.push(AssistantContent::tool_call(
                         &call.id,
                         &call.name,
@@ -61,9 +63,10 @@ pub(crate) fn to_rig(
                 history.push(RigMessage::Assistant { id: None, content });
             }
             Role::Tool => {
-                let (Some(call_id), Some(name)) =
-                    (m.tool_call_id.as_deref(), m.tool_name.as_deref())
-                else {
+                let (Some(call_id), Some(name)) = (
+                    message.tool_call_id.as_deref(),
+                    message.tool_name.as_deref(),
+                ) else {
                     return Err(ModelError::Malformed(
                         "tool result without call id or tool name".into(),
                     ));
@@ -72,7 +75,9 @@ pub(crate) fn to_rig(
                     content: vec![UserContent::tool_result_from_wire(
                         call_id,
                         name,
-                        vec![::rig_core::message::ToolResultContent::text(&m.content)],
+                        vec![::rig_core::message::ToolResultContent::text(
+                            &message.content,
+                        )],
                     )],
                 });
             }
@@ -83,17 +88,17 @@ pub(crate) fn to_rig(
 }
 
 /// A user turn, with an image block per attachment. Text only when it carries none.
-fn user_message(m: &Message) -> RigMessage {
-    if m.images.is_empty() {
-        return RigMessage::user(&m.content);
+fn user_message(message: &Message) -> RigMessage {
+    if message.images.is_empty() {
+        return RigMessage::user(&message.content);
     }
-    let mut content = Vec::with_capacity(m.images.len() + 1);
-    if !m.content.is_empty() {
+    let mut content = Vec::with_capacity(message.images.len() + 1);
+    if !message.content.is_empty() {
         content.push(UserContent::Text(::rig_core::message::Text::new(
-            &m.content,
+            &message.content,
         )));
     }
-    content.extend(m.images.iter().map(|image| {
+    content.extend(message.images.iter().map(|image| {
         UserContent::Image(RigImage {
             data: DocumentSourceKind::url(&image.url),
             media_type: media_type(&image.media_type),
@@ -103,7 +108,7 @@ fn user_message(m: &Message) -> RigMessage {
     }));
     match ::rig_core::message::non_empty(content) {
         Some(content) => RigMessage::User { content },
-        None => RigMessage::user(&m.content),
+        None => RigMessage::user(&message.content),
     }
 }
 
@@ -119,11 +124,11 @@ fn media_type(kind: &str) -> Option<ImageMediaType> {
 }
 
 /// Maps a core tool definition to the Rig tool shape.
-pub(super) fn tool_to_rig(t: &ToolDefinition) -> RigTool {
+pub(super) fn tool_to_rig(tool: &ToolDefinition) -> RigTool {
     RigTool {
-        name: t.name.clone(),
-        description: t.description.clone(),
-        parameters: t.parameters.clone(),
+        name: tool.name.clone(),
+        description: tool.description.clone(),
+        parameters: tool.parameters.clone(),
     }
 }
 
@@ -134,7 +139,7 @@ pub(crate) fn from_rig(choice: Vec<AssistantContent>) -> (String, String, Vec<To
     let mut calls = Vec::new();
     for item in choice {
         match item {
-            AssistantContent::Text(t) => text.push_str(&t.text),
+            AssistantContent::Text(block) => text.push_str(&block.text),
             AssistantContent::ToolCall(call) => {
                 let id = call
                     .provider
@@ -146,8 +151,8 @@ pub(crate) fn from_rig(choice: Vec<AssistantContent>) -> (String, String, Vec<To
                     arguments: call.function.arguments,
                 });
             }
-            AssistantContent::Reasoning(r) => {
-                for block in r.content {
+            AssistantContent::Reasoning(thought) => {
+                for block in thought.content {
                     if let ReasoningContent::Text { text, .. } | ReasoningContent::Summary(text) =
                         block
                     {

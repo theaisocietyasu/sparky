@@ -41,14 +41,15 @@ impl FileAttachment {
     /// The name as a workspace file name, sanitized and length-capped.
     pub fn safe_name(&self) -> String {
         let mut cleaned = String::new();
-        for c in self.name.chars() {
-            let c = if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
-                c
-            } else {
-                '_'
-            };
-            if !(c == '.' && cleaned.ends_with('.')) {
-                cleaned.push(c);
+        for character in self.name.chars() {
+            let character =
+                if character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_') {
+                    character
+                } else {
+                    '_'
+                };
+            if !(character == '.' && cleaned.ends_with('.')) {
+                cleaned.push(character);
             }
         }
         let trimmed = cleaned.trim_start_matches('.');

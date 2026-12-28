@@ -149,8 +149,8 @@ impl ContainerSandbox {
     // each one alone has holes, together they are pretty boring to attack.
     /// The arguments that seal a container.
     pub fn seal(&self) -> Vec<String> {
-        let l = &self.limits;
-        let network = l
+        let limits = &self.limits;
+        let network = limits
             .egress
             .as_ref()
             .map_or("none", |egress| egress.network.as_str());
@@ -167,13 +167,13 @@ impl ContainerSandbox {
             "--user",
             "65534:65534",
             "--memory",
-            &l.memory,
+            &limits.memory,
             "--cpus",
-            &l.cpus,
+            &limits.cpus,
             "--pids-limit",
-            &l.pids.to_string(),
+            &limits.pids.to_string(),
             "--tmpfs",
-            &format!("{WORKSPACE}:rw,noexec,nosuid,size={}m", l.workspace_mb),
+            &format!("{WORKSPACE}:rw,noexec,nosuid,size={}m", limits.workspace_mb),
             "--workdir",
             WORKSPACE,
         ]
@@ -181,8 +181,8 @@ impl ContainerSandbox {
         .map(str::to_owned)
         .collect();
         args.push("--label".to_owned());
-        args.push(format!("{INSTANCE_LABEL}={}", l.instance));
-        if let Some(egress) = &l.egress {
+        args.push(format!("{INSTANCE_LABEL}={}", limits.instance));
+        if let Some(egress) = &limits.egress {
             let url = egress.proxy_url();
             for var in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
                 args.push("--env".to_owned());

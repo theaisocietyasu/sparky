@@ -23,8 +23,8 @@ pub struct Guard {
 
 impl Drop for Guard {
     fn drop(&mut self) {
-        if let Some(p) = self.otel.take()
-            && let Err(error) = p.shutdown()
+        if let Some(provider) = self.otel.take()
+            && let Err(error) = provider.shutdown()
         {
             tracing::warn!(%error, "trace export shutdown failed");
         }
@@ -118,8 +118,8 @@ pub fn init(
         .to_owned();
     let service = service.as_str();
     let otel = provider(config, service, env)?;
-    if let Some(p) = &otel {
-        opentelemetry::global::set_tracer_provider(p.clone());
+    if let Some(provider) = &otel {
+        opentelemetry::global::set_tracer_provider(provider.clone());
     }
 
     let filter = match std::env::var("RUST_LOG") {
@@ -140,7 +140,7 @@ pub fn init(
         .span_target_prefix
         .as_deref()
         .map(str::trim)
-        .filter(|provider| !provider.is_empty())
+        .filter(|value| !value.is_empty())
         .unwrap_or("engine")
         .to_owned();
     let own_spans = filter_fn(move |meta| meta.target().starts_with(&prefix));

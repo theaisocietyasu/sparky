@@ -158,9 +158,9 @@ pub fn item_key(prefix: &str, tool: &str, item: &UpcomingItem) -> String {
 }
 
 /// Every key the item rules may ask about, so the store is asked once.
-pub fn candidate_keys(f: &Facts<'_>, r: &Rules) -> Vec<String> {
+pub fn candidate_keys(facts: &Facts<'_>, rules: &Rules) -> Vec<String> {
     let mut keys = Vec::new();
-    for (tool, item) in f.items {
+    for (tool, item) in facts.items {
         keys.push(item_key("due", tool, item));
         keys.push(item_key("early", tool, item));
         if *tool == CANVAS_TOOL {
@@ -168,19 +168,19 @@ pub fn candidate_keys(f: &Facts<'_>, r: &Rules) -> Vec<String> {
         }
     }
     keys.push(baseline_key(CANVAS_TOOL));
-    let local = f.local();
+    let local = facts.local();
     keys.push(day_key("brief", local.date_naive()));
     keys.push(week_key("week", local.date_naive()));
-    for m in follow_ups(f, r) {
-        keys.push(follow_key(m));
+    for memory in follow_ups(facts, rules) {
+        keys.push(follow_key(memory));
     }
-    for (tool, item) in f.items {
+    for (tool, item) in facts.items {
         keys.push(item_key("after", tool, item));
     }
     keys.push(week_key("exams", local.date_naive()));
     keys.push(week_key("wins", local.date_naive()));
     keys.push(day_key("tipday", local.date_naive()));
-    keys.extend((0..r.tips.len()).map(tip_key));
+    keys.extend((0..rules.tips.len()).map(tip_key));
     keys
 }
 
@@ -206,12 +206,12 @@ fn pick<'a>(lines: &'a [String], key: &str) -> Option<&'a str> {
 }
 
 /// Items as list lines, each on a new line after a dash.
-fn listed(items: &[&UpcomingItem], f: &Facts<'_>) -> String {
+fn listed(items: &[&UpcomingItem], facts: &Facts<'_>) -> String {
     items
         .iter()
         .take(MAX_LISTED)
         .fold(String::new(), |mut out, item| {
-            let _ = write!(out, "\n- {}", line(item, f));
+            let _ = write!(out, "\n- {}", line(item, facts));
             out
         })
 }
@@ -233,8 +233,8 @@ pub fn week_key(prefix: &str, day: NaiveDate) -> String {
 }
 
 /// The key of a follow up on one memory.
-fn follow_key(m: &Memory) -> String {
-    format!("follow:{}", m.short_id())
+fn follow_key(memory: &Memory) -> String {
+    format!("follow:{}", memory.short_id())
 }
 
 /// When an item is due, as a student says it: today at 11:59 PM, tomorrow, Fri Nov 7 at 5 PM.
@@ -261,19 +261,24 @@ pub fn when(item: &UpcomingItem, now: DateTime<Utc>, offset: FixedOffset) -> Str
 }
 
 /// An item as one line: title, course, and when.
-fn line(item: &UpcomingItem, f: &Facts<'_>) -> String {
+fn line(item: &UpcomingItem, facts: &Facts<'_>) -> String {
     let course = item
         .detail
         .as_deref()
         .map_or_default(|detail| format!(" ({detail})"));
-    format!("{}{course}, {}", item.title, when(item, f.now, f.offset))
+    format!(
+        "{}{course}, {}",
+        item.title,
+        when(item, facts.now, facts.offset)
+    )
 }
 
 /// A nudge for each item due within due_soon_hours.
-pub fn due_soon(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
+pub fn due_soon(facts: &Facts<'_>, rules: &Rules) -> Vec<Action> {
     // A reminder fires on its own, so it gets no second nudge.
-    f.within(r.due_soon_hours)
-        .filter(|(tool, item)| *tool != REMIND && !f.was_sent(&item_key("due", tool, item)))
+    facts
+        .within(rules.due_soon_hours)
+        .filter(|(tool, item)| *tool != REMIND && !facts.was_sent(&item_key("due", tool, item)))
         .map(|(tool, item)| {
             Action::Send(Nudge {
                 kind: NudgeKind::DueSoon,
@@ -281,7 +286,7 @@ pub fn due_soon(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
                 text: format!(
                     "Heads up: {} is due {}.",
                     item.title,
-                    when(item, f.now, f.offset)
+                    when(item, facts.now, facts.offset)
                 ),
             })
         })
@@ -292,9 +297,9 @@ pub fn due_soon(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
 // the first sync sends nothing, it only remembers what was there. from then on new really means
 // new.
 /// One nudge listing Canvas items that were not there before. The first look only remembers them.
-pub fn new_items(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
-    let canvas: Vec<&UpcomingItem> = f
-        .within(r.new_item_days * 24)
+pub fn new_items(facts: &Facts<'_>, rules: &Rules) -> Vec<Action> {
+    let canvas: Vec<&UpcomingItem> = facts
+        .within(rules.new_item_days * 24)
         .filter(|(tool, _)| *tool == CANVAS_TOOL)
         .map(|(_, item)| item)
         .collect();
@@ -305,14 +310,14 @@ pub fn new_items(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
             .collect()
     };
     let baseline = baseline_key(CANVAS_TOOL);
-    if !f.was_sent(&baseline) {
+    if !facts.was_sent(&baseline) {
         let mut all = keys(&canvas);
         all.push(baseline);
         return vec![Action::Mark(NudgeKind::NewItem, all)];
     }
     let fresh: Vec<&UpcomingItem> = canvas
         .into_iter()
-        .filter(|item| !f.was_sent(&item_key("new", CANVAS_TOOL, item)))
+        .filter(|item| !facts.was_sent(&item_key("new", CANVAS_TOOL, item)))
         .collect();
     if fresh.is_empty() {
         return Vec::new();
@@ -320,7 +325,7 @@ pub fn new_items(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
     let listed: Vec<String> = fresh
         .iter()
         .take(MAX_LISTED)
-        .map(|item| line(item, f))
+        .map(|item| line(item, facts))
         .collect();
     let text = match listed.as_slice() {
         [one] => format!("New on Canvas: {one}."),
@@ -334,22 +339,22 @@ pub fn new_items(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
 }
 
 /// A nudge for a big assignment or exam start_early_days out, in the daytime.
-pub fn start_early(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
-    let hour = f.local().hour();
+pub fn start_early(facts: &Facts<'_>, rules: &Rules) -> Vec<Action> {
+    let hour = facts.local().hour();
     if !(9..21).contains(&hour) {
         return Vec::new();
     }
-    let from = f.now + Duration::days(r.start_early_days - 1);
-    let until = f.now + Duration::days(r.start_early_days);
-    f.items
+    let from = facts.now + Duration::days(rules.start_early_days - 1);
+    let until = facts.now + Duration::days(rules.start_early_days);
+    facts.items
         .iter()
         .filter(|(tool, item)| {
             *tool != REMEMBER
                 && *tool != REMIND
                 && item.at > from
                 && item.at <= until
-                && is_big(&item.title, &r.big_work)
-                && !f.was_sent(&item_key("early", tool, item))
+                && is_big(&item.title, &rules.big_work)
+                && !facts.was_sent(&item_key("early", tool, item))
         })
         .take(1)
         .map(|(tool, item)| {
@@ -359,7 +364,7 @@ pub fn start_early(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
                 text: format!(
                     "{} is due {}. Starting it today makes the week a lot easier. Want me to set a reminder to work on it?",
                     item.title,
-                    when(item, f.now, f.offset)
+                    when(item, facts.now, facts.offset)
                 ),
             })
         })
@@ -379,10 +384,10 @@ fn is_big(title: &str, words: &[String]) -> bool {
 }
 
 /// Plans with no date that are old enough for a follow up and not too old.
-fn follow_ups<'a>(f: &'a Facts<'_>, r: &Rules) -> impl Iterator<Item = &'a Memory> {
-    let newest = f.now - Duration::days(r.follow_up_days);
-    let oldest = f.now - Duration::days(r.follow_up_max_days);
-    f.memories.iter().filter(move |memory| {
+fn follow_ups<'a>(facts: &'a Facts<'_>, rules: &Rules) -> impl Iterator<Item = &'a Memory> {
+    let newest = facts.now - Duration::days(rules.follow_up_days);
+    let oldest = facts.now - Duration::days(rules.follow_up_max_days);
+    facts.memories.iter().filter(move |memory| {
         memory.kind == MemoryKind::Task
             && memory.expires_at.is_none()
             && memory.created_at <= newest
@@ -391,13 +396,13 @@ fn follow_ups<'a>(f: &'a Facts<'_>, r: &Rules) -> impl Iterator<Item = &'a Memor
 }
 
 /// A check in on one plan the student mentioned, in the daytime.
-pub fn follow_up(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
-    let hour = f.local().hour();
+pub fn follow_up(facts: &Facts<'_>, rules: &Rules) -> Vec<Action> {
+    let hour = facts.local().hour();
     if !(10..20).contains(&hour) {
         return Vec::new();
     }
-    follow_ups(f, r)
-        .filter(|memory| !f.was_sent(&follow_key(memory)))
+    follow_ups(facts, rules)
+        .filter(|memory| !facts.was_sent(&follow_key(memory)))
         .take(1)
         .map(|memory| {
             Action::Send(Nudge {
@@ -413,34 +418,40 @@ pub fn follow_up(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
 }
 
 /// The weekday morning brief: what is due today and this week.
-pub fn brief(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
-    let local = f.local();
+pub fn brief(facts: &Facts<'_>, rules: &Rules) -> Vec<Action> {
+    let local = facts.local();
     let weekday = !matches!(local.weekday(), Weekday::Sat | Weekday::Sun);
     let key = day_key("brief", local.date_naive());
-    if !weekday || !(r.brief_hour..r.brief_hour + 3).contains(&local.hour()) || f.was_sent(&key) {
+    if !weekday
+        || !(rules.brief_hour..rules.brief_hour + 3).contains(&local.hour())
+        || facts.was_sent(&key)
+    {
         return Vec::new();
     }
     let today = local.date_naive();
-    let items: Vec<&UpcomingItem> = f.within(r.brief_days * 24).map(|(_, item)| item).collect();
+    let items: Vec<&UpcomingItem> = facts
+        .within(rules.brief_days * 24)
+        .map(|(_, item)| item)
+        .collect();
     if items.is_empty() {
         return Vec::new();
     }
     let (now, later): (Vec<&UpcomingItem>, Vec<&UpcomingItem>) = items
         .into_iter()
-        .partition(|item| item.at.with_timezone(&f.offset).date_naive() == today);
+        .partition(|item| item.at.with_timezone(&facts.offset).date_naive() == today);
     let mut text = String::from("Good morning!");
     if now.is_empty() {
         text.push_str(" Nothing is due today.");
     } else {
         text.push_str(" Due today:");
-        for i in now.iter().take(MAX_LISTED) {
-            let _ = write!(text, "\n- {}", line(i, f));
+        for item in now.iter().take(MAX_LISTED) {
+            let _ = write!(text, "\n- {}", line(item, facts));
         }
     }
     if !later.is_empty() {
         text.push_str("\nLater this week:");
-        for i in later.iter().take(MAX_LISTED.saturating_sub(now.len())) {
-            let _ = write!(text, "\n- {}", line(i, f));
+        for item in later.iter().take(MAX_LISTED.saturating_sub(now.len())) {
+            let _ = write!(text, "\n- {}", line(item, facts));
         }
     }
     vec![Action::Send(Nudge {
@@ -451,27 +462,33 @@ pub fn brief(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
 }
 
 /// The Sunday evening plan: the week ahead, day by day.
-pub fn week_plan(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
-    let local = f.local();
+pub fn week_plan(facts: &Facts<'_>, rules: &Rules) -> Vec<Action> {
+    let local = facts.local();
     let next = local.date_naive() + Duration::days(1);
     let key = week_key("week", next);
-    if local.weekday() != Weekday::Sun || local.hour() < r.week_plan_hour || f.was_sent(&key) {
+    if local.weekday() != Weekday::Sun
+        || local.hour() < rules.week_plan_hour
+        || facts.was_sent(&key)
+    {
         return Vec::new();
     }
-    let mut items: Vec<&UpcomingItem> = f.within(r.brief_days * 24).map(|(_, item)| item).collect();
+    let mut items: Vec<&UpcomingItem> = facts
+        .within(rules.brief_days * 24)
+        .map(|(_, item)| item)
+        .collect();
     if items.is_empty() {
         return Vec::new();
     }
     items.sort_by_key(|item| item.at);
     let mut text = String::from("Your week ahead:");
     let mut day: Option<NaiveDate> = None;
-    for i in items.iter().take(MAX_LISTED) {
-        let on = i.at.with_timezone(&f.offset).date_naive();
+    for item in items.iter().take(MAX_LISTED) {
+        let on = item.at.with_timezone(&facts.offset).date_naive();
         if day != Some(on) {
             let _ = write!(text, "\n{}", on.format("%A"));
             day = Some(on);
         }
-        let _ = write!(text, "\n- {}", line(i, f));
+        let _ = write!(text, "\n- {}", line(item, facts));
     }
     if items.len() > MAX_LISTED {
         let _ = write!(text, "\nand {} more.", items.len() - MAX_LISTED);
@@ -491,25 +508,26 @@ fn is_work(tool: &str) -> bool {
 // we cant see in canvas if you handed it in, the calendar feed only has dates. so we ask "how did
 // it go" and never claim that you missed it.
 /// A check in on one big item a few hours after it was due, in the daytime.
-pub fn after_due(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
-    if !(10..21).contains(&f.local().hour()) {
+pub fn after_due(facts: &Facts<'_>, rules: &Rules) -> Vec<Action> {
+    if !(10..21).contains(&facts.local().hour()) {
         return Vec::new();
     }
-    let from = f.now - Duration::hours(r.after_due_hours);
-    let until = f.now - Duration::hours(1);
-    f.items
+    let from = facts.now - Duration::hours(rules.after_due_hours);
+    let until = facts.now - Duration::hours(1);
+    facts
+        .items
         .iter()
         .filter(|(tool, item)| {
             is_work(tool)
                 && item.at > from
                 && item.at <= until
-                && is_big(&item.title, &r.big_work)
-                && !f.was_sent(&item_key("after", tool, item))
+                && is_big(&item.title, &rules.big_work)
+                && !facts.was_sent(&item_key("after", tool, item))
         })
         .take(1)
         .filter_map(|(tool, item)| {
             let key = item_key("after", tool, item);
-            let text = pick(&r.after_due_lines, &key)?.replace("{title}", &item.title);
+            let text = pick(&rules.after_due_lines, &key)?.replace("{title}", &item.title);
             Some(Action::Send(Nudge {
                 kind: NudgeKind::AfterDue,
                 keys: vec![key],
@@ -520,33 +538,34 @@ pub fn after_due(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
 }
 
 /// The exams due in the next 7 days, soonest first.
-fn exams<'a>(f: &'a Facts<'_>, r: &Rules) -> Vec<&'a UpcomingItem> {
-    f.within(7 * 24)
-        .filter(|(tool, item)| is_work(tool) && is_big(&item.title, &r.exam_words))
+fn exams<'a>(facts: &'a Facts<'_>, rules: &Rules) -> Vec<&'a UpcomingItem> {
+    facts
+        .within(7 * 24)
+        .filter(|(tool, item)| is_work(tool) && is_big(&item.title, &rules.exam_words))
         .map(|(_, item)| item)
         .collect()
 }
 
 // during exams nobody wants to hear about a club social, so this also silences the fun stuff.
 /// Whether the coming 7 days hold an exam week.
-pub fn exam_week_on(f: &Facts<'_>, r: &Rules) -> bool {
-    r.exam_week_min > 0 && exams(f, r).len() >= r.exam_week_min
+pub fn exam_week_on(facts: &Facts<'_>, rules: &Rules) -> bool {
+    rules.exam_week_min > 0 && exams(facts, rules).len() >= rules.exam_week_min
 }
 
 /// One nudge a week when several exams are close: the list and an offer to plan.
-pub fn exam_week(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
-    let local = f.local();
+pub fn exam_week(facts: &Facts<'_>, rules: &Rules) -> Vec<Action> {
+    let local = facts.local();
     let key = week_key("exams", local.date_naive());
-    if !(9..20).contains(&local.hour()) || f.was_sent(&key) || !exam_week_on(f, r) {
+    if !(9..20).contains(&local.hour()) || facts.was_sent(&key) || !exam_week_on(facts, rules) {
         return Vec::new();
     }
-    let list = exams(f, r);
-    let Some(line) = pick(&r.exam_week_lines, &key) else {
+    let list = exams(facts, rules);
+    let Some(line) = pick(&rules.exam_week_lines, &key) else {
         return Vec::new();
     };
     let text = line
         .replace("{count}", &list.len().to_string())
-        .replace("{list}", &listed(&list, f));
+        .replace("{list}", &listed(&list, facts));
     vec![Action::Send(Nudge {
         kind: NudgeKind::ExamWeek,
         keys: vec![key],
@@ -555,28 +574,28 @@ pub fn exam_week(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
 }
 
 /// Friday afternoon: what was due since Monday, as something done.
-pub fn wins(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
-    let local = f.local();
+pub fn wins(facts: &Facts<'_>, rules: &Rules) -> Vec<Action> {
+    let local = facts.local();
     let key = week_key("wins", local.date_naive());
-    if local.weekday() != Weekday::Fri || local.hour() < r.wins_hour || f.was_sent(&key) {
+    if local.weekday() != Weekday::Fri || local.hour() < rules.wins_hour || facts.was_sent(&key) {
         return Vec::new();
     }
     let monday =
         local.date_naive() - Duration::days(i64::from(local.weekday().num_days_from_monday()));
-    let done: Vec<&UpcomingItem> = f
+    let done: Vec<&UpcomingItem> = facts
         .items
         .iter()
         .filter(|(tool, item)| {
             is_work(tool)
-                && item.at <= f.now
-                && item.at.with_timezone(&f.offset).date_naive() >= monday
+                && item.at <= facts.now
+                && item.at.with_timezone(&facts.offset).date_naive() >= monday
         })
         .map(|(_, item)| item)
         .collect();
-    if r.wins_min == 0 || done.len() < r.wins_min {
+    if rules.wins_min == 0 || done.len() < rules.wins_min {
         return Vec::new();
     }
-    let Some(line) = pick(&r.wins_lines, &key) else {
+    let Some(line) = pick(&rules.wins_lines, &key) else {
         return Vec::new();
     };
     let names = done
@@ -597,22 +616,23 @@ pub fn wins(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
 }
 
 /// In a student's first tips_days, one tip a day that was not sent before.
-pub fn tips(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
-    let Some(first) = f.first_seen else {
+pub fn tips(facts: &Facts<'_>, rules: &Rules) -> Vec<Action> {
+    let Some(first) = facts.first_seen else {
         return Vec::new();
     };
-    let local = f.local();
+    let local = facts.local();
     let day = day_key("tipday", local.date_naive());
-    if f.now - first > Duration::days(r.tips_days)
-        || !(r.tip_hour..20).contains(&local.hour())
-        || f.was_sent(&day)
+    if facts.now - first > Duration::days(rules.tips_days)
+        || !(rules.tip_hour..20).contains(&local.hour())
+        || facts.was_sent(&day)
     {
         return Vec::new();
     }
-    r.tips
+    rules
+        .tips
         .iter()
         .enumerate()
-        .find(|(item, _)| !f.was_sent(&tip_key(*item)))
+        .find(|(item, _)| !facts.was_sent(&tip_key(*item)))
         .map(|(item, tip)| {
             Action::Send(Nudge {
                 kind: NudgeKind::Tips,
@@ -625,17 +645,17 @@ pub fn tips(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
 }
 
 /// Every rule in the order nudges are worth sending: the most urgent first.
-pub fn all(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
+pub fn all(facts: &Facts<'_>, rules: &Rules) -> Vec<Action> {
     let mut out = Vec::new();
-    out.extend(due_soon(f, r));
-    out.extend(new_items(f, r));
-    out.extend(exam_week(f, r));
-    out.extend(start_early(f, r));
-    out.extend(after_due(f, r));
-    out.extend(follow_up(f, r));
-    out.extend(brief(f, r));
-    out.extend(week_plan(f, r));
-    out.extend(wins(f, r));
-    out.extend(tips(f, r));
+    out.extend(due_soon(facts, rules));
+    out.extend(new_items(facts, rules));
+    out.extend(exam_week(facts, rules));
+    out.extend(start_early(facts, rules));
+    out.extend(after_due(facts, rules));
+    out.extend(follow_up(facts, rules));
+    out.extend(brief(facts, rules));
+    out.extend(week_plan(facts, rules));
+    out.extend(wins(facts, rules));
+    out.extend(tips(facts, rules));
     out
 }

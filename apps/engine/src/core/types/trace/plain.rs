@@ -76,8 +76,8 @@ fn action(tool: &str, arguments: &Value) -> Action {
             let place = live_place(&source);
             Action {
                 running: match (&query, source.as_str()) {
-                    (Some(q), "") => format!("Looking up {q}"),
-                    (Some(q), "web") => format!("Searching the web for {q}"),
+                    (Some(query), "") => format!("Looking up {query}"),
+                    (Some(query), "web") => format!("Searching the web for {query}"),
                     _ => format!("Checking {place}"),
                 },
                 done: format!("Checked {place}"),

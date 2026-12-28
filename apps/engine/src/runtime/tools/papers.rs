@@ -147,10 +147,10 @@ fn render(query: &str, papers: Vec<RawPaper>, max: usize) -> ToolOutput {
         format!("No papers found for {query:?}.")
     } else {
         let mut lines = format!("{} papers for {query:?}:", shown.len());
-        for p in &shown {
-            let title = p.title.as_deref().unwrap_or("untitled");
-            let year = p.year.map_or_default(|year| format!(" ({year})"));
-            let authors: Vec<&str> = p
+        for paper in &shown {
+            let title = paper.title.as_deref().unwrap_or("untitled");
+            let year = paper.year.map_or_default(|year| format!(" ({year})"));
+            let authors: Vec<&str> = paper
                 .authors
                 .iter()
                 .filter_map(|author| author.name.as_deref())
@@ -162,14 +162,14 @@ fn render(query: &str, papers: Vec<RawPaper>, max: usize) -> ToolOutput {
                 format!(" by {}", authors.join(", "))
             };
             let _ = write!(lines, "\n- {title}{year}{by}");
-            if let Some(summary) = p
+            if let Some(summary) = paper
                 .abstract_
                 .as_deref()
                 .filter(|text| !text.trim().is_empty())
             {
                 let _ = write!(lines, "\n  {}", clip(summary));
             }
-            if let Some(url) = p.url.as_deref() {
+            if let Some(url) = paper.url.as_deref() {
                 let _ = write!(lines, "\n  {url}");
             }
         }

@@ -52,9 +52,9 @@ pub async fn ready(State(state): State<HealthState>) -> Response {
         .send()
         .await
     {
-        Ok(r) if r.status().is_success() => true,
-        Ok(r) => {
-            tracing::warn!(status = %r.status(), "readiness: model endpoint refused");
+        Ok(response) if response.status().is_success() => true,
+        Ok(response) => {
+            tracing::warn!(status = %response.status(), "readiness: model endpoint refused");
             false
         }
         Err(error) => {

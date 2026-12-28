@@ -77,11 +77,11 @@ async fn read_bounded<R: tokio::io::AsyncRead + Unpin>(stream: Option<R>, cap: u
     let mut dropped: usize = 0;
     let mut buffer = vec![0u8; 8192];
     loop {
-        let n = match stream.read(&mut buffer).await {
+        let count = match stream.read(&mut buffer).await {
             Ok(0) | Err(_) => break,
-            Ok(n) => n,
+            Ok(count) => count,
         };
-        let chunk = buffer.get(..n).unwrap_or_default();
+        let chunk = buffer.get(..count).unwrap_or_default();
         let room = cap.saturating_sub(head.len()).min(chunk.len());
         let (first, rest) = chunk.split_at(room);
         head.extend_from_slice(first);

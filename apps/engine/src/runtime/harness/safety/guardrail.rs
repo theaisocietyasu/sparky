@@ -141,18 +141,18 @@ fn redact_terms(text: &str, terms: &[String], redaction: &str) -> Option<(String
     terms.sort_by_key(|term| std::cmp::Reverse(term.len()));
     let mut out = String::with_capacity(text.len());
     let mut count = 0;
-    let mut i = 0;
-    while let Some(&here) = chars.get(i) {
+    let mut index = 0;
+    while let Some(&here) = chars.get(index) {
         if let Some(len) = terms
             .iter()
-            .find_map(|term| matches_at(&chars, i, term).then_some(term.len()))
+            .find_map(|term| matches_at(&chars, index, term).then_some(term.len()))
         {
             out.push_str(redaction);
             count += 1;
-            i += len;
+            index += len;
         } else {
             out.push(here);
-            i += 1;
+            index += 1;
         }
     }
     (count > 0).then_some((out, count))
@@ -161,12 +161,13 @@ fn redact_terms(text: &str, terms: &[String], redaction: &str) -> Option<(String
 // the letter before and the letter after must not be part of a word, otherwise we'd cut a piece
 // out of the middle of a longer one.
 /// Whether a protected term sits at index i as a whole word, matched without ASCII case.
-fn matches_at(chars: &[char], i: usize, term: &[char]) -> bool {
-    let after = i + term.len();
+fn matches_at(chars: &[char], index: usize, term: &[char]) -> bool {
+    let after = index + term.len();
     if after > chars.len() {
         return false;
     }
-    if i.checked_sub(1)
+    if index
+        .checked_sub(1)
         .and_then(|previous| chars.get(previous))
         .is_some_and(|character| is_word(*character))
     {
@@ -178,15 +179,15 @@ fn matches_at(chars: &[char], i: usize, term: &[char]) -> bool {
     {
         return false;
     }
-    chars[i..after]
+    chars[index..after]
         .iter()
         .zip(term)
         .all(|(character, term)| character.eq_ignore_ascii_case(term))
 }
 
 /// Whether a character joins a word, so a term touching it is part of a longer identifier.
-fn is_word(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
+fn is_word(character: char) -> bool {
+    character.is_alphanumeric() || character == '_'
 }
 
 /// The singular form for a count of one, the plural otherwise.
