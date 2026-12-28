@@ -37,8 +37,8 @@ impl Drop for Guard {
         };
         // The blocking HTTP client must not be dropped on a tokio thread.
         let done = std::thread::spawn(move || {
-            if let Err(e) = provider.shutdown() {
-                tracing::warn!(error = %e, "telemetry shutdown failed");
+            if let Err(error) = provider.shutdown() {
+                tracing::warn!(%error, "telemetry shutdown failed");
             }
         })
         .join();
@@ -52,8 +52,9 @@ impl Drop for Guard {
 const PROJECT_NAME: &str = "openinference.project.name";
 
 /// The Phoenix traces endpoint, or None when phoenix_url is empty.
-pub fn phoenix_target(cfg: &Telemetry) -> Option<String> {
-    cfg.phoenix_url
+pub fn phoenix_target(config: &Telemetry) -> Option<String> {
+    config
+        .phoenix_url
         .as_deref()
         .map(|url| url.trim().trim_end_matches('/'))
         .filter(|url| !url.is_empty())
@@ -61,34 +62,34 @@ pub fn phoenix_target(cfg: &Telemetry) -> Option<String> {
 }
 
 /// The resource every exported span carries: service, environment, and Phoenix project.
-pub fn resource(cfg: &Telemetry, service: &str, env: &str) -> Resource {
+pub fn resource(config: &Telemetry, service: &str, env: &str) -> Resource {
     Resource::builder()
         .with_service_name(service.to_owned())
         .with_attribute(KeyValue::new("deployment.environment", env.to_owned()))
-        .with_attribute(KeyValue::new(PROJECT_NAME, cfg.project_name.clone()))
+        .with_attribute(KeyValue::new(PROJECT_NAME, config.project_name.clone()))
         .build()
 }
 
 /// One tracer provider exporting every span to Phoenix; None when it is not configured.
 pub fn provider(
-    cfg: &Telemetry,
+    config: &Telemetry,
     service: &str,
     env: &str,
 ) -> anyhow::Result<Option<SdkTracerProvider>> {
-    let Some(url) = phoenix_target(cfg) else {
+    let Some(url) = phoenix_target(config) else {
         return Ok(None);
     };
     let provider = SdkTracerProvider::builder()
         .with_batch_exporter(exporter(
             url,
-            cfg.phoenix_api_key.expose_secret().trim(),
-            Duration::from_secs(cfg.export_timeout_secs),
+            config.phoenix_api_key.expose_secret().trim(),
+            Duration::from_secs(config.export_timeout_secs),
         )?)
         // Samples whole traces by trace id; children follow the root decision.
         .with_sampler(Sampler::ParentBased(Box::new(Sampler::TraceIdRatioBased(
-            cfg.sample_ratio,
+            config.sample_ratio,
         ))))
-        .with_resource(resource(cfg, service, env))
+        .with_resource(resource(config, service, env))
         .build();
     Ok(Some(provider))
 }
@@ -110,15 +111,15 @@ fn exporter(url: String, key: &str, timeout: Duration) -> anyhow::Result<SpanExp
 }
 
 /// Installs the global tracing subscriber with fmt and optional OTLP layers.
-pub fn init(cfg: &Telemetry, env: &str, log_level: &str) -> anyhow::Result<Guard> {
-    let service = cfg
+pub fn init(config: &Telemetry, env: &str, log_level: &str) -> anyhow::Result<Guard> {
+    let service = config
         .service_name
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .filter(|value| !value.is_empty())
         .unwrap_or(SERVICE)
         .to_owned();
-    let otel = provider(cfg, &service, env)?;
+    let otel = provider(config, &service, env)?;
     if let Some(p) = &otel {
         opentelemetry::global::set_tracer_provider(p.clone());
     }
@@ -129,17 +130,17 @@ pub fn init(cfg: &Telemetry, env: &str, log_level: &str) -> anyhow::Result<Guard
         tracing_subscriber::fmt::layer().json().boxed()
     };
     // Export only the spans of this crate.
-    let prefix = cfg
+    let prefix = config
         .span_target_prefix
         .as_deref()
         .map(str::trim)
-        .filter(|p| !p.is_empty())
+        .filter(|provider| !provider.is_empty())
         .unwrap_or(SERVICE)
         .to_owned();
     let own_spans = filter_fn(move |meta| meta.target().starts_with(&prefix));
-    let otel_layer = otel.as_ref().map(|p| {
+    let otel_layer = otel.as_ref().map(|provider| {
         tracing_opentelemetry::layer()
-            .with_tracer(p.tracer(service.clone()))
+            .with_tracer(provider.tracer(service.clone()))
             .with_filter(own_spans)
     });
     tracing_subscriber::registry()

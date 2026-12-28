@@ -46,20 +46,24 @@ impl Steps {
     /// Applies one progress update and says whether what the card shows changed.
     pub fn apply(&mut self, progress: &Progress) -> bool {
         if progress.draft {
-            if progress.clear {
-                return self.draft.take().is_some();
-            }
-            let text = progress.text.trim();
-            if text.is_empty() || self.draft.as_deref() == Some(text) {
-                return false;
-            }
-            self.draft = Some(text.to_owned());
-            return true;
+            return self.apply_draft(progress);
         }
         match (progress.clear, progress.slot.as_deref()) {
             (true, Some(slot)) => self.clear(slot),
             (_, slot) => self.push(slot, &progress.text),
         }
+    }
+
+    fn apply_draft(&mut self, progress: &Progress) -> bool {
+        if progress.clear {
+            return self.draft.take().is_some();
+        }
+        let text = progress.text.trim();
+        if text.is_empty() || self.draft.as_deref() == Some(text) {
+            return false;
+        }
+        self.draft = Some(text.to_owned());
+        true
     }
 
     /// The answer written so far, when there is one.
@@ -153,14 +157,14 @@ impl Pacer {
 /// The message while the turn runs: steps, then answer so far. frame advances spinner per edit.
 pub fn thinking(steps: &[String], draft: Option<&str>, limit: usize, frame: usize) -> String {
     let limit = clamp(limit);
-    let draft = draft.map(str::trim).filter(|d| !d.is_empty());
+    let draft = draft.map(str::trim).filter(|draft| !draft.is_empty());
     let title = if draft.is_some() { ANSWERING } else { THINKING };
     let header = format!("{} {title}", SPINNER[frame % SPINNER.len()]);
     let mut top = header.clone();
     for hidden in 0..=steps.len() {
         let mut out = header.clone();
         if hidden > 0 {
-            let _ = write!(out, "\n-# {hidden} earlier {}", plural(hidden));
+            let _ = write!(out, "\n-# {hidden} earlier {}", step_word(hidden));
         }
         for step in steps.iter().skip(hidden) {
             out.push('\n');
@@ -193,15 +197,15 @@ fn newest(text: &str, room: usize) -> &str {
 }
 
 /// The finished turn: steps, answer, then the footers that have content.
-pub fn answer(steps: &[String], resp: &ChatResponse, limit: usize) -> Vec<String> {
-    layout(0, steps, resp, limit)
+pub fn answer(steps: &[String], response: &ChatResponse, limit: usize) -> Vec<String> {
+    layout(0, steps, response, limit)
 }
 
 /// The card after an approval: old card's steps, a step for the decision, then the resumed answer.
-pub fn resumed(old: &str, approved: bool, resp: &ChatResponse, limit: usize) -> Vec<String> {
+pub fn resumed(old: &str, approved: bool, response: &ChatResponse, limit: usize) -> Vec<String> {
     let (folded, mut steps) = steps_of(old);
     steps.push(if approved { "approved" } else { "declined" }.to_owned());
-    layout(folded, &steps, resp, limit)
+    layout(folded, &steps, response, limit)
 }
 
 /// The turn that failed: steps, then the failure line.
@@ -225,12 +229,12 @@ pub fn steps_of(card: &str) -> (usize, Vec<String>) {
             continue;
         };
         // A folded step count shares the bullet prefix and is matched first.
-        if let Some(n) = rest
+        if let Some(count) = rest
             .strip_suffix(" steps")
             .or_else(|| rest.strip_suffix(" step"))
-            .and_then(|n| n.parse::<usize>().ok())
+            .and_then(|count| count.parse::<usize>().ok())
         {
-            folded += n;
+            folded += count;
         } else {
             steps.push(rest.to_owned());
         }
@@ -239,24 +243,24 @@ pub fn steps_of(card: &str) -> (usize, Vec<String>) {
 }
 
 /// Lays out steps after folded earlier ones, the answer, and the footers, within limit.
-fn layout(folded: usize, steps: &[String], resp: &ChatResponse, limit: usize) -> Vec<String> {
+fn layout(folded: usize, steps: &[String], response: &ChatResponse, limit: usize) -> Vec<String> {
     let limit = clamp(limit);
-    let body = body(resp);
+    let body = body(response);
     let shown = if folded > 0 {
         compose_lines(&count_line(folded), &bullets(steps))
     } else {
         bullets(steps)
     };
-    let full = compose(&[&shown, &body, &footers(resp, None)]);
+    let full = compose(&[&shown, &body, &footers(response, None)]);
     if full.len() <= limit {
         return vec![full];
     }
     let count = count_line(folded + steps.len());
-    let collapsed = compose(&[&count, &body, &footers(resp, None)]);
+    let collapsed = compose(&[&count, &body, &footers(response, None)]);
     if collapsed.len() <= limit {
         return vec![collapsed];
     }
-    let trimmed = compose(&[&count, &body, &footers(resp, Some(FOOTER_KEEP))]);
+    let trimmed = compose(&[&count, &body, &footers(response, Some(FOOTER_KEEP))]);
     chunk(&trimmed, limit)
 }
 
@@ -269,75 +273,95 @@ fn bullet(step: &str) -> String {
 fn bullets(steps: &[String]) -> String {
     steps
         .iter()
-        .map(|s| bullet(s))
+        .map(|step| bullet(step))
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-/// n steps folded into one subtext count. Empty for none.
-fn count_line(n: usize) -> String {
-    if n == 0 {
+/// Folded steps as one subtext count. Empty for none.
+fn count_line(count: usize) -> String {
+    if count == 0 {
         String::new()
     } else {
-        format!("-# {n} {}", plural(n))
+        format!("-# {count} {}", step_word(count))
     }
 }
 
-/// The word for n steps.
-fn plural(n: usize) -> &'static str {
-    if n == 1 { "step" } else { "steps" }
+/// The word for this many steps.
+fn step_word(count: usize) -> &'static str {
+    if count == 1 { "step" } else { "steps" }
 }
 
 /// The answer text, or what the status means when there is none, plus the approval line.
-fn body(resp: &ChatResponse) -> String {
-    let mut body = resp.text.trim().to_owned();
-    if body.is_empty() && resp.confirmation.is_none() {
-        body = match resp.status.as_str() {
-            "step_limit" => "I could not finish within the allowed number of steps.".into(),
-            "stalled" => "I kept repeating myself without getting further; try rephrasing.".into(),
-            "deadline" => "That took too long; please try again.".into(),
-            "cancelled" => "Cancelled.".into(),
-            _ => "I have no answer for that.".into(),
+fn body(response: &ChatResponse) -> String {
+    let text = response.text.trim();
+    let Some(held) = &response.confirmation else {
+        return if text.is_empty() {
+            empty_answer(&response.status).to_owned()
+        } else {
+            text.to_owned()
         };
+    };
+    let approval = format!("**`{}` needs your approval:** {}", held.tool, held.summary);
+    if text.is_empty() {
+        approval
+    } else {
+        format!("{text}\n\n{approval}")
     }
-    if let Some(c) = &resp.confirmation {
-        if !body.is_empty() {
-            body.push_str("\n\n");
-        }
-        let _ = write!(body, "**`{}` needs your approval:** {}", c.tool, c.summary);
+}
+
+/// What to say when a run ended without any text.
+fn empty_answer(status: &str) -> &'static str {
+    match status {
+        "step_limit" => "I could not finish within the allowed number of steps.",
+        "stalled" => "I kept repeating myself without getting further; try rephrasing.",
+        "deadline" => "That took too long; please try again.",
+        "cancelled" => "Cancelled.",
+        _ => "I have no answer for that.",
     }
-    body
 }
 
 /// What sits under the answer: unlinked sources and memory the answer drew on. keep caps each list.
-fn footers(resp: &ChatResponse, keep: Option<usize>) -> String {
-    let mut sections = Vec::new();
-    let unlinked: Vec<&str> = resp
+fn footers(response: &ChatResponse, keep: Option<usize>) -> String {
+    compose_lines(
+        &sources_footer(response, keep),
+        &memories_footer(&response.memories, keep),
+    )
+}
+
+/// The sources without a link of their own, or nothing. The linked ones are buttons.
+fn sources_footer(response: &ChatResponse, keep: Option<usize>) -> String {
+    let unlinked: Vec<&str> = response
         .citations
         .iter()
-        .filter(|c| c.url.as_deref().unwrap_or("").trim().is_empty())
-        .map(|c| c.title.as_str())
+        .filter(|citation| citation.url.as_deref().unwrap_or("").trim().is_empty())
+        .map(|citation| citation.title.as_str())
         .collect();
-    if !unlinked.is_empty() {
-        let shown = kept(&unlinked, keep).join(", ");
-        // The subtext prefix is reserved for step lines read back out of the card.
-        let mut s = format!("**\u{1f4da} Also from** {shown}");
-        if let Some(n) = hidden(unlinked.len(), keep) {
-            let _ = write!(s, ", and {n} more");
-        }
-        sections.push(s);
+    if unlinked.is_empty() {
+        return String::new();
     }
-    if !resp.memories.is_empty() {
-        let mut s = String::from("**\u{1f9e0} Memory used**");
-        for m in kept(&resp.memories, keep) {
-            let _ = write!(s, "\n- {m}");
-        }
-        if let Some(n) = hidden(resp.memories.len(), keep) {
-            let _ = write!(s, "\nand {n} more");
-        }
-        sections.push(s);
+    let shown = kept(&unlinked, keep).join(", ");
+    // The subtext prefix is reserved for step lines read back out of the card.
+    let mut line = format!("**\u{1f4da} Also from** {shown}");
+    if let Some(count) = hidden(unlinked.len(), keep) {
+        let _ = write!(line, ", and {count} more");
     }
-    sections.join("\n")
+    line
+}
+
+/// The memories the answer drew on, one per line, or nothing.
+fn memories_footer(memories: &[String], keep: Option<usize>) -> String {
+    if memories.is_empty() {
+        return String::new();
+    }
+    let mut list = String::from("**\u{1f9e0} Memory used**");
+    for memory in kept(memories, keep) {
+        let _ = write!(list, "\n- {memory}");
+    }
+    if let Some(count) = hidden(memories.len(), keep) {
+        let _ = write!(list, "\nand {count} more");
+    }
+    list
 }
 
 /// The label a source button carries: its title, held to what Discord shows.
@@ -353,20 +377,21 @@ pub fn source_label(title: &str) -> String {
 
 /// The first keep items, or all of them.
 fn kept<T>(items: &[T], keep: Option<usize>) -> &[T] {
-    keep.and_then(|k| items.get(..k)).unwrap_or(items)
+    keep.and_then(|keep| items.get(..keep)).unwrap_or(items)
 }
 
 /// How many items keep leaves out, if any.
 fn hidden(total: usize, keep: Option<usize>) -> Option<usize> {
-    keep.map(|k| total.saturating_sub(k)).filter(|&n| n > 0)
+    keep.map(|keep| total.saturating_sub(keep))
+        .filter(|&count| count > 0)
 }
 
 /// Non-empty parts separated by a blank line.
 fn compose(parts: &[&str]) -> String {
     parts
         .iter()
-        .map(|p| p.trim())
-        .filter(|p| !p.is_empty())
+        .map(|part| part.trim())
+        .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join("\n\n")
 }
@@ -375,7 +400,7 @@ fn compose(parts: &[&str]) -> String {
 fn compose_lines(first: &str, second: &str) -> String {
     [first, second]
         .into_iter()
-        .filter(|p| !p.is_empty())
+        .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join("\n")
 }

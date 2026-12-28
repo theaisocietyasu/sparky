@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
-use crate::core::tests::support::{labels_of, linked, progress, render, response, unlinked};
+use crate::core::tests::support::{chat_response, labels_of, linked, progress, render, unlinked};
 use crate::core::types::chat::Confirmation;
 use crate::render::card::{
     ANSWERING, Pacer, Steps, THINKING, answer, failed, resumed, source_label, steps_of, thinking,
@@ -13,18 +13,18 @@ use crate::render::components::{ButtonSpec, rows_for};
 
 #[test]
 fn a_linked_source_becomes_a_button_and_an_unlinked_one_a_subtext_line() {
-    let resp = response(
+    let response = chat_response(
         "2am",
         vec![linked("library_hours"), unlinked("front desk note")],
         "answered",
     );
-    let out = render(&resp, 2_000);
+    let out = render(&response, 2_000);
     assert_eq!(out.len(), 1);
     assert!(!out[0].contains("Sources"), "no source list in the text");
     assert!(!out[0].contains("fetched"), "no fetch dates either");
     assert!(out[0].contains("Also from** front desk note"), "{}", out[0]);
 
-    let rows = rows_for(&resp);
+    let rows = rows_for(&response);
     assert_eq!(rows.len(), 1, "one row of sources");
     assert_eq!(
         rows[0],
@@ -46,7 +46,7 @@ fn a_button_label_stays_within_what_discord_shows() {
 
 #[test]
 fn empty_answer_explains_the_status() {
-    let out = render(&response("", vec![], "deadline"), 2_000);
+    let out = render(&chat_response("", vec![], "deadline"), 2_000);
     assert!(out[0].contains("too long"));
 }
 
@@ -106,18 +106,18 @@ fn a_tool_result_writes_over_the_line_its_own_start_wrote() {
 
 #[test]
 fn the_final_card_keeps_steps_then_answer_then_footers_in_order() {
-    let mut resp = response(
+    let mut response = chat_response(
         "Hayden closes at 2am.",
         vec![linked("Hayden hours"), unlinked("desk note")],
         "answered",
     );
-    resp.memories = vec!["You study CSE.".into()];
+    response.memories = vec!["You study CSE.".into()];
     let steps = vec![
         "\u{1f914} thinking".to_owned(),
         "\u{2705} `search` \u{2192} three passages".to_owned(),
     ];
 
-    let out = answer(&steps, &resp, 2_000);
+    let out = answer(&steps, &response, 2_000);
     assert_eq!(out.len(), 1);
     let card = &out[0];
     assert!(!card.contains(THINKING), "the header goes once answered");
@@ -135,7 +135,7 @@ fn the_final_card_keeps_steps_then_answer_then_footers_in_order() {
     assert!(positions.iter().all(|&p| p != usize::MAX), "{card}");
     assert!(positions.windows(2).all(|w| w[0] < w[1]), "{card}");
 
-    let bare = answer(&[], &response("hi", vec![], "answered"), 2_000);
+    let bare = answer(&[], &chat_response("hi", vec![], "answered"), 2_000);
     assert_eq!(bare, vec!["hi".to_owned()], "no footers without content");
 }
 
@@ -144,24 +144,24 @@ fn an_oversized_card_folds_steps_then_trims_footers_then_continues() {
     let steps: Vec<String> = (0..40)
         .map(|i| format!("step {i} {}", "s".repeat(20)))
         .collect();
-    let resp = response("short answer", vec![], "answered");
-    let folded = answer(&steps, &resp, 500);
+    let response = chat_response("short answer", vec![], "answered");
+    let folded = answer(&steps, &response, 500);
     assert_eq!(folded.len(), 1);
     assert!(folded[0].starts_with("-# 40 steps"), "{}", folded[0]);
     assert!(!folded[0].contains("step 0"), "{}", folded[0]);
 
-    let mut resp = response("short answer", Vec::new(), "answered");
-    resp.memories = (0..40)
+    let mut response = chat_response("short answer", Vec::new(), "answered");
+    response.memories = (0..40)
         .map(|i| format!("memory {i} {}", "m".repeat(30)))
         .collect();
-    let trimmed = answer(&steps, &resp, 500);
+    let trimmed = answer(&steps, &response, 500);
     assert_eq!(trimmed.len(), 1, "{trimmed:?}");
     assert!(trimmed[0].contains("- memory 2"));
     assert!(!trimmed[0].contains("- memory 3"));
     assert!(trimmed[0].contains("and 37 more"));
 
-    let resp = response(&"word ".repeat(300), vec![linked("one")], "answered");
-    let spilled = answer(&steps, &resp, 500);
+    let response = chat_response(&"word ".repeat(300), vec![linked("one")], "answered");
+    let spilled = answer(&steps, &response, 500);
     assert!(spilled.len() > 1, "only a long answer continues");
     assert!(spilled.iter().all(|m| m.len() <= 500));
     assert!(spilled[0].starts_with("-# 40 steps"));
@@ -169,7 +169,7 @@ fn an_oversized_card_folds_steps_then_trims_footers_then_continues() {
 
 #[test]
 fn an_accepted_approval_keeps_the_steps_and_replaces_prompt_and_footers() {
-    let mut asked = response("", vec![unlinked("old source")], "awaiting_confirmation");
+    let mut asked = chat_response("", vec![unlinked("old source")], "awaiting_confirmation");
     asked.confirmation = Some(Confirmation {
         token: Uuid::new_v4(),
         tool: "announce".into(),
@@ -183,7 +183,7 @@ fn an_accepted_approval_keeps_the_steps_and_replaces_prompt_and_footers() {
     assert_eq!(labels_of(&rows_for(&asked)[0]), vec!["Yes, do it", "No"]);
     assert_eq!(steps_of(&card[0]), (0, steps.clone()));
 
-    let done = response("Registered.", vec![unlinked("new source")], "answered");
+    let done = chat_response("Registered.", vec![unlinked("new source")], "answered");
     let out = resumed(&card[0], true, &done, 2_000);
     assert_eq!(
         out,
@@ -206,7 +206,7 @@ fn a_resumed_card_at_the_discord_limit_folds_and_stays_within_it() {
     let steps: Vec<String> = (0..60)
         .map(|i| format!("step {i} {}", "s".repeat(20)))
         .collect();
-    let mut asked = response(&"a".repeat(400), vec![], "awaiting_confirmation");
+    let mut asked = chat_response(&"a".repeat(400), vec![], "awaiting_confirmation");
     asked.confirmation = Some(Confirmation {
         token: Uuid::new_v4(),
         tool: "announce".into(),
@@ -218,7 +218,7 @@ fn a_resumed_card_at_the_discord_limit_folds_and_stays_within_it() {
     assert!(card[0].starts_with("-# 60 steps"), "{}", card[0]);
     assert_eq!(steps_of(&card[0]).0, 60);
 
-    let done = response(&"word ".repeat(380), vec![linked("one")], "answered");
+    let done = chat_response(&"word ".repeat(380), vec![linked("one")], "answered");
     let out = resumed(&card[0], true, &done, 2_000);
     assert!(out.iter().all(|m| m.len() <= 2_000));
     assert!(
@@ -227,7 +227,7 @@ fn a_resumed_card_at_the_discord_limit_folds_and_stays_within_it() {
         out[0]
     );
 
-    let longer = response(&"word ".repeat(398), vec![linked("one")], "answered");
+    let longer = chat_response(&"word ".repeat(398), vec![linked("one")], "answered");
     let out = resumed(&card[0], true, &longer, 2_000);
     assert!(out.iter().all(|m| m.len() <= 2_000));
     assert!(out[0].starts_with("-# 61 steps\n\nword"), "{}", out[0]);

@@ -1,46 +1,40 @@
 //! Helpful and Not helpful on an answer: recorded as a product event with the request id.
 
-use serenity::all::{
-    ComponentInteraction, Context, CreateInteractionResponse, CreateInteractionResponseMessage,
-};
+use serenity::all::{ComponentInteraction, Context, CreateInteractionResponse};
 use uuid::Uuid;
 
-use super::{Handler, event};
+use crate::bot::Handler;
+use crate::bot::caller::Caller;
+use crate::bot::respond::private_message;
 
 impl Handler {
     /// Records the rating of the user who asked, and tells only them it was noted.
-    pub(super) async fn feedback(
+    pub(in crate::bot) async fn on_feedback(
         &self,
         ctx: &Context,
         press: &ComponentInteraction,
         helpful: bool,
-        request: Uuid,
+        request_id: Uuid,
         asker: u64,
     ) {
         let text = if press.user.id.get() == asker {
             self.record(
-                event(
-                    "discord_feedback",
-                    press.user.id,
-                    press.guild_id,
-                    press.channel_id,
-                )
-                .with("request_id", request.to_string())
-                .with("helpful", helpful),
+                Caller::from(press)
+                    .event("discord_feedback")
+                    .with("request_id", request_id.to_string())
+                    .with("helpful", helpful),
             );
-            tracing::info!(request_id = %request, helpful, "answer rated");
+            tracing::info!(%request_id, helpful, "answer rated");
             "Thanks, noted."
         } else {
             "Only the person who asked can rate this answer."
         };
-        let msg = CreateInteractionResponseMessage::new()
-            .content(text)
-            .ephemeral(true);
-        if let Err(e) = press
-            .create_response(&ctx.http, CreateInteractionResponse::Message(msg))
+        let thanks = private_message(text);
+        if let Err(error) = press
+            .create_response(&ctx.http, CreateInteractionResponse::Message(thanks))
             .await
         {
-            tracing::warn!(error = %e, "feedback response failed");
+            tracing::warn!(%error, "feedback response failed");
         }
     }
 }

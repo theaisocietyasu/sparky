@@ -7,7 +7,7 @@ use crate::core::types::chat::Citation;
 use crate::render::components::ButtonSpec;
 
 /// An engine response with text, sources, and the status the run ended with.
-pub(super) fn response(text: &str, citations: Vec<Citation>, status: &str) -> ChatResponse {
+pub(super) fn chat_response(text: &str, citations: Vec<Citation>, status: &str) -> ChatResponse {
     ChatResponse {
         request_id: Uuid::new_v4(),
         conversation_id: Uuid::new_v4(),
@@ -45,9 +45,9 @@ pub(super) fn labels_of(row: &[crate::render::components::ButtonSpec]) -> Vec<St
         .collect()
 }
 
-/// The final render of resp with no head and no steps, as one string.
-pub(super) fn render(resp: &ChatResponse, limit: usize) -> Vec<String> {
-    crate::render::card::answer(&[], resp, limit)
+/// The final render of response with no head and no steps, as one string.
+pub(super) fn render(response: &ChatResponse, limit: usize) -> Vec<String> {
+    crate::render::card::answer(&[], response, limit)
 }
 
 /// A progress update as the engine sends it.
@@ -88,26 +88,27 @@ pub(super) async fn record_request(
 
 /// Serves on a thread of its own and returns the bound address.
 pub(super) fn serve(seen: Seen) -> Option<std::net::SocketAddr> {
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (address_sender, address) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
         else {
             return;
         };
-        rt.block_on(async move {
+        runtime.block_on(async move {
             let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:0").await else {
                 return;
             };
-            let _ = tx.send(listener.local_addr().ok());
+            let _ = address_sender.send(listener.local_addr().ok());
             let app = axum::Router::new()
                 .fallback(record_request)
                 .with_state(seen);
             let _ = axum::serve(listener, app).await;
         });
     });
-    rx.recv_timeout(std::time::Duration::from_secs(5))
+    address
+        .recv_timeout(std::time::Duration::from_secs(5))
         .ok()
         .flatten()
 }

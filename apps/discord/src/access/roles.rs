@@ -17,7 +17,10 @@ pub(crate) fn authorized_roles(
     permissions: Option<Permissions>,
     capability: &str,
 ) -> Vec<String> {
-    let mut roles: Vec<String> = names.into_iter().filter(|n| n != capability).collect();
+    let mut roles: Vec<String> = names
+        .into_iter()
+        .filter(|name| name != capability)
+        .collect();
     if permissions.is_some_and(can_write) {
         roles.push(capability.to_owned());
     }
@@ -39,5 +42,5 @@ pub(crate) fn member_permissions(
     std::iter::once(&everyone)
         .chain(held)
         .filter_map(|id| bits.get(id))
-        .fold(Permissions::empty(), |acc, p| acc | *p)
+        .fold(Permissions::empty(), |all, bits| all | *bits)
 }

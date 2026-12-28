@@ -5,177 +5,92 @@
 
 use std::time::Instant;
 
-use serenity::all::{Context, MessageId};
+use serenity::all::Context;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tracing::Instrument;
 
 use super::destination::Destination;
-use super::{Handler, error_kind};
+use super::live_card::LiveCard;
+use crate::bot::{Handler, error_kind, span_text};
 use crate::core::types::{AnalyticsEvent, ChatRequest, ChatResponse, EngineError, Update};
 use crate::render::card::{self, Pacer, Steps};
-use crate::render::components::{self, ButtonSpec};
+use crate::render::components;
 use crate::render::reply;
 
-/// An analytics event for the asker of req, in the guild and channel of req.
-fn turn_event(name: &'static str, req: &ChatRequest) -> AnalyticsEvent {
-    AnalyticsEvent::new(name, &req.user_id)
-        .with("guild_id", req.tenant_id.as_str())
-        .with("channel_id", req.channel_id.as_str())
+/// One question on its way to an answer.
+pub(super) struct Turn {
+    /// What the engine is asked.
+    pub(super) request: ChatRequest,
+    /// Gets the session id, the answer, and how it ended.
+    pub(super) span: tracing::Span,
+    /// Where it was asked, as analytics names it.
+    pub(super) place: &'static str,
+}
+
+impl Turn {
+    /// A product event for the asker, in the guild and channel of the request.
+    fn event(&self, name: &'static str) -> AnalyticsEvent {
+        AnalyticsEvent::new(name, &self.request.user_id)
+            .with("guild_id", self.request.tenant_id.as_str())
+            .with("channel_id", self.request.channel_id.as_str())
+    }
 }
 
 impl Handler {
-    /// Runs req against the engine, shows the turn in dest. span gets the session id and answer.
-    pub(super) async fn converse(
-        &self,
-        ctx: &Context,
-        dest: &Destination,
-        req: &ChatRequest,
-        span: tracing::Span,
-        place: &'static str,
-    ) {
+    /// Runs the turn against the engine and shows it in destination, from first step to answer.
+    pub(super) async fn run_turn(&self, ctx: &Context, destination: &Destination, turn: Turn) {
         let started = Instant::now();
         let limit = self.max_message_chars;
-        let posted = dest
-            .send(
-                &ctx.http,
-                card::thinking(&[], None, limit, 0),
-                Vec::new(),
-                true,
-            )
-            .await;
-        let card_id = match posted {
-            Ok(message) => Some(message.id),
-            Err(e) => {
-                tracing::warn!(error = %e, "could not post the turn message");
-                None
-            }
-        };
+        let live_card = LiveCard::post(ctx, destination, card::thinking(&[], None, limit, 0)).await;
         let mut steps = Steps::default();
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        // two things at once: one reads the stream from the engine, the other one paints it into
-        // discord. they talk over a channel, so a slow discord edit never slows down the reading.
-        let streaming = self.engine.chat_stream(req, tx).instrument(span.clone());
-        let outcome = tokio::join!(
-            streaming,
-            self.watch(ctx, dest, card_id, &mut rx, &mut steps)
-        )
-        .1;
-        let outcome = outcome.unwrap_or_else(|| {
-            tracing::error!(user = %req.user_id, "stream ended with no outcome");
-            Err(EngineError::Transport("no answer".into()))
-        });
-        match outcome {
-            Ok(resp) => {
-                let conversation = resp.conversation_id.to_string();
-                span.record("session.id", conversation.as_str());
-                let shown = resp.text.chars().take(2_000).collect::<String>();
-                span.record("sparky.output", shown.as_str());
-                span.record("output.value", shown.as_str());
-                span.record("otel.status_code", "OK");
-                let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-                self.record(
-                    turn_event("discord_answer", req)
-                        .with("$session_id", conversation.as_str())
-                        .with("conversation_id", conversation)
-                        .with("status", resp.status.as_str())
-                        .with("latency_ms", latency_ms)
-                        .with("chars", resp.text.chars().count())
-                        .with("place", place),
-                );
-                tracing::info!(
-                    request_id = %resp.request_id,
-                    status = %resp.status,
-                    user = %req.user_id,
-                    "answered"
-                );
-                let messages = card::answer(&steps.lines(), &resp, limit);
-                let mut rows = components::rows_for(&resp);
-                if resp.confirmation.is_none()
-                    && let Ok(user) = req.user_id.parse::<u64>()
+        match self.stream_turn(&turn, &live_card, &mut steps).await {
+            Ok(response) => {
+                self.record_answer(&turn, &response, started);
+                let messages = card::answer(&steps.lines(), &response, limit);
+                let mut rows = components::rows_for(&response);
+                if response.confirmation.is_none()
+                    && let Ok(user) = turn.request.user_id.parse::<u64>()
                 {
-                    rows.push(components::feedback_row(resp.request_id, user));
+                    rows.push(components::feedback_row(response.request_id, user));
                 }
-                self.show(ctx, dest, card_id, messages, &rows).await;
+                live_card.finish(messages, &rows).await;
             }
-            Err(e) => {
-                span.record("otel.status_code", "ERROR");
-                span.record("otel.status_message", e.to_string().as_str());
-                tracing::error!(error = %e, user = %req.user_id, "engine call failed");
-                self.record(
-                    turn_event("discord_error", req)
-                        .with("stage", "chat")
-                        .with("kind", error_kind(&e))
-                        .with("place", place),
-                );
-                let text = card::failed(&steps.lines(), &reply::failure(&e), limit);
-                self.show(ctx, dest, card_id, vec![text], &[]).await;
+            Err(error) => {
+                self.record_turn_failure(&turn, &error);
+                let text = card::failed(&steps.lines(), &reply::failure(&error), limit);
+                live_card.finish(vec![text], &[]).await;
             }
         }
     }
 
-    /// Puts the final render on the card; if it cannot be edited, posts anew, deletes stale card.
-    async fn show(
+    // two things at once: one reads the stream from the engine, the other one paints it into
+    // discord. they talk over a channel, so a slow discord edit never slows down the reading.
+    async fn stream_turn(
         &self,
-        ctx: &Context,
-        dest: &Destination,
-        card_id: Option<MessageId>,
-        messages: Vec<String>,
-        rows: &[Vec<ButtonSpec>],
-    ) {
-        let mut messages = messages.into_iter();
-        let Some(first) = messages.next() else {
-            return;
-        };
-        // an edit can fail (somebody deleted the message). the answer is still worth showing, so
-        // then we send it as a new message.
-        let edited = match card_id {
-            Some(id) => dest
-                .edit(
-                    &ctx.http,
-                    id,
-                    first.clone(),
-                    Some(components::to_action_rows(rows)),
-                )
-                .await
-                .map(|_| ()),
-            None => Err(serenity::Error::Other("no turn message")),
-        };
-        if let Err(edit_error) = edited {
-            let sent = dest
-                .send(&ctx.http, first, components::to_action_rows(rows), true)
-                .await;
-            match (sent, card_id) {
-                (Ok(_), Some(stale)) => {
-                    if let Err(e) = dest.delete(&ctx.http, stale).await {
-                        tracing::warn!(error = %e, "could not delete the stale turn message");
-                    }
-                }
-                (Ok(_), None) => {}
-                (Err(e), _) => {
-                    tracing::error!(
-                        edit_error = %edit_error,
-                        send_error = %e,
-                        "the answer could not be shown"
-                    );
-                }
-            }
-        }
-        for more in messages {
-            if let Err(e) = dest.send(&ctx.http, more, Vec::new(), false).await {
-                tracing::warn!(error = %e, "continuation message failed");
-            }
-        }
+        turn: &Turn,
+        live_card: &LiveCard<'_>,
+        steps: &mut Steps,
+    ) -> Result<ChatResponse, EngineError> {
+        let (update_sender, updates) = tokio::sync::mpsc::unbounded_channel();
+        let ((), outcome) = tokio::join!(
+            self.engine
+                .chat_stream(&turn.request, update_sender)
+                .instrument(turn.span.clone()),
+            self.show_progress(updates, live_card, steps)
+        );
+        outcome.unwrap_or_else(|| {
+            tracing::error!(user = %turn.request.user_id, "stream ended with no outcome");
+            Err(EngineError::Transport("no answer".into()))
+        })
     }
 
     // discord limits how often you can edit a message. so we collect what changed and only paint
     // every edit_every, no matter how fast the engine sends.
     /// Collects steps while the turn runs and edits the card at most once per edit_every.
-    async fn watch(
+    async fn show_progress(
         &self,
-        ctx: &Context,
-        dest: &Destination,
-        card_id: Option<MessageId>,
-        rx: &mut UnboundedReceiver<Update>,
+        mut updates: UnboundedReceiver<Update>,
+        live_card: &LiveCard<'_>,
         steps: &mut Steps,
     ) -> Option<Result<ChatResponse, EngineError>> {
         let mut outcome = None;
@@ -185,29 +100,61 @@ impl Handler {
         loop {
             let wait = pacer.wait(Instant::now()).filter(|_| outcome.is_none());
             tokio::select! {
-                update = rx.recv() => match update {
+                update = updates.recv() => match update {
                     None => break,
-                    Some(Update::Progress(p)) => pacer.mark(steps.apply(&p)),
+                    Some(Update::Progress(progress)) => pacer.mark(steps.apply(&progress)),
                     Some(Update::Answer(answer)) => outcome = Some(Ok(*answer)),
-                    Some(Update::Failed(e)) => outcome = Some(Err(e)),
+                    Some(Update::Failed(error)) => outcome = Some(Err(error)),
                 },
                 () = tokio::time::sleep(wait.unwrap_or_default()), if wait.is_some() => {
-                    if let Some(id) = card_id {
+                    if live_card.is_posted() {
                         frame = frame.wrapping_add(1);
-                        let text = card::thinking(
-                            &steps.lines(),
-                            steps.draft(),
-                            self.max_message_chars,
-                            frame,
-                        );
-                        if let Err(e) = dest.edit(&ctx.http, id, text, None).await {
-                            tracing::warn!(error = %e, "progress edit failed");
-                        }
+                        let limit = self.max_message_chars;
+                        let text = card::thinking(&steps.lines(), steps.draft(), limit, frame);
+                        live_card.update(text).await;
                     }
                     pacer.flushed(Instant::now());
                 }
             }
         }
         outcome
+    }
+
+    fn record_answer(&self, turn: &Turn, response: &ChatResponse, started: Instant) {
+        let conversation_id = response.conversation_id.to_string();
+        let shown = span_text(&response.text);
+        turn.span.record("session.id", conversation_id.as_str());
+        turn.span.record("sparky.output", shown.as_str());
+        turn.span.record("output.value", shown.as_str());
+        turn.span.record("otel.status_code", "OK");
+        let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.record(
+            turn.event("discord_answer")
+                .with("$session_id", conversation_id.as_str())
+                .with("conversation_id", conversation_id)
+                .with("status", response.status.as_str())
+                .with("latency_ms", latency_ms)
+                .with("chars", response.text.chars().count())
+                .with("place", turn.place),
+        );
+        tracing::info!(
+            request_id = %response.request_id,
+            status = %response.status,
+            user = %turn.request.user_id,
+            "answered"
+        );
+    }
+
+    fn record_turn_failure(&self, turn: &Turn, error: &EngineError) {
+        turn.span.record("otel.status_code", "ERROR");
+        turn.span
+            .record("otel.status_message", error.to_string().as_str());
+        tracing::error!(%error, user = %turn.request.user_id, "engine call failed");
+        self.record(
+            turn.event("discord_error")
+                .with("stage", "chat")
+                .with("kind", error_kind(error))
+                .with("place", turn.place),
+        );
     }
 }

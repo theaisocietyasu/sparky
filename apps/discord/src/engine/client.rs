@@ -2,14 +2,13 @@
 
 use std::time::Duration;
 
+use futures::StreamExt;
 use opentelemetry::trace::TraceContextExt;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use tracing_opentelemetry::OpenTelemetrySpanExt;
-
-use futures::StreamExt;
 use tokio::sync::mpsc::UnboundedSender;
+use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use crate::core::types::{
     ChatRequest, ChatResponse, ConfirmRequest, ERROR_BODY_CHARS, EngineError, ForgetRequest,
@@ -37,8 +36,7 @@ impl EngineClient {
         let http = reqwest::Client::builder()
             .connect_timeout(connect_timeout)
             .timeout(request_timeout)
-            .build()
-            .map_err(|e| EngineError::Transport(e.to_string()))?;
+            .build()?;
         Ok(Self {
             http,
             base_url: base_url.trim_end_matches('/').to_owned(),
@@ -47,81 +45,71 @@ impl EngineClient {
     }
 
     /// Answers a held action. The engine runs it and carries on, or drops it.
-    pub async fn confirm(&self, req: &ConfirmRequest) -> Result<ChatResponse, EngineError> {
-        self.post("/confirm", req).await
+    pub async fn confirm(&self, request: &ConfirmRequest) -> Result<ChatResponse, EngineError> {
+        self.post("/confirm", request).await
     }
 
     /// Ends the open conversations of a user in one channel.
-    pub async fn reset(&self, req: &ResetRequest) -> Result<ResetResponse, EngineError> {
-        self.post("/conversation/reset", req).await
+    pub async fn reset(&self, request: &ResetRequest) -> Result<ResetResponse, EngineError> {
+        self.post("/conversation/reset", request).await
     }
 
     /// Lists what the engine remembers about a user, numbered from 1.
-    pub async fn memories(&self, req: &MemoryRequest) -> Result<MemoryList, EngineError> {
-        self.post("/memories/list", req).await
+    pub async fn memories(&self, request: &MemoryRequest) -> Result<MemoryList, EngineError> {
+        self.post("/memories/list", request).await
     }
 
     /// Forgets one memory by number, or every memory without one. 404 for an unknown number.
-    pub async fn forget(&self, req: &ForgetRequest) -> Result<ForgetResponse, EngineError> {
-        self.post("/memories/forget", req).await
+    pub async fn forget(&self, request: &ForgetRequest) -> Result<ForgetResponse, EngineError> {
+        self.post("/memories/forget", request).await
     }
 
     /// Keeps the caller's Canvas calendar feed link.
-    pub async fn canvas_save(
+    pub async fn save_canvas_feed(
         &self,
-        req: &SaveFeedRequest,
+        request: &SaveFeedRequest,
     ) -> Result<SaveFeedResponse, EngineError> {
-        self.post("/canvas/feed", req).await
+        self.post("/canvas/feed", request).await
     }
 
     /// Removes the caller's Canvas calendar feed link.
-    pub async fn canvas_remove(
+    pub async fn remove_canvas_feed(
         &self,
-        req: &RemoveFeedRequest,
+        request: &RemoveFeedRequest,
     ) -> Result<RemoveFeedResponse, EngineError> {
-        self.post("/canvas/feed/remove", req).await
+        self.post("/canvas/feed/remove", request).await
     }
 
     /// Notifications waiting to be sent as direct messages.
-    pub async fn outgoing(&self) -> Result<OutgoingList, EngineError> {
+    pub async fn fetch_outgoing(&self) -> Result<OutgoingList, EngineError> {
         let response = self
             .http
             .get(format!("{}/notifications/outgoing", self.base_url))
             .bearer_auth(self.token.expose_secret())
             .send()
-            .await
-            .map_err(|e| EngineError::Transport(e.to_string()))?;
-        read(response).await
+            .await?;
+        read_json(response).await
     }
 
     /// Tells the engine these notifications are done with.
-    pub async fn sent(&self, req: &SentRequest) -> Result<(), EngineError> {
-        let response = self
-            .request("/notifications/sent", req)
-            .send()
-            .await
-            .map_err(|e| EngineError::Transport(e.to_string()))?;
-        let status = response.status();
-        if status.is_success() {
+    pub async fn mark_sent(&self, request: &SentRequest) -> Result<(), EngineError> {
+        let response = self.request("/notifications/sent", request).send().await?;
+        if response.status().is_success() {
             return Ok(());
         }
-        let body = response.text().await.unwrap_or_default();
-        Err(EngineError::Status {
-            status: status.as_u16(),
-            body: body.chars().take(ERROR_BODY_CHARS).collect(),
-        })
+        Err(read_status_error(response).await)
     }
 
     /// A POST of a JSON body to path, with the service token and the current traceparent.
     fn request<B: Serialize + ?Sized>(&self, path: &str, body: &B) -> reqwest::RequestBuilder {
-        let request = self
+        let builder = self
             .http
             .post(format!("{}{path}", self.base_url))
             .bearer_auth(self.token.expose_secret())
             .json(body);
         match current_traceparent() {
-            Some(traceparent) => request.header("traceparent", traceparent),
-            None => request,
+            Some(traceparent) => builder.header("traceparent", traceparent),
+            None => builder,
         }
     }
 
@@ -131,35 +119,27 @@ impl EngineClient {
         path: &str,
         body: &B,
     ) -> Result<R, EngineError> {
-        let response = self
-            .request(path, body)
-            .send()
-            .await
-            .map_err(|e| EngineError::Transport(e.to_string()))?;
-        read(response).await
+        let response = self.request(path, body).send().await?;
+        read_json(response).await
     }
 
-    /// Runs one chat turn, reporting progress on tx. Sends exactly one Answer or Failed last.
-    pub async fn chat_stream(&self, req: &ChatRequest, tx: UnboundedSender<Update>) {
-        // A send error means the watcher has dropped the receiver.
-        let response = match self.request("/chat/stream", req).send().await {
-            Ok(response) => response,
-            Err(e) => {
-                let _ = tx.send(Update::Failed(EngineError::Transport(e.to_string())));
-                return;
-            }
-        };
-        let status = response.status();
-        if !status.is_success() {
-            let body = response
-                .text()
-                .await
-                .unwrap_or_else(|e| format!("unreadable body: {e}"));
-            let _ = tx.send(Update::Failed(EngineError::Status {
-                status: status.as_u16(),
-                body: body.chars().take(ERROR_BODY_CHARS).collect(),
-            }));
-            return;
+    /// Runs one chat turn, reporting progress on update_sender. Sends exactly one Answer or Failed last.
+    pub async fn chat_stream(&self, request: &ChatRequest, update_sender: UnboundedSender<Update>) {
+        if let Err(error) = self.relay_stream(request, &update_sender).await {
+            // A send error means the watcher has dropped the receiver.
+            let _ = update_sender.send(Update::Failed(error));
+        }
+    }
+
+    /// Passes on every update of the stream. An error means it ended before the outcome came.
+    async fn relay_stream(
+        &self,
+        request: &ChatRequest,
+        update_sender: &UnboundedSender<Update>,
+    ) -> Result<(), EngineError> {
+        let response = self.request("/chat/stream", request).send().await?;
+        if !response.status().is_success() {
+            return Err(read_status_error(response).await);
         }
 
         // the network cuts the stream wherever it wants, in the middle of an event or even in the
@@ -170,12 +150,8 @@ impl EngineClient {
         while let Some(chunk) = body.next().await {
             let chunk = match chunk {
                 Ok(bytes) => bytes,
-                Err(e) => {
-                    if !answered {
-                        let _ = tx.send(Update::Failed(EngineError::Transport(e.to_string())));
-                    }
-                    return;
-                }
+                Err(_) if answered => return Ok(()),
+                Err(error) => return Err(error.into()),
             };
             pending.extend_from_slice(&chunk);
             let mut complete = take_complete(&mut pending);
@@ -186,46 +162,61 @@ impl EngineClient {
                 if !matches!(update, Update::Progress(_)) {
                     answered = true;
                 }
-                let _ = tx.send(update);
+                let _ = update_sender.send(update);
             }
         }
         if !answered {
-            let _ = tx.send(Update::Failed(EngineError::Transport(
+            return Err(EngineError::Transport(
                 "the engine closed the stream without answering".into(),
-            )));
+            ));
         }
+        Ok(())
+    }
+}
+
+// a call that never got a full answer. with this, a plain ? is enough everywhere above.
+impl From<reqwest::Error> for EngineError {
+    fn from(error: reqwest::Error) -> Self {
+        Self::Transport(error.to_string())
+    }
+}
+
+/// The error for a response with a failure status: that status and the start of its body.
+async fn read_status_error(response: reqwest::Response) -> EngineError {
+    let status = response.status().as_u16();
+    let body = response
+        .text()
+        .await
+        .unwrap_or_else(|error| format!("unreadable body: {error}"));
+    EngineError::Status {
+        status,
+        body: body.chars().take(ERROR_BODY_CHARS).collect(),
     }
 }
 
 /// The JSON body of a reply, or the status and the start of the body when it failed.
-async fn read<R: DeserializeOwned>(response: reqwest::Response) -> Result<R, EngineError> {
-    let status = response.status();
-    let body = response
-        .text()
-        .await
-        .map_err(|e| EngineError::Transport(e.to_string()))?;
-    if !status.is_success() {
-        return Err(EngineError::Status {
-            status: status.as_u16(),
-            body: body.chars().take(ERROR_BODY_CHARS).collect(),
-        });
+async fn read_json<R: DeserializeOwned>(response: reqwest::Response) -> Result<R, EngineError> {
+    if !response.status().is_success() {
+        return Err(read_status_error(response).await);
     }
-    serde_json::from_str(&body).map_err(|e| EngineError::Transport(format!("bad body: {e}")))
+    let body = response.text().await?;
+    serde_json::from_str(&body)
+        .map_err(|error| EngineError::Transport(format!("bad body: {error}")))
 }
 
 // this header connects our trace with the one of the engine. so in phoenix you see one tree, from
 // the discord message down to the tool call, and not two that have nothing to do with each other.
 /// W3C traceparent for the current span, if tracing is exporting.
 pub fn current_traceparent() -> Option<String> {
-    let cx = tracing::Span::current().context();
-    let span = cx.span();
-    let sc = span.span_context();
-    sc.is_valid().then(|| {
+    let context = tracing::Span::current().context();
+    let span = context.span();
+    let span_context = span.span_context();
+    span_context.is_valid().then(|| {
         format!(
             "00-{}-{}-{:02x}",
-            sc.trace_id(),
-            sc.span_id(),
-            sc.trace_flags().to_u8()
+            span_context.trace_id(),
+            span_context.span_id(),
+            span_context.trace_flags().to_u8()
         )
     })
 }

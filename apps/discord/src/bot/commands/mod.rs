@@ -1,6 +1,16 @@
-//! Slash command names and their registration: reset, memories, forget, canvas.
+//! The slash commands: their names, how they are registered, and one file for each.
 
-use serenity::all::{CommandOptionType, CreateCommand, CreateCommandOption};
+mod canvas;
+mod forget;
+mod memories;
+mod reset;
+
+use serenity::all::{
+    CommandInteraction, CommandOptionType, CreateCommand, CreateCommandOption, ResolvedValue,
+};
+
+#[cfg(test)]
+pub(crate) use forget::{Which, parse_which};
 
 /// The /reset command, which ends the conversation in this channel.
 pub const RESET: &str = "reset";
@@ -48,4 +58,17 @@ pub fn all() -> Vec<CreateCommand> {
                 "Remove your Canvas Calendar Feed link from Sparky",
             )),
     ]
+}
+
+/// The string value of a command option, if given.
+fn find_option(command: &CommandInteraction, name: &str) -> Option<String> {
+    command
+        .data
+        .options()
+        .into_iter()
+        .find(|option| option.name == name)
+        .and_then(|option| match option.value {
+            ResolvedValue::String(text) => Some(text.to_owned()),
+            _ => None,
+        })
 }

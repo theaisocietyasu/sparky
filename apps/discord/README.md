@@ -22,7 +22,8 @@ Entry points, visibility, and the card are described under Discord surface in [d
 
 ```
 src/core/       config, telemetry, types, tests. Imports nothing else in the crate.
-src/bot/        the serenity handler: addressing, turns, threads, memory commands, confirmations
+src/bot/        the serenity handler, one folder for each thing a user can do:
+                message/ (a question and its turn), commands/ (slash commands), buttons/ (presses)
 src/engine/     the HTTP client of apps/engine, including the SSE stream
 src/render/     the card, the step list, splitting, buttons
 src/access/     who may ask, and where the answer goes and who can see it

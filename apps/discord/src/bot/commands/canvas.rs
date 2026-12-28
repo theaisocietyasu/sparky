@@ -9,9 +9,10 @@ use serenity::all::{
 };
 use tracing::Instrument;
 
-use super::commands;
-use super::respond::{defer_private, fill, finish};
-use super::{Handler, error_kind, event};
+use super::{CANVAS_FORM, CANVAS_UNLINK};
+use crate::bot::Handler;
+use crate::bot::caller::Caller;
+use crate::bot::respond::{defer_private, fill, fill_private};
 use crate::core::types::{EngineError, RemoveFeedRequest, SaveFeedRequest};
 
 /// Longest link the form accepts, as the engine does.
@@ -21,141 +22,136 @@ const MAX_LINK_CHARS: u16 = 512;
 const WHERE: &str =
     "In Canvas, open Calendar, then Calendar Feed at the bottom right, and copy the link.";
 
+/// Said when the engine cannot keep links right now.
+const UNAVAILABLE: &str = "Canvas linking is not available right now.";
+
+/// Said once the link is kept.
+const LINKED: &str = "Canvas is linked. Send me a direct message and ask what is due. I read your \
+                      calendar only when you ask and keep none of it. Send /canvas unlink to \
+                      remove it.";
+
 impl Handler {
     /// Opens the link form, or removes the link, by subcommand.
-    pub(super) async fn canvas(&self, ctx: &Context, cmd: &CommandInteraction) {
-        let unlink = cmd.data.options().into_iter().any(|o| {
-            o.name == commands::CANVAS_UNLINK && matches!(o.value, ResolvedValue::SubCommand(_))
+    pub(in crate::bot) async fn canvas(&self, ctx: &Context, command: &CommandInteraction) {
+        let unlink = command.data.options().into_iter().any(|option| {
+            option.name == CANVAS_UNLINK && matches!(option.value, ResolvedValue::SubCommand(_))
         });
         if unlink {
-            self.canvas_unlink(ctx, cmd).await;
-            return;
-        }
-        let field = CreateInputText::new(
-            InputTextStyle::Short,
-            "Calendar Feed link",
-            commands::CANVAS_FORM,
-        )
-        .placeholder("https://canvas.asu.edu/feeds/calendars/user_....ics")
-        .max_length(MAX_LINK_CHARS)
-        .required(true);
-        let form = CreateModal::new(commands::CANVAS_FORM, "Link your Canvas calendar")
-            .components(vec![CreateActionRow::InputText(field)]);
-        if let Err(e) = cmd
-            .create_response(&ctx.http, CreateInteractionResponse::Modal(form))
-            .await
-        {
-            tracing::warn!(error = %e, "canvas form failed to open");
+            self.unlink_canvas(ctx, command).await;
+        } else {
+            open_form(ctx, command).await;
         }
     }
 
     /// Sends the link from the form to the engine and tells the caller the result.
-    pub(super) async fn canvas_form(&self, ctx: &Context, form: &ModalInteraction) {
-        if let Err(e) = form.defer_ephemeral(&ctx.http).await {
-            tracing::warn!(error = %e, "defer failed");
+    pub(in crate::bot) async fn on_canvas_form(&self, ctx: &Context, form: &ModalInteraction) {
+        if let Err(error) = form.defer_ephemeral(&ctx.http).await {
+            tracing::warn!(%error, "defer failed");
             return;
         }
-        let link = form
-            .data
-            .components
-            .iter()
-            .flat_map(|row| row.components.iter())
-            .find_map(|c| match c {
-                ActionRowComponent::InputText(input)
-                    if input.custom_id == commands::CANVAS_FORM =>
-                {
-                    input.value.clone()
-                }
-                _ => None,
-            })
-            .unwrap_or_default();
-        let req = SaveFeedRequest {
-            user: form.user.id.to_string(),
-            link,
+        let caller = Caller::from(form);
+        let request = SaveFeedRequest {
+            user: caller.user.to_string(),
+            link: read_link(form),
         };
         let span = tracing::info_span!(
             "discord.canvas_link",
             "discord.command" = "canvas",
-            "user.id" = %form.user.id,
+            "user.id" = %caller.user,
         );
-        let text = match self.engine.canvas_save(&req).instrument(span).await {
+        let text = match self
+            .engine
+            .save_canvas_feed(&request)
+            .instrument(span)
+            .await
+        {
             Ok(done) if done.saved => {
-                tracing::info!(user = %form.user.id, "canvas feed linked");
-                self.record(
-                    event(
-                        "discord_canvas_link",
-                        form.user.id,
-                        form.guild_id,
-                        form.channel_id,
-                    )
-                    .with("linked", true),
-                );
-                "Canvas is linked. Send me a direct message and ask what is due. I read your \
-                 calendar only when you ask and keep none of it. Send /canvas unlink to remove it."
-                    .to_owned()
+                tracing::info!(user = %caller.user, "canvas feed linked");
+                self.record(caller.event("discord_canvas_link").with("linked", true));
+                LINKED.to_owned()
             }
             Err(EngineError::Status { status: 422, body }) => {
                 format!("That link was not accepted: {body}. {WHERE}")
             }
-            Ok(_) => "Canvas linking is not available right now.".to_owned(),
-            Err(e) => {
-                tracing::warn!(error = %e, user = %form.user.id, "canvas link failed");
-                self.record(
-                    event(
-                        "discord_error",
-                        form.user.id,
-                        form.guild_id,
-                        form.channel_id,
-                    )
-                    .with("stage", "canvas_link")
-                    .with("kind", error_kind(&e)),
-                );
-                "Canvas linking is not available right now.".to_owned()
+            Ok(_) => UNAVAILABLE.to_owned(),
+            Err(error) => {
+                tracing::warn!(%error, user = %caller.user, "canvas link failed");
+                self.record(caller.failure_event("canvas_link", &error));
+                UNAVAILABLE.to_owned()
             }
         };
         fill(ctx, &form.token, vec![text], None, true).await;
     }
 
     /// Removes the caller's feed link.
-    async fn canvas_unlink(&self, ctx: &Context, cmd: &CommandInteraction) {
-        if !defer_private(ctx, cmd).await {
+    async fn unlink_canvas(&self, ctx: &Context, command: &CommandInteraction) {
+        if !defer_private(ctx, command).await {
             return;
         }
-        let req = RemoveFeedRequest {
-            user: cmd.user.id.to_string(),
+        let caller = Caller::from(command);
+        let request = RemoveFeedRequest {
+            user: caller.user.to_string(),
         };
         let span = tracing::info_span!(
             "discord.canvas_unlink",
             "discord.command" = "canvas",
-            "user.id" = %cmd.user.id,
+            "user.id" = %caller.user,
         );
-        let text = match self.engine.canvas_remove(&req).instrument(span).await {
+        let outcome = self
+            .engine
+            .remove_canvas_feed(&request)
+            .instrument(span)
+            .await;
+        let text = match outcome {
             Ok(done) => {
                 self.record(
-                    event(
-                        "discord_canvas_unlink",
-                        cmd.user.id,
-                        cmd.guild_id,
-                        cmd.channel_id,
-                    )
-                    .with("removed", done.removed),
+                    caller
+                        .event("discord_canvas_unlink")
+                        .with("removed", done.removed),
                 );
                 if done.removed {
-                    "Your Canvas calendar is unlinked.".to_owned()
+                    "Your Canvas calendar is unlinked."
                 } else {
-                    "You had no Canvas calendar linked.".to_owned()
+                    "You had no Canvas calendar linked."
                 }
             }
-            Err(e) => {
-                tracing::warn!(error = %e, user = %cmd.user.id, "canvas unlink failed");
-                self.record(
-                    event("discord_error", cmd.user.id, cmd.guild_id, cmd.channel_id)
-                        .with("stage", "canvas_unlink")
-                        .with("kind", error_kind(&e)),
-                );
-                "Could not unlink Canvas right now.".to_owned()
+            Err(error) => {
+                tracing::warn!(%error, user = %caller.user, "canvas unlink failed");
+                self.record(caller.failure_event("canvas_unlink", &error));
+                "Could not unlink Canvas right now."
             }
         };
-        finish(ctx, cmd, vec![text]).await;
+        fill_private(ctx, command, vec![text.to_owned()]).await;
     }
+}
+
+/// Opens the private form with one field for the link.
+async fn open_form(ctx: &Context, command: &CommandInteraction) {
+    let field = CreateInputText::new(InputTextStyle::Short, "Calendar Feed link", CANVAS_FORM)
+        .placeholder("https://canvas.asu.edu/feeds/calendars/user_....ics")
+        .max_length(MAX_LINK_CHARS)
+        .required(true);
+    let form = CreateModal::new(CANVAS_FORM, "Link your Canvas calendar")
+        .components(vec![CreateActionRow::InputText(field)]);
+    if let Err(error) = command
+        .create_response(&ctx.http, CreateInteractionResponse::Modal(form))
+        .await
+    {
+        tracing::warn!(%error, "canvas form failed to open");
+    }
+}
+
+/// The link typed into the form, empty when the field came back without one.
+fn read_link(form: &ModalInteraction) -> String {
+    form.data
+        .components
+        .iter()
+        .flat_map(|row| row.components.iter())
+        .find_map(|component| match component {
+            ActionRowComponent::InputText(input) if input.custom_id == CANVAS_FORM => {
+                input.value.clone()
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
 }

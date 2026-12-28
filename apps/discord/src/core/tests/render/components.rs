@@ -2,7 +2,7 @@
 
 use uuid::Uuid;
 
-use crate::core::tests::support::{labels_of, response};
+use crate::core::tests::support::{chat_response, labels_of};
 use crate::core::types::chat::Confirmation;
 use crate::render::components::{Action, CustomId, forget_rows, rows_for};
 
@@ -26,10 +26,13 @@ fn a_component_id_survives_the_round_trip_and_rejects_anything_else() {
 
 #[test]
 fn a_confirmation_offers_the_two_answers_and_a_plain_answer_offers_none() {
-    let resp = response("", vec![], "awaiting_confirmation");
-    assert!(rows_for(&resp).is_empty(), "no confirmation, no buttons");
+    let response = chat_response("", vec![], "awaiting_confirmation");
+    assert!(
+        rows_for(&response).is_empty(),
+        "no confirmation, no buttons"
+    );
 
-    let mut asked = response("", vec![], "awaiting_confirmation");
+    let mut asked = chat_response("", vec![], "awaiting_confirmation");
     asked.confirmation = Some(Confirmation {
         token: Uuid::new_v4(),
         tool: "announce".into(),

@@ -194,14 +194,14 @@ impl Config {
         let path = match std::env::var("SPARKY_CONFIG_FILE") {
             Ok(path) => path,
             Err(std::env::VarError::NotPresent) => DEFAULT_CONFIG_FILE.to_owned(),
-            Err(e) => anyhow::bail!("SPARKY_CONFIG_FILE: {e}"),
+            Err(error) => anyhow::bail!("SPARKY_CONFIG_FILE: {error}"),
         };
-        let cfg: Self = Figment::new()
+        let config: Self = Figment::new()
             .merge(Toml::file(path))
             .merge(Env::prefixed("SPARKY_").split("__"))
             .extract()?;
-        cfg.validate()?;
-        Ok(cfg)
+        config.validate()?;
+        Ok(config)
     }
 
     /// Rejects a bad combination of settings.

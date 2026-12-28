@@ -10,33 +10,42 @@ use serenity::all::{
 };
 use serenity::builder::Builder;
 
-/// Answers a command at once with a line only the caller sees.
-pub(super) async fn tell(ctx: &Context, cmd: &CommandInteraction, text: impl Into<String>) {
-    let msg = CreateInteractionResponseMessage::new()
+/// A message only the caller sees.
+pub(super) fn private_message(text: impl Into<String>) -> CreateInteractionResponseMessage {
+    CreateInteractionResponseMessage::new()
         .content(text)
-        .ephemeral(true);
-    if let Err(e) = cmd
-        .create_response(&ctx.http, CreateInteractionResponse::Message(msg))
+        .ephemeral(true)
+}
+
+/// Answers a command at once with a line only the caller sees.
+pub(super) async fn tell(ctx: &Context, command: &CommandInteraction, text: impl Into<String>) {
+    let message = private_message(text);
+    if let Err(error) = command
+        .create_response(&ctx.http, CreateInteractionResponse::Message(message))
         .await
     {
-        tracing::warn!(error = %e, "ephemeral response failed");
+        tracing::warn!(%error, "ephemeral response failed");
     }
 }
 
 /// Defers a command so only the caller sees the reply. False when Discord refused.
-pub(super) async fn defer_private(ctx: &Context, cmd: &CommandInteraction) -> bool {
-    match cmd.defer_ephemeral(&ctx.http).await {
+pub(super) async fn defer_private(ctx: &Context, command: &CommandInteraction) -> bool {
+    match command.defer_ephemeral(&ctx.http).await {
         Ok(()) => true,
-        Err(e) => {
-            tracing::warn!(error = %e, "defer failed");
+        Err(error) => {
+            tracing::warn!(%error, "defer failed");
             false
         }
     }
 }
 
 /// Fills a deferred private response: first message in place, rest as private followups.
-pub(super) async fn finish(ctx: &Context, cmd: &CommandInteraction, messages: Vec<String>) {
-    fill(ctx, &cmd.token, messages, None, true).await;
+pub(super) async fn fill_private(
+    ctx: &Context,
+    command: &CommandInteraction,
+    messages: Vec<String>,
+) {
+    fill(ctx, &command.token, messages, None, true).await;
 }
 
 /// Fills the deferred response of the interaction with token: the first message edits it,
@@ -53,15 +62,15 @@ pub(super) async fn fill(
     if let Some(rows) = components {
         edit = edit.components(rows);
     }
-    if let Err(e) = edit.execute(&ctx.http, token).await {
-        tracing::warn!(error = %e, "response edit failed");
+    if let Err(error) = edit.execute(&ctx.http, token).await {
+        tracing::warn!(%error, "response edit failed");
     }
     for more in messages {
         let followup = CreateInteractionResponseFollowup::new()
             .content(more)
             .ephemeral(ephemeral);
-        if let Err(e) = followup.execute(&ctx.http, (None, token)).await {
-            tracing::warn!(error = %e, "followup failed");
+        if let Err(error) = followup.execute(&ctx.http, (None, token)).await {
+            tracing::warn!(%error, "followup failed");
         }
     }
 }

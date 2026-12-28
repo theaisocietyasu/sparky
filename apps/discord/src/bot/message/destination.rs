@@ -58,8 +58,8 @@ impl Destination {
 
     /// Posts one plain line, logging a failure.
     pub(super) async fn say(&self, http: &Http, content: impl Into<String>) {
-        if let Err(e) = self.send(http, content.into(), Vec::new(), true).await {
-            tracing::warn!(error = %e, "reply failed");
+        if let Err(error) = self.send(http, content.into(), Vec::new(), true).await {
+            tracing::warn!(%error, "reply failed");
         }
     }
 }

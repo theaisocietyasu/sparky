@@ -13,14 +13,14 @@ fn no_traceparent_without_an_active_span() {
 
 #[test]
 fn sse_frames_come_out_whole_even_when_the_bytes_arrive_split() {
-    let mut buf = String::new();
+    let mut buffer = String::new();
 
     // A frame split across two reads yields nothing until it is complete.
-    buf.push_str("event: progress\ndata: {\"text\":\"sear");
-    assert_eq!(drain_frames(&mut buf).len(), 0);
+    buffer.push_str("event: progress\ndata: {\"text\":\"sear");
+    assert_eq!(drain_frames(&mut buffer).len(), 0);
 
-    buf.push_str("ching ASU pages\"}\n\nevent: done\ndata: {}\n\n");
-    let frames = drain_frames(&mut buf);
+    buffer.push_str("ching ASU pages\"}\n\nevent: done\ndata: {}\n\n");
+    let frames = drain_frames(&mut buffer);
     assert_eq!(
         frames,
         vec![
@@ -31,14 +31,14 @@ fn sse_frames_come_out_whole_even_when_the_bytes_arrive_split() {
             ("done".to_owned(), "{}".to_owned()),
         ]
     );
-    assert!(buf.is_empty(), "consumed frames leave the buffer clean");
+    assert!(buffer.is_empty(), "consumed frames leave the buffer clean");
 }
 
 #[test]
 fn a_frame_without_an_event_name_still_carries_its_data() {
-    let mut buf = String::from("data: {\"a\":1}\n\n");
+    let mut buffer = String::from("data: {\"a\":1}\n\n");
     assert_eq!(
-        drain_frames(&mut buf),
+        drain_frames(&mut buffer),
         vec![(String::new(), "{\"a\":1}".to_owned())]
     );
 }
@@ -146,7 +146,7 @@ fn the_memory_requests_have_the_shape_the_engine_routes_read() {
 
 #[test]
 fn forget_reads_a_number_or_all() {
-    use crate::bot::memory::{Which, parse_which};
+    use crate::bot::commands::{Which, parse_which};
 
     assert_eq!(parse_which("2"), Which::One(2));
     assert_eq!(parse_which(" #3 "), Which::One(3));

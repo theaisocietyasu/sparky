@@ -30,7 +30,7 @@ pub fn chunk(text: &str, limit: usize) -> Vec<String> {
         let split = window
             .rfind('\n')
             .or_else(|| window.rfind(' '))
-            .filter(|&i| i > limit / 4)
+            .filter(|&index| index > limit / 4)
             .unwrap_or(cut);
         out.push(rest[..split].trim_end().to_owned());
         rest = rest[split..].trim_start();
@@ -44,8 +44,8 @@ pub const UNAVAILABLE: &str = "Sparky is unavailable right now. Please try again
 // a student should never read "502 bad gateway". but busy, expired and broken are three different
 // things for them, so they get three different sentences.
 /// What to say when the engine call fails: busy on 503, closed approval on 409, lost chat on 404.
-pub fn failure(e: &EngineError) -> String {
-    match e {
+pub fn failure(error: &EngineError) -> String {
+    match error {
         EngineError::Status { status: 503, .. } => {
             "Sparky is busy with other questions right now. Try again in a moment.".into()
         }
@@ -57,15 +57,18 @@ pub fn failure(e: &EngineError) -> String {
     }
 }
 
+/// What a command says when it only works in a server.
+pub const SERVER_ONLY: &str = "Use this in the server.";
+
 /// What /memory says when the engine remembers nothing.
 pub const NOTHING_REMEMBERED: &str = "I do not remember anything about you yet.";
 
 /// What a presser sees when the engine refused or failed their approval press.
-pub fn confirm_failure(e: &EngineError) -> String {
-    if confirm_refused(e) {
+pub fn confirm_failure(error: &EngineError) -> String {
+    if confirm_refused(error) {
         NOT_YOURS.into()
     } else {
-        failure(e)
+        failure(error)
     }
 }
 
@@ -73,9 +76,9 @@ pub fn confirm_failure(e: &EngineError) -> String {
 pub const NOT_YOURS: &str = "This approval is not yours, or it is no longer open.";
 
 /// Whether the engine refused an approval press: not the asker, or no longer open.
-pub fn confirm_refused(e: &EngineError) -> bool {
+pub fn confirm_refused(error: &EngineError) -> bool {
     matches!(
-        e,
+        error,
         EngineError::Status {
             status: 404 | 409,
             ..
@@ -89,12 +92,16 @@ pub fn render_memories(list: &MemoryList, limit: usize) -> Vec<String> {
         return vec![NOTHING_REMEMBERED.to_owned()];
     }
     let mut body = String::from("**What I remember**\n");
-    for m in &list.memories {
-        let when = m
+    for memory in &list.memories {
+        let when = memory
             .due
             .as_ref()
-            .map_or_else(|| m.created_at.clone(), |due| format!("due {due}"));
-        let _ = writeln!(body, "{}. {}: {} ({when})", m.number, m.kind, m.text);
+            .map_or_else(|| memory.created_at.clone(), |due| format!("due {due}"));
+        let _ = writeln!(
+            body,
+            "{}. {}: {} ({when})",
+            memory.number, memory.kind, memory.text
+        );
     }
     body.push_str("\n/forget with a number drops one. /forget all clears everything.");
     chunk(&body, limit.clamp(1, MAX_MESSAGE))
@@ -103,25 +110,25 @@ pub fn render_memories(list: &MemoryList, limit: usize) -> Vec<String> {
 /// What /forget says after the engine removed some memories. number is set for a single one.
 pub fn forgot(removed: u64, number: Option<usize>) -> String {
     match (removed, number) {
-        (0, Some(n)) => format!("I have no memory {n}. /memories shows the numbers."),
+        (0, Some(number)) => format!("I have no memory {number}. /memories shows the numbers."),
         (0, None) => "I did not remember anything about you.".into(),
-        (_, Some(n)) => format!("Forgot memory {n}."),
+        (_, Some(number)) => format!("Forgot memory {number}."),
         (1, None) => "Forgot 1 thing.".into(),
-        (n, None) => format!("Forgot {n} things."),
+        (count, None) => format!("Forgot {count} things."),
     }
 }
 
 /// What to say when forgetting memory number failed. 404 means there is no such number.
-pub fn forget_failure(e: &EngineError, number: usize) -> String {
-    match e {
+pub fn forget_failure(error: &EngineError, number: usize) -> String {
+    match error {
         EngineError::Status { status: 404, .. } => forgot(0, Some(number)),
         other => memory_failure(other),
     }
 }
 
 /// What to say when a memory call failed. 503 means the store is unreachable.
-pub fn memory_failure(e: &EngineError) -> String {
-    match e {
+pub fn memory_failure(error: &EngineError) -> String {
+    match error {
         EngineError::Status { status: 503, .. } => {
             "I cannot reach my memory right now. Try again soon.".into()
         }

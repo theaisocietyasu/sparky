@@ -1,15 +1,11 @@
 //! serenity client setup, the guards every question passes, and event dispatch.
 
-mod address;
-mod canvas;
-mod commands;
-mod confirm;
-mod destination;
-mod feedback;
-pub(crate) mod memory;
+mod buttons;
+mod caller;
+pub(crate) mod commands;
+mod message;
 pub(crate) mod notify;
 mod respond;
-mod turn;
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -17,19 +13,23 @@ use std::time::{Duration, Instant};
 
 use secrecy::ExposeSecret;
 use serenity::all::{
-    AutoArchiveDuration, ChannelId, Client, Command, CommandInteraction, Context, CreateThread,
-    EventHandler, GatewayIntents, GuildId, Interaction, Message, Ready, ResolvedValue, RoleId,
-    UserId,
+    AutoArchiveDuration, ChannelId, Client, Command, CommandInteraction, ComponentInteraction,
+    Context, CreateThread, EventHandler, GatewayIntents, GuildId, Http, Interaction, Message,
+    Ready, RoleId, UserId,
 };
 use serenity::async_trait;
 use tokio::sync::Mutex;
 
-use crate::access::{message, route};
+use crate::access::message as addressing;
+use crate::access::route;
 use crate::analytics::Analytics;
 use crate::core::config::Config;
 use crate::core::types::{AnalyticsEvent, EngineError};
 use crate::engine::client::EngineClient;
 use crate::render::components::CustomId;
+
+/// Characters of an answer kept on a span.
+const SPAN_TEXT_CHARS: usize = 2_000;
 
 /// Per-process bot state and the serenity event handler.
 struct Handler {
@@ -70,88 +70,49 @@ struct Handler {
 }
 
 /// Connects to Discord and runs until shutdown.
-pub async fn run(cfg: Config) -> anyhow::Result<()> {
-    if cfg.discord.guild_id == 0 {
-        anyhow::bail!("SPARKY_DISCORD__GUILD_ID is unset; set it to the guild the bot serves");
-    }
-    if cfg.discord.token.expose_secret().trim().is_empty() {
-        anyhow::bail!("SPARKY_DISCORD__TOKEN is unset; create a bot at discord.com/developers");
-    }
-    let engine = EngineClient::new(
-        &cfg.engine.base_url,
-        cfg.engine.service_token.clone(),
-        Duration::from_secs(cfg.engine.connect_timeout_secs),
-        Duration::from_secs(cfg.engine.request_timeout_secs),
-    )?;
-    let analytics = Analytics::start(&cfg.analytics);
-    let handler = Handler {
-        engine,
-        analytics,
-        guild_id: GuildId::new(cfg.discord.guild_id),
-        channels: cfg
-            .bot
-            .channels
-            .iter()
-            .copied()
-            .map(ChannelId::new)
-            .collect(),
-        edit_every: Duration::from_millis(cfg.bot.edit_every_ms),
-        max_message_chars: cfg.bot.max_message_chars,
-        cooldown: Duration::from_secs(cfg.bot.cooldown_secs),
-        write_capability: cfg.bot.write_capability.clone(),
-        thread_archive: archive_after(cfg.bot.thread_auto_archive_minutes),
-        direct_messages: cfg.bot.direct_messages,
-        max_images: cfg.bot.max_images,
-        max_files: cfg.bot.max_files,
-        max_file_bytes: cfg.bot.max_file_bytes,
-        me: OnceLock::new(),
-        role: OnceLock::new(),
-        notify_every: Duration::from_secs(cfg.bot.notify_every_secs),
-        notifying: OnceLock::new(),
-        last_ask: Mutex::new(HashMap::new()),
-    };
+pub async fn run(config: Config) -> anyhow::Result<()> {
+    ensure_configured(&config)?;
+    let handler = Handler::new(&config)?;
     // without this switch the bot sees that somebody wrote something, but the text is empty.
     // looks exactly like a bug, so check that first.
     // MESSAGE_CONTENT is privileged and must be enabled on the application at discord.com/developers.
     let intents = GatewayIntents::non_privileged() | GatewayIntents::MESSAGE_CONTENT;
-    let mut client = Client::builder(cfg.discord.token.expose_secret(), intents)
+    let mut client = Client::builder(config.discord.token.expose_secret(), intents)
         .event_handler(handler)
         .await?;
     let shards = client.shard_manager.clone();
-    let result = tokio::select! {
+    tokio::select! {
         started = client.start() => started.map_err(anyhow::Error::from),
         () = interrupted() => {
             tracing::info!("shutting down");
             shards.shutdown_all().await;
             Ok(())
         }
-    };
-    result
+    }
+}
+
+/// Fails with what to set when the bot has no guild or no token.
+fn ensure_configured(config: &Config) -> anyhow::Result<()> {
+    if config.discord.guild_id == 0 {
+        anyhow::bail!("SPARKY_DISCORD__GUILD_ID is unset; set it to the guild the bot serves");
+    }
+    if config.discord.token.expose_secret().trim().is_empty() {
+        anyhow::bail!("SPARKY_DISCORD__TOKEN is unset; create a bot at discord.com/developers");
+    }
+    Ok(())
 }
 
 /// Resolves on ctrl-c. Never resolves when the signal cannot be watched.
 async fn interrupted() {
-    if let Err(e) = tokio::signal::ctrl_c().await {
-        tracing::warn!(error = %e, "cannot watch ctrl-c");
+    if let Err(error) = tokio::signal::ctrl_c().await {
+        tracing::warn!(%error, "cannot watch ctrl-c");
         std::future::pending::<()>().await;
     }
 }
 
-/// An analytics event by user in channel of guild.
-fn event(
-    name: &'static str,
-    user: UserId,
-    guild: Option<GuildId>,
-    channel: ChannelId,
-) -> AnalyticsEvent {
-    AnalyticsEvent::new(name, &user)
-        .with("guild_id", guild.map_or_default(|g| g.to_string()))
-        .with("channel_id", channel.to_string())
-}
-
 /// A short name for an engine failure: transport or status_NNN.
-fn error_kind(e: &EngineError) -> String {
-    match e {
+fn error_kind(error: &EngineError) -> String {
+    match error {
         EngineError::Transport(_) => "transport".to_owned(),
         EngineError::Status { status, .. } => format!("status_{status}"),
     }
@@ -167,7 +128,43 @@ fn archive_after(minutes: u16) -> AutoArchiveDuration {
     }
 }
 
+/// The start of a long text, which is all a span keeps of it.
+fn span_text(text: &str) -> String {
+    text.chars().take(SPAN_TEXT_CHARS).collect()
+}
+
 impl Handler {
+    /// The handler for these settings, before the gateway has said who we are.
+    fn new(config: &Config) -> anyhow::Result<Self> {
+        let engine = EngineClient::new(
+            &config.engine.base_url,
+            config.engine.service_token.clone(),
+            Duration::from_secs(config.engine.connect_timeout_secs),
+            Duration::from_secs(config.engine.request_timeout_secs),
+        )?;
+        let bot = &config.bot;
+        Ok(Self {
+            engine,
+            analytics: Analytics::start(&config.analytics),
+            guild_id: GuildId::new(config.discord.guild_id),
+            channels: bot.channels.iter().copied().map(ChannelId::new).collect(),
+            edit_every: Duration::from_millis(bot.edit_every_ms),
+            max_message_chars: bot.max_message_chars,
+            cooldown: Duration::from_secs(bot.cooldown_secs),
+            write_capability: bot.write_capability.clone(),
+            thread_archive: archive_after(bot.thread_auto_archive_minutes),
+            direct_messages: bot.direct_messages,
+            max_images: bot.max_images,
+            max_files: bot.max_files,
+            max_file_bytes: bot.max_file_bytes,
+            me: OnceLock::new(),
+            role: OnceLock::new(),
+            notify_every: Duration::from_secs(bot.notify_every_secs),
+            notifying: OnceLock::new(),
+            last_ask: Mutex::new(HashMap::new()),
+        })
+    }
+
     /// Whether the bot answers in this channel, or in the channel a thread hangs off.
     fn serves(&self, channel: ChannelId, parent: Option<ChannelId>) -> bool {
         route::serves(&self.channels, channel, parent)
@@ -176,7 +173,7 @@ impl Handler {
     // the engine has its own rate limit too. this one is just so that hitting enter five times
     // doesnt start five answers.
     /// Counts one question from user and says whether it may run.
-    async fn within_cooldown(&self, user: UserId) -> bool {
+    async fn may_ask_now(&self, user: UserId) -> bool {
         if self.cooldown.is_zero() {
             return true;
         }
@@ -208,21 +205,77 @@ impl Handler {
     }
 
     /// The builder for a thread opened from a question.
-    fn thread_for(&self, question: &str) -> CreateThread<'static> {
-        CreateThread::new(message::thread_name(question)).auto_archive_duration(self.thread_archive)
+    fn build_thread(&self, question: &str) -> CreateThread<'static> {
+        CreateThread::new(addressing::thread_name(question))
+            .auto_archive_duration(self.thread_archive)
     }
-}
 
-/// The string value of a command option, if given.
-fn option_str(cmd: &CommandInteraction, name: &str) -> Option<String> {
-    cmd.data
-        .options()
-        .into_iter()
-        .find(|o| o.name == name)
-        .and_then(|o| match o.value {
-            ResolvedValue::String(s) => Some(s.to_owned()),
-            _ => None,
-        })
+    /// Registers every command on the guild and removes the global ones.
+    async fn register_commands(&self, http: &Http) {
+        match self.guild_id.set_commands(http, commands::all()).await {
+            Ok(registered) => tracing::info!(count = registered.len(), "commands registered"),
+            Err(error) => tracing::error!(%error, "command registration failed"),
+        }
+        match Command::set_global_commands(http, Vec::new()).await {
+            Ok(_) => tracing::debug!("global commands cleared"),
+            Err(error) => tracing::warn!(%error, "clearing global commands failed"),
+        }
+    }
+
+    /// Looks up the role Discord manages for the bot, so a mention of it counts too.
+    async fn remember_role(&self, http: &Http, me: UserId) {
+        let roles = match self.guild_id.roles(http).await {
+            Ok(roles) => roles,
+            Err(error) => {
+                tracing::warn!(%error, "bot role lookup failed");
+                return;
+            }
+        };
+        let tagged: Vec<_> = roles
+            .values()
+            .map(|role| (role.id, role.tags.bot_id))
+            .collect();
+        if let Some(role) = addressing::bot_role(tagged, me)
+            && self.role.set(role).is_err()
+        {
+            tracing::debug!("bot role already known");
+        }
+    }
+
+    async fn on_button(&self, ctx: &Context, press: &ComponentInteraction) {
+        let Some(id) = CustomId::parse(&press.data.custom_id) else {
+            tracing::debug!(custom_id = %press.data.custom_id, "component is not ours");
+            return;
+        };
+        match id {
+            CustomId::Confirm {
+                action,
+                token,
+                conversation,
+            } => {
+                self.on_confirm(ctx, press, action, token, conversation)
+                    .await;
+            }
+            CustomId::ForgetAll { .. } | CustomId::KeepAll { .. } => {
+                self.on_forget_all(ctx, press, id).await;
+            }
+            CustomId::Feedback {
+                helpful,
+                request,
+                user,
+            } => self.on_feedback(ctx, press, helpful, request, user).await,
+        }
+    }
+
+    async fn on_command(&self, ctx: &Context, command: &CommandInteraction) {
+        match command.data.name.as_str() {
+            commands::RESET => self.reset(ctx, command).await,
+            commands::MEMORIES => self.memories(ctx, command).await,
+            commands::FORGET => self.forget(ctx, command).await,
+            commands::CANVAS => self.canvas(ctx, command).await,
+            other => tracing::warn!(command = other, "unknown command"),
+        }
+    }
 }
 
 #[async_trait]
@@ -242,69 +295,20 @@ impl EventHandler for Handler {
                 self.notify_every,
             ));
         }
-        match self.guild_id.set_commands(&ctx.http, commands::all()).await {
-            Ok(cmds) => tracing::info!(count = cmds.len(), "commands registered"),
-            Err(e) => tracing::error!(error = %e, "command registration failed"),
-        }
-        // Every command is registered on the guild; global commands are removed.
-        match Command::set_global_commands(&ctx.http, Vec::new()).await {
-            Ok(_) => tracing::debug!("global commands cleared"),
-            Err(e) => tracing::warn!(error = %e, "clearing global commands failed"),
-        }
-        match self.guild_id.roles(&ctx.http).await {
-            Ok(roles) => {
-                let tagged = roles
-                    .values()
-                    .map(|r| (r.id, r.tags.bot_id))
-                    .collect::<Vec<_>>();
-                if let Some(role) = message::bot_role(tagged, ready.user.id)
-                    && self.role.set(role).is_err()
-                {
-                    tracing::debug!("bot role already known");
-                }
-            }
-            Err(e) => tracing::warn!(error = %e, "bot role lookup failed"),
-        }
+        self.register_commands(&ctx.http).await;
+        self.remember_role(&ctx.http, ready.user.id).await;
     }
 
-    async fn message(&self, ctx: Context, msg: Message) {
-        self.addressed(&ctx, &msg).await;
+    async fn message(&self, ctx: Context, message: Message) {
+        self.on_message(&ctx, &message).await;
     }
 
     async fn interaction_create(&self, ctx: Context, interaction: Interaction) {
         match interaction {
-            Interaction::Component(press) => match CustomId::parse(&press.data.custom_id) {
-                Some(CustomId::Confirm {
-                    action,
-                    token,
-                    conversation,
-                }) => {
-                    self.confirm(&ctx, &press, action, token, conversation)
-                        .await;
-                }
-                Some(id @ (CustomId::ForgetAll { .. } | CustomId::KeepAll { .. })) => {
-                    self.forget_pressed(&ctx, &press, id).await;
-                }
-                Some(CustomId::Feedback {
-                    helpful,
-                    request,
-                    user,
-                }) => {
-                    self.feedback(&ctx, &press, helpful, request, user).await;
-                }
-                None => {
-                    tracing::debug!(custom_id = %press.data.custom_id, "component is not ours");
-                }
-            },
-            Interaction::Command(cmd) => match cmd.data.name.as_str() {
-                commands::RESET => self.reset(&ctx, &cmd).await,
-                commands::MEMORIES => self.memories(&ctx, &cmd).await,
-                commands::FORGET => self.forget(&ctx, &cmd).await,
-                commands::CANVAS => self.canvas(&ctx, &cmd).await,
-                other => tracing::warn!(command = other, "unknown command"),
-            },
+            Interaction::Component(press) => self.on_button(&ctx, &press).await,
+            Interaction::Command(command) => self.on_command(&ctx, &command).await,
             Interaction::Modal(form) if form.data.custom_id == commands::CANVAS_FORM => {
-                self.canvas_form(&ctx, &form).await;
+                self.on_canvas_form(&ctx, &form).await;
             }
             _ => {}
         }

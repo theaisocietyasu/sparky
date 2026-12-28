@@ -169,7 +169,7 @@ fn the_quoted_message_rides_the_request_and_is_left_out_when_there_is_none() {
 #[test]
 fn a_message_with_only_an_image_is_still_a_question() {
     let attached = images([("https://cdn/one.png", Some("image/png"))], 4);
-    let req = chat_request(
+    let request = chat_request(
         Place::Thread(ChannelId::new(5)),
         UserId::new(1),
         GuildId::new(2),
@@ -178,7 +178,7 @@ fn a_message_with_only_an_image_is_still_a_question() {
         None,
         attached,
     );
-    let wire = serde_json::to_value(&req).unwrap_or_default();
+    let wire = serde_json::to_value(&request).unwrap_or_default();
     assert_eq!(wire["images"][0]["url"], "https://cdn/one.png");
     assert_eq!(wire["images"][0]["media_type"], "image/png");
 

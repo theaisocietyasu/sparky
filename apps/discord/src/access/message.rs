@@ -36,7 +36,7 @@ pub fn addresses_bot(
     mentioned_roles: &[RoleId],
     role: Option<RoleId>,
 ) -> bool {
-    mentions_user || role.is_some_and(|r| mentioned_roles.contains(&r))
+    mentions_user || role.is_some_and(|role| mentioned_roles.contains(&role))
 }
 
 /// The text of the message a reply answers, when the bot wrote it and it holds text.
@@ -106,12 +106,6 @@ fn truncate(text: &str, max: usize) -> String {
     if max < 3 {
         return text.chars().take(max).collect();
     }
-    let mut out = text
-        .chars()
-        .take(max - 3)
-        .collect::<String>()
-        .trim_end()
-        .to_owned();
-    out.push_str("...");
-    out
+    let start: String = text.chars().take(max - 3).collect();
+    format!("{}...", start.trim_end())
 }

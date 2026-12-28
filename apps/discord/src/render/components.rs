@@ -8,6 +8,7 @@ use serenity::all::{ButtonStyle, CreateActionRow, CreateButton};
 use uuid::Uuid;
 
 use crate::core::types::ChatResponse;
+use crate::core::types::chat::Citation;
 use crate::render::card::source_label;
 
 /// Source buttons one reply carries. Discord allows five buttons in a row.
@@ -41,8 +42,8 @@ impl Action {
         }
     }
 
-    fn parse(s: &str) -> Option<Self> {
-        match s {
+    fn parse(text: &str) -> Option<Self> {
+        match text {
             "approve" => Some(Self::Approve),
             "deny" => Some(Self::Deny),
             _ => None,
@@ -135,28 +136,28 @@ impl CustomId {
 }
 
 impl std::fmt::Display for CustomId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Confirm {
                 action,
                 token,
                 conversation,
             } => write!(
-                f,
+                formatter,
                 "{PREFIX}:{}:{}:{}",
                 action.as_str(),
                 token.simple(),
                 conversation.simple()
             ),
-            Self::ForgetAll { user } => write!(f, "{PREFIX}:{FORGET_ALL}:{user}"),
-            Self::KeepAll { user } => write!(f, "{PREFIX}:{KEEP_ALL}:{user}"),
+            Self::ForgetAll { user } => write!(formatter, "{PREFIX}:{FORGET_ALL}:{user}"),
+            Self::KeepAll { user } => write!(formatter, "{PREFIX}:{KEEP_ALL}:{user}"),
             Self::Feedback {
                 helpful,
                 request,
                 user,
             } => {
                 let tag = if *helpful { HELPFUL } else { UNHELPFUL };
-                write!(f, "{PREFIX}:{tag}:{}:{user}", request.simple())
+                write!(formatter, "{PREFIX}:{tag}:{}:{user}", request.simple())
             }
         }
     }
@@ -184,39 +185,47 @@ pub enum ButtonSpec {
 }
 
 /// The buttons a reply should carry: the approval answers, then the sources behind the answer.
-pub fn rows_for(resp: &ChatResponse) -> Vec<Vec<ButtonSpec>> {
+pub fn rows_for(response: &ChatResponse) -> Vec<Vec<ButtonSpec>> {
     let mut rows = Vec::new();
-    if let Some(confirmation) = &resp.confirmation {
-        rows.push(vec![
-            ButtonSpec::Press {
-                id: CustomId::new(Action::Approve, confirmation.token, resp.conversation_id),
-                label: "Yes, do it",
-                danger: true,
-            },
-            ButtonSpec::Press {
-                id: CustomId::new(Action::Deny, confirmation.token, resp.conversation_id),
-                label: "No",
-                danger: false,
-            },
-        ]);
+    if let Some(held) = &response.confirmation {
+        rows.push(approval_row(held.token, response.conversation_id));
     }
-    let sources: Vec<ButtonSpec> = resp
+    let sources: Vec<ButtonSpec> = response
         .citations
         .iter()
-        .filter_map(|c| {
-            let url = c.url.as_deref()?.trim();
-            let linkable = url.starts_with("https://") || url.starts_with("http://");
-            linkable.then(|| ButtonSpec::Link {
-                label: source_label(&c.title),
-                url: url.to_owned(),
-            })
-        })
+        .filter_map(source_button)
         .take(MAX_SOURCES)
         .collect();
     if !sources.is_empty() {
         rows.push(sources);
     }
     rows
+}
+
+/// The yes and no buttons for the held action with this token.
+fn approval_row(token: Uuid, conversation: Uuid) -> Vec<ButtonSpec> {
+    vec![
+        ButtonSpec::Press {
+            id: CustomId::new(Action::Approve, token, conversation),
+            label: "Yes, do it",
+            danger: true,
+        },
+        ButtonSpec::Press {
+            id: CustomId::new(Action::Deny, token, conversation),
+            label: "No",
+            danger: false,
+        },
+    ]
+}
+
+/// A button that opens the source, or None when it has no web link.
+fn source_button(citation: &Citation) -> Option<ButtonSpec> {
+    let url = citation.url.as_deref()?.trim();
+    let linkable = url.starts_with("https://") || url.starts_with("http://");
+    linkable.then(|| ButtonSpec::Link {
+        label: source_label(&citation.title),
+        url: url.to_owned(),
+    })
 }
 
 /// The rating buttons under a finished answer, bound to the user who asked.
@@ -254,23 +263,20 @@ pub fn forget_rows(user: u64) -> Vec<Vec<ButtonSpec>> {
 /// Turns described rows into what serenity sends.
 pub fn to_action_rows(rows: &[Vec<ButtonSpec>]) -> Vec<CreateActionRow> {
     rows.iter()
-        .map(|row| {
-            CreateActionRow::Buttons(
-                row.iter()
-                    .map(|b| match b {
-                        ButtonSpec::Press { id, label, danger } => {
-                            CreateButton::new(id.to_string())
-                                .label(*label)
-                                .style(if *danger {
-                                    ButtonStyle::Danger
-                                } else {
-                                    ButtonStyle::Secondary
-                                })
-                        }
-                        ButtonSpec::Link { label, url } => CreateButton::new_link(url).label(label),
-                    })
-                    .collect(),
-            )
-        })
+        .map(|row| CreateActionRow::Buttons(row.iter().map(to_button).collect()))
         .collect()
+}
+
+fn to_button(button: &ButtonSpec) -> CreateButton {
+    match button {
+        ButtonSpec::Press { id, label, danger } => {
+            let style = if *danger {
+                ButtonStyle::Danger
+            } else {
+                ButtonStyle::Secondary
+            };
+            CreateButton::new(id.to_string()).label(*label).style(style)
+        }
+        ButtonSpec::Link { label, url } => CreateButton::new_link(url).label(label),
+    }
 }

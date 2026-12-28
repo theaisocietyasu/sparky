@@ -16,15 +16,15 @@ fn discord_spans_reach_phoenix_without_a_token() {
     let Some(addr) = addr else {
         return;
     };
-    let cfg = Telemetry {
+    let config = Telemetry {
         phoenix_url: Some(format!(" http://{addr}/ ")),
         ..Telemetry::default()
     };
     assert_eq!(
-        phoenix_target(&cfg),
+        phoenix_target(&config),
         Some(format!("http://{addr}/v1/traces"))
     );
-    let built = provider(&cfg, "discord-test", "test");
+    let built = provider(&config, "discord-test", "test");
     assert!(built.as_ref().is_ok_and(Option::is_some), "{built:?}");
     let Ok(Some(provider)) = built else {
         return;
@@ -51,12 +51,12 @@ fn a_phoenix_api_key_is_sent_as_a_bearer_token() {
     let Some(addr) = addr else {
         return;
     };
-    let cfg = Telemetry {
+    let config = Telemetry {
         phoenix_url: Some(format!("http://{addr}")),
         phoenix_api_key: SecretString::from("px_test".to_owned()),
         ..Telemetry::default()
     };
-    let built = provider(&cfg, "discord-test", "test");
+    let built = provider(&config, "discord-test", "test");
     let Ok(Some(provider)) = built else {
         unreachable!("a set phoenix_url builds a provider")
     };
@@ -87,11 +87,11 @@ fn export_is_off_until_phoenix_is_set() {
 
 #[test]
 fn the_discord_resource_names_the_phoenix_project() {
-    let cfg = Telemetry {
+    let config = Telemetry {
         project_name: "sparky-test".into(),
         ..Telemetry::default()
     };
-    let resource = resource(&cfg, "discord-test", "test");
+    let resource = resource(&config, "discord-test", "test");
     assert_eq!(
         resource
             .get(&Key::from_static_str("openinference.project.name"))

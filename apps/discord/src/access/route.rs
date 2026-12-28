@@ -61,13 +61,11 @@ pub fn is_thread(kind: ChannelType) -> bool {
 }
 
 /// Where a question was asked, as analytics names it: dm, thread, or channel.
-pub fn place_name(dm: bool, in_thread: bool) -> &'static str {
-    if dm {
-        "dm"
-    } else if in_thread {
-        "thread"
-    } else {
-        "channel"
+pub fn place_name(arrived: Arrived) -> &'static str {
+    match arrived {
+        Arrived::Direct => "dm",
+        Arrived::Thread => "thread",
+        Arrived::Channel => "channel",
     }
 }
 
@@ -82,12 +80,14 @@ pub fn thread_parent(kind: Option<ChannelType>, parent: Option<ChannelId>) -> Op
 
 /// Whether allow admits channel, or the thread parent of it. An empty allow admits all.
 pub fn serves(allow: &[ChannelId], channel: ChannelId, parent: Option<ChannelId>) -> bool {
-    allow.is_empty() || allow.contains(&channel) || parent.is_some_and(|p| allow.contains(&p))
+    allow.is_empty()
+        || allow.contains(&channel)
+        || parent.is_some_and(|parent| allow.contains(&parent))
 }
 
 /// Visibility and ephemeral-result flag for a confirmation, derived from the message's flags.
 pub fn press_visibility(flags: Option<MessageFlags>) -> (Visibility, bool) {
-    if flags.is_some_and(|f| f.contains(MessageFlags::EPHEMERAL)) {
+    if flags.is_some_and(|flags| flags.contains(MessageFlags::EPHEMERAL)) {
         (Visibility::Private, true)
     } else {
         (Visibility::Public, false)
@@ -118,9 +118,9 @@ pub fn chat_request(
     images: Vec<Attachment>,
 ) -> ChatRequest {
     let (channel, visibility, continue_channel) = match place {
-        Place::Private(c) => (c, Visibility::Private, true),
-        Place::Thread(c) => (c, Visibility::Public, true),
-        Place::Inline(c) => (c, Visibility::Public, false),
+        Place::Private(channel) => (channel, Visibility::Private, true),
+        Place::Thread(channel) => (channel, Visibility::Public, true),
+        Place::Inline(channel) => (channel, Visibility::Public, false),
     };
     ChatRequest {
         user_id: user.to_string(),
