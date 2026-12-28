@@ -55,7 +55,7 @@ async fn a_sent_nudge_is_a_notification_and_its_key_is_kept() {
         Some(vec!["due:1".to_owned()])
     );
     let marked = nudges
-        .mark(&me(), NudgeKind::NewItem, &["due:2".to_owned()])
+        .mark_sent(&me(), NudgeKind::NewItem, &["due:2".to_owned()])
         .await;
     assert!(marked.is_ok());
     assert_eq!(nudges.sent_keys(&me(), &keys).await.ok(), Some(keys));
@@ -180,7 +180,7 @@ async fn old_keys_are_pruned() {
     let store = store().await;
     let nudges = store.nudges(seal());
     let _ = nudges
-        .mark(&me(), NudgeKind::Brief, &["brief:old".to_owned()])
+        .mark_sent(&me(), NudgeKind::Brief, &["brief:old".to_owned()])
         .await;
     assert_eq!(
         nudges.prune(Utc::now() + Duration::seconds(5)).await.ok(),

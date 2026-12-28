@@ -9,7 +9,9 @@ use super::{database, stamp};
 use crate::core::traits::conversation::ConversationStore;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::conversation::message::{Message, Role};
-use crate::core::types::conversation::{ChatHit, ConversationSummary, Parent, Stored, home_id};
+use crate::core::types::conversation::{
+    ChatHit, ConversationSummary, Parent, StoredMessage, home_id,
+};
 use crate::core::types::store::StoreError;
 
 /// The row role of a summary.
@@ -170,7 +172,11 @@ impl ConversationStore for SqliteConversations {
     // long chats get summarized. a summary knows up to which message it covers, so loading =
     // latest summary + everything that came after. the old messages are never deleted, we just
     // dont read them again.
-    async fn load(&self, ctx: &RequestContext, limit: usize) -> Result<Vec<Stored>, StoreError> {
+    async fn load(
+        &self,
+        ctx: &RequestContext,
+        limit: usize,
+    ) -> Result<Vec<StoredMessage>, StoreError> {
         if !self.owned(ctx).await? {
             return Ok(Vec::new());
         }
@@ -191,7 +197,7 @@ impl ConversationStore for SqliteConversations {
             let covers: Option<i64> = row.try_get("covers").map_err(database)?;
             start = covers.unwrap_or(seq);
             let text: String = row.try_get("content").map_err(database)?;
-            out.push(Stored {
+            out.push(StoredMessage {
                 position: start,
                 message: message(&text)?,
             });
@@ -210,7 +216,7 @@ impl ConversationStore for SqliteConversations {
         .map_err(database)?;
         for row in recent.iter().rev() {
             let text: String = row.try_get("content").map_err(database)?;
-            out.push(Stored {
+            out.push(StoredMessage {
                 position: row.try_get("seq").map_err(database)?,
                 message: message(&text)?,
             });

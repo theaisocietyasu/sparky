@@ -102,7 +102,7 @@ fn jsonl_round_trips() {
 fn traceparent_parses_into_a_remote_parent() {
     use opentelemetry::trace::TraceContextExt;
 
-    use crate::routes::chat::parse_traceparent;
+    use crate::routes::chat::span::parse_traceparent;
 
     let cx = parse_traceparent("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
     let sc = cx.as_ref().map(|c| c.span().span_context().clone());

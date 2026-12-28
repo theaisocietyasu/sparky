@@ -108,12 +108,12 @@ impl Nudger {
             // be retried on every tick, all day, one model call each.
             Err(reason) => {
                 tracing::warn!(kind = ask.kind.as_str(), %reason, "a background nudge failed");
-                self.mark(who, ask.kind, &[ask.key]).await?;
+                self.mark_sent(who, ask.kind, &[ask.key]).await?;
                 return Ok(false);
             }
         };
         if self.is_nothing(&text) {
-            self.mark(who, ask.kind, &[ask.key]).await?;
+            self.mark_sent(who, ask.kind, &[ask.key]).await?;
             return Ok(false);
         }
         let nudge = Nudge {

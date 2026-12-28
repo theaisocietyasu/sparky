@@ -2,20 +2,16 @@
 
 use std::sync::Arc;
 
-use axum::Json;
-use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::Response;
+use axum::http::{HeaderMap, Method, StatusCode};
 use secrecy::SecretString;
 use serde_json::{Value, json};
 
 use super::web::{SITE, auth, browser, session};
-use crate::core::tests::support::{Ledger, Named, Scripted, agent};
-use crate::core::types::admin::{
-    AdminGuardrails, AdminLimits, HeldAction, InstructionsUpdate, ToolSwitch,
-};
+use crate::core::tests::support::{Ledger, Named, Scripted, agent, send};
+use crate::core::types::admin::{AdminGuardrails, AdminLimits, HeldAction};
 use crate::core::types::agent::AgentConfig;
 use crate::routes::admin::{self, AdminState};
+use crate::routes::gate::Gate;
 use crate::runtime::harness::tools::ToolSet;
 
 fn state(store: Arc<Ledger>) -> AdminState {
@@ -27,8 +23,10 @@ fn state(store: Arc<Ledger>) -> AdminState {
         store: Some(store),
         agent,
         tenant: "g".into(),
-        service_token: SecretString::from("t"),
-        web: Some(auth()),
+        gate: Gate {
+            service_token: SecretString::from("t"),
+            web: Some(auth()),
+        },
         capability: "MANAGE_GUILD".into(),
         limits: AdminLimits {
             max_turns: 4,
@@ -69,50 +67,48 @@ fn moderator() -> HeaderMap {
     signed_in(&["MANAGE_GUILD"])
 }
 
-async fn read_body(response: Response) -> (StatusCode, Value) {
-    let status = response.status();
-    let Ok(bytes) = axum::body::to_bytes(response.into_body(), usize::MAX).await else {
-        unreachable!("a readable body")
-    };
-    (
-        status,
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-    )
+async fn get(state: &AdminState, path: &str, headers: HeaderMap) -> (StatusCode, Value) {
+    let router = admin::routes(state.clone());
+    send(router, Method::GET, path, headers, Value::Null).await
+}
+
+/// Sends a change as a moderator.
+async fn change(
+    state: &AdminState,
+    method: Method,
+    path: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let router = admin::routes(state.clone());
+    send(router, method, path, moderator(), body).await
 }
 
 #[tokio::test]
 async fn a_session_without_the_write_role_or_any_credential_is_refused() {
     let state = state(Arc::new(Ledger::default()));
-    let member = admin::tools(State(state.clone()), signed_in(&[])).await;
-    assert_eq!(member.status(), StatusCode::FORBIDDEN);
-    let nobody = admin::tools(State(state.clone()), HeaderMap::new()).await;
-    assert_eq!(nobody.status(), StatusCode::UNAUTHORIZED);
+    let (member, _) = get(&state, "/admin/tools", signed_in(&[])).await;
+    assert_eq!(member, StatusCode::FORBIDDEN);
+    let (nobody, _) = get(&state, "/admin/tools", HeaderMap::new()).await;
+    assert_eq!(nobody, StatusCode::UNAUTHORIZED);
     let wrong_site = {
         let Some(sealed) = auth().seal(&session("111", &["MANAGE_GUILD"], 3600)) else {
             unreachable!("the session seals")
         };
         browser("https://evil.example.com", &sealed)
     };
-    let forged = admin::tools(State(state), wrong_site).await;
-    assert_eq!(forged.status(), StatusCode::UNAUTHORIZED);
+    let (forged, _) = get(&state, "/admin/tools", wrong_site).await;
+    assert_eq!(forged, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
 async fn a_tool_switched_off_leaves_the_offer_and_is_recorded_with_its_actor() {
     let store = Arc::new(Ledger::default());
     let state = state(Arc::clone(&store));
-    let (status, change) = read_body(
-        admin::switch_tool(
-            State(state.clone()),
-            moderator(),
-            Path("run_sandbox".into()),
-            Json(ToolSwitch { on: false }),
-        )
-        .await,
-    )
-    .await;
+    let off = json!({"on": false});
+    let path = "/admin/tools/run_sandbox";
+    let (status, recorded) = change(&state, Method::POST, path, off.clone()).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(change["actor"], "111");
+    assert_eq!(recorded["actor"], "111");
 
     let offered: Vec<String> = state
         .agent
@@ -124,83 +120,56 @@ async fn a_tool_switched_off_leaves_the_offer_and_is_recorded_with_its_actor() {
     assert_eq!(offered, vec!["search_live".to_owned()]);
     assert!(state.agent.tools().get("run_sandbox").is_none());
 
-    let (_, listed) = read_body(admin::tools(State(state.clone()), moderator()).await).await;
+    let (_, listed) = get(&state, "/admin/tools", moderator()).await;
     assert_eq!(listed[0]["name"], "run_sandbox");
     assert_eq!(listed[0]["on"], false);
 
-    let unknown = admin::switch_tool(
-        State(state),
-        moderator(),
-        Path("nope".into()),
-        Json(ToolSwitch { on: false }),
-    )
-    .await;
-    assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+    let (unknown, _) = change(&state, Method::POST, "/admin/tools/nope", off).await;
+    assert_eq!(unknown, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
 async fn instructions_change_within_the_limit_and_roll_back_to_an_earlier_value() {
     let state = state(Arc::new(Ledger::default()));
-    let put = |text: Option<&str>| {
-        admin::set_instructions(
-            State(state.clone()),
-            moderator(),
-            Json(InstructionsUpdate {
-                text: text.map(str::to_owned),
-            }),
-        )
+    let put = async |text: Option<&str>| {
+        let body = json!({ "text": text });
+        change(&state, Method::PUT, "/admin/instructions", body).await
     };
-    let (_, first) = read_body(put(Some("Be brief.")).await).await;
+    let (_, first) = put(Some("Be brief.")).await;
     assert_eq!(&*state.agent.instructions(), "Be brief.");
-    assert!(
-        read_body(put(Some("Be thorough.")).await)
-            .await
-            .0
-            .is_success()
-    );
+    assert!(put(Some("Be thorough.")).await.0.is_success());
     assert_eq!(
-        put(Some(&"x".repeat(41))).await.status(),
+        put(Some(&"x".repeat(41))).await.0,
         StatusCode::PAYLOAD_TOO_LARGE
     );
-    assert_eq!(put(Some("  ")).await.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(put(Some("  ")).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(&*state.agent.instructions(), "Be thorough.");
 
     let id = first["id"].as_i64().unwrap_or_default();
-    let (status, _) =
-        read_body(admin::rollback(State(state.clone()), moderator(), Path(id)).await).await;
+    let rollback = format!("/admin/rollback/{id}");
+    let (status, _) = change(&state, Method::POST, &rollback, Value::Null).await;
     assert_eq!(status, StatusCode::OK);
-    let (_, shown) = read_body(admin::instructions(State(state.clone()), moderator()).await).await;
+    let (_, shown) = get(&state, "/admin/instructions", moderator()).await;
     assert_eq!(shown["text"], "Be brief.");
     assert_eq!(shown["changed"], true);
     assert_eq!(shown["default_text"], "sys");
 
-    assert!(read_body(put(None).await).await.0.is_success());
+    assert!(put(None).await.0.is_success());
     assert_eq!(&*state.agent.instructions(), "sys");
-    let (_, history) = read_body(admin::history(State(state.clone()), moderator()).await).await;
+    let (_, history) = get(&state, "/admin/history", moderator()).await;
     assert_eq!(history.as_array().map(Vec::len), Some(4));
-    let missing = admin::rollback(State(state), moderator(), Path(99)).await;
-    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    let (missing, _) = change(&state, Method::POST, "/admin/rollback/99", Value::Null).await;
+    assert_eq!(missing, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
 async fn changes_in_force_are_applied_again_at_boot() {
     let store = Arc::new(Ledger::default());
     let before = state(Arc::clone(&store));
-    let _ = admin::switch_tool(
-        State(before.clone()),
-        moderator(),
-        Path("search_live".into()),
-        Json(ToolSwitch { on: false }),
-    )
-    .await;
-    let _ = admin::set_instructions(
-        State(before),
-        moderator(),
-        Json(InstructionsUpdate {
-            text: Some("Kept.".into()),
-        }),
-    )
-    .await;
+    let off = json!({"on": false});
+    let kept = json!({"text": "Kept."});
+    change(&before, Method::POST, "/admin/tools/search_live", off).await;
+    change(&before, Method::PUT, "/admin/instructions", kept).await;
 
     let after = state(Arc::clone(&store));
     assert!(after.agent.tools().get("search_live").is_some());
@@ -223,7 +192,7 @@ async fn a_moderator_sees_held_actions_and_denies_one() {
         });
     }
     let state = state(store);
-    let (_, listed) = read_body(admin::approvals(State(state.clone()), moderator()).await).await;
+    let (_, listed) = get(&state, "/admin/approvals", moderator()).await;
     assert_eq!(
         listed,
         json!([{
@@ -231,12 +200,12 @@ async fn a_moderator_sees_held_actions_and_denies_one() {
             "created_at": "2026-11-04T00:00:00Z", "expires_at": "2026-11-04T00:10:00Z"
         }])
     );
-    let (status, _) =
-        read_body(admin::deny(State(state.clone()), moderator(), Path("t1".into())).await).await;
+    let deny = "/admin/approvals/t1/deny";
+    let (status, _) = change(&state, Method::POST, deny, Value::Null).await;
     assert_eq!(status, StatusCode::OK);
-    let again = admin::deny(State(state.clone()), moderator(), Path("t1".into())).await;
-    assert_eq!(again.status(), StatusCode::NOT_FOUND);
-    let (_, limits) = read_body(admin::limits(State(state), moderator()).await).await;
+    let (again, _) = change(&state, Method::POST, deny, Value::Null).await;
+    assert_eq!(again, StatusCode::NOT_FOUND);
+    let (_, limits) = get(&state, "/admin/limits", moderator()).await;
     assert_eq!(limits["rate_limit_per_min"], 20);
 }
 
@@ -293,7 +262,7 @@ async fn a_moderator_lists_traces_of_the_tenant_and_reads_one_in_full() {
     let mut state = state(Arc::new(Ledger::default()));
     state.traces = Some(Arc::new(JsonlTraces::new(&dir)));
     state.phoenix_ui_url = Some("https://phoenix.example/".into());
-    let (status, listed) = read_body(admin::traces(State(state.clone()), moderator()).await).await;
+    let (status, listed) = get(&state, "/admin/traces", moderator()).await;
     assert_eq!(status, StatusCode::OK);
     let rows = listed.as_array().cloned().unwrap_or_default();
     assert_eq!(rows.len(), 1);
@@ -308,22 +277,16 @@ async fn a_moderator_lists_traces_of_the_tenant_and_reads_one_in_full() {
         "https://phoenix.example/redirects/traces/4bf92f3577b34da6a3ce929d0e0e4736"
     );
 
-    let (status, full) =
-        read_body(admin::trace(State(state.clone()), moderator(), Path(mine.to_string())).await)
-            .await;
+    let (status, full) = get(&state, &format!("/admin/traces/{mine}"), moderator()).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(full.as_array().map(Vec::len), Some(3));
     assert_eq!(full[0]["kind"], "request_started");
 
-    let missing = admin::trace(
-        State(state.clone()),
-        moderator(),
-        Path("../etc/passwd".into()),
-    )
-    .await;
-    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
-    let member = admin::traces(State(state), signed_in(&[])).await;
-    assert_eq!(member.status(), StatusCode::FORBIDDEN);
+    let outside = "/admin/traces/..%2Fetc%2Fpasswd";
+    let (missing, _) = get(&state, outside, moderator()).await;
+    assert_eq!(missing, StatusCode::NOT_FOUND);
+    let (member, _) = get(&state, "/admin/traces", signed_in(&[])).await;
+    assert_eq!(member, StatusCode::FORBIDDEN);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -338,20 +301,19 @@ async fn sources_list_the_live_registry_and_traces_off_is_not_implemented() {
         description: "Library hours by day.".into(),
         params: Vec::new(),
     }])));
-    let (_, sources) = read_body(admin::sources(State(state.clone()), moderator()).await).await;
+    let (_, sources) = get(&state, "/admin/sources", moderator()).await;
     assert_eq!(sources[0]["key"], "library_hours");
-    let off = admin::traces(State(state), moderator()).await;
-    assert_eq!(off.status(), StatusCode::NOT_IMPLEMENTED);
+    let (off, _) = get(&state, "/admin/traces", moderator()).await;
+    assert_eq!(off, StatusCode::NOT_IMPLEMENTED);
 }
 
 #[tokio::test]
 async fn a_moderator_reads_the_guardrails_and_a_member_is_refused() {
     let state = state(Arc::new(Ledger::default()));
-    let (status, shown) =
-        read_body(admin::guardrails(State(state.clone()), moderator()).await).await;
+    let (status, shown) = get(&state, "/admin/guardrails", moderator()).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(shown["denied_phrases"], json!(["exam answers"]));
     assert_eq!(shown["confirm_from"], "external_write");
-    let member = admin::guardrails(State(state), signed_in(&[])).await;
-    assert_eq!(member.status(), StatusCode::FORBIDDEN);
+    let (member, _) = get(&state, "/admin/guardrails", signed_in(&[])).await;
+    assert_eq!(member, StatusCode::FORBIDDEN);
 }

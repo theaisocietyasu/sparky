@@ -195,6 +195,11 @@ const RENAMED: [(&str, &str); 3] = [
 ];
 
 impl Config {
+    /// The tenant everything is stored under: the one Discord guild this engine serves.
+    pub fn tenant(&self) -> String {
+        self.discord.guild_id.to_string()
+    }
+
     /// Fails on a variable that has moved, naming what replaced it.
     pub fn reject_renamed(is_set: impl Fn(&str) -> bool) -> Result<(), ConfigError> {
         match RENAMED.into_iter().find(|(old, _)| is_set(old)) {

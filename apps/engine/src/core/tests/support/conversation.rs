@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use crate::core::traits::conversation::ConversationStore;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::conversation::message::{Message, Role};
-use crate::core::types::conversation::{Stored, Visibility};
+use crate::core::types::conversation::{StoredMessage, Visibility};
 use crate::core::types::store::StoreError;
 
 /// One stored message in a double: its position, and what a summary covers.
@@ -29,7 +29,7 @@ pub fn push_row(rows: &mut Vec<Row>, message: Message, covers: Option<i64>) {
 }
 
 /// History from the database: newest summary at its position, then newest messages, oldest first.
-pub fn history_of(rows: &[Row], limit: usize) -> Vec<Stored> {
+pub fn history_of(rows: &[Row], limit: usize) -> Vec<StoredMessage> {
     let summary = rows.iter().rev().find(|r| r.message.role == Role::Summary);
     let from = summary.map_or(0, |s| s.covers.unwrap_or(s.seq));
     let after: Vec<&Row> = rows
@@ -38,12 +38,12 @@ pub fn history_of(rows: &[Row], limit: usize) -> Vec<Stored> {
         .collect();
     let skip = after.len().saturating_sub(limit);
     summary
-        .map(|s| Stored {
+        .map(|s| StoredMessage {
             position: from,
             message: s.message.clone(),
         })
         .into_iter()
-        .chain(after.into_iter().skip(skip).map(|r| Stored {
+        .chain(after.into_iter().skip(skip).map(|r| StoredMessage {
             position: r.seq,
             message: r.message.clone(),
         }))
@@ -72,7 +72,11 @@ impl ConversationStore for Recording {
         Ok(true)
     }
 
-    async fn load(&self, _ctx: &RequestContext, _limit: usize) -> Result<Vec<Stored>, StoreError> {
+    async fn load(
+        &self,
+        _ctx: &RequestContext,
+        _limit: usize,
+    ) -> Result<Vec<StoredMessage>, StoreError> {
         Ok(Vec::new())
     }
 
@@ -177,7 +181,11 @@ impl ConversationStore for Rooms {
         })
     }
 
-    async fn load(&self, ctx: &RequestContext, limit: usize) -> Result<Vec<Stored>, StoreError> {
+    async fn load(
+        &self,
+        ctx: &RequestContext,
+        limit: usize,
+    ) -> Result<Vec<StoredMessage>, StoreError> {
         self.with(|(_, rooms)| {
             rooms
                 .iter()

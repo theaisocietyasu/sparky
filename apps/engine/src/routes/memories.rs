@@ -1,14 +1,15 @@
 //! POST /memories/list shows what Sparky remembers about one user. POST /memories/forget removes it.
 
+use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use axum::{Json, Router};
 use chrono::{DateTime, FixedOffset, Utc};
-use secrecy::SecretString;
 
 use crate::core::traits::memory::MemoryStore;
 use crate::core::types::agent::context::RequestContext;
@@ -16,46 +17,41 @@ use crate::core::types::memory::listing::{
     ListedMemory, MemoryForgetRequest, MemoryForgetResponse, MemoryList, MemoryListRequest,
 };
 use crate::core::types::memory::{Memory, MemoryKind};
-use crate::routes::auth::{Caller, caller, too_many};
-use crate::routes::rate_limit::RateLimiter;
-use crate::routes::session::WebAuth;
+use crate::routes::failure::{Handled, refuse};
+use crate::routes::gate::{Caller, Gate, RateLimiter};
 
 /// What the memory routes need.
 #[derive(Clone)]
 pub struct MemoryState {
+    /// Tells who is calling.
+    pub gate: Gate,
+    /// Per-user request limit, shared with the chat routes.
+    pub rate_limit: RateLimiter,
     /// Where the memories are.
     pub store: Arc<dyn MemoryStore>,
     /// Wall-clock budget for one call.
     pub request_budget: Duration,
     /// The clock the dates are written in.
     pub offset: FixedOffset,
-    /// Per-user request limit, shared with the chat routes.
-    pub rate_limit: RateLimiter,
     /// Tenant used when the client sends none.
     pub default_tenant: String,
-    /// Bearer token every caller must present.
-    pub service_token: SecretString,
-    /// Reads web sessions. None while the web sign-in is off.
-    pub web: Option<WebAuth>,
 }
 
 impl MemoryState {
     /// The context of the caller, or the response that refuses the call.
-    fn caller(
+    fn require_caller(
         &self,
         headers: &HeaderMap,
         user_id: String,
         tenant_id: Option<String>,
     ) -> Result<RequestContext, Response> {
-        let (user_id, tenant_id) = match caller(headers, &self.service_token, self.web.as_ref())? {
+        let (user_id, tenant_id) = match self.gate.caller(headers)? {
             Caller::Service => (user_id, tenant_id),
             Caller::Web(session) => (session.user_id, None),
         };
-        if !self.rate_limit.allow(&user_id) {
-            return Err(too_many(&user_id));
-        }
+        self.rate_limit.ensure_allowed(&user_id)?;
         if user_id.trim().is_empty() {
-            return Err((StatusCode::BAD_REQUEST, "user_id is empty").into_response());
+            return Err(refuse(StatusCode::BAD_REQUEST, "user_id is empty"));
         }
         let tenant = tenant_id.unwrap_or_else(|| self.default_tenant.clone());
         Ok(RequestContext::new(tenant, user_id, self.request_budget))
@@ -63,86 +59,101 @@ impl MemoryState {
 
     /// One memory as the list shows it.
     fn listed(&self, number: usize, memory: &Memory) -> ListedMemory {
-        let day = |time: DateTime<Utc>| {
-            time.with_timezone(&self.offset)
-                .format("%Y-%m-%d")
-                .to_string()
+        let due = match memory.kind {
+            MemoryKind::Task => memory.expires_at.map(|time| self.day(time)),
+            _ => None,
         };
         ListedMemory {
             number,
             id: memory.short_id(),
             kind: memory.kind.as_str().to_owned(),
             text: memory.content.clone(),
-            created_at: day(memory.created_at),
-            due: match memory.kind {
-                MemoryKind::Task => memory.expires_at.map(day),
-                _ => None,
-            },
+            created_at: self.day(memory.created_at),
+            due,
         }
+    }
+
+    /// The local day of a moment, YYYY-MM-DD.
+    fn day(&self, time: DateTime<Utc>) -> String {
+        let local = time.with_timezone(&self.offset);
+        local.format("%Y-%m-%d").to_string()
     }
 }
 
-/// A store failure, logged.
-fn unavailable(error: &impl std::fmt::Display, what: &str) -> Response {
-    tracing::error!(%error, "memory {what} failed");
-    (
-        StatusCode::SERVICE_UNAVAILABLE,
-        "could not reach the memory store",
-    )
-        .into_response()
+/// The memory routes.
+pub fn routes(state: MemoryState) -> Router {
+    Router::new()
+        .route("/memories/list", post(list))
+        .route("/memories/forget", post(forget))
+        .with_state(state)
 }
 
 /// Lists the caller's memories, numbered from 1 in recall order.
-pub async fn list(
+async fn list(
     State(state): State<MemoryState>,
     headers: HeaderMap,
     Json(request): Json<MemoryListRequest>,
-) -> Response {
-    let ctx = match state.caller(&headers, request.user_id, request.tenant_id) {
-        Ok(ctx) => ctx,
-        Err(refused) => return refused,
-    };
-    match state.store.recall(&ctx).await {
-        Ok(memories) => Json(MemoryList {
-            memories: memories
-                .iter()
-                .enumerate()
-                .map(|(index, memory)| state.listed(index + 1, memory))
-                .collect(),
-        })
-        .into_response(),
-        Err(error) => unavailable(&error, "list"),
+) -> Handled {
+    let ctx = state.require_caller(&headers, request.user_id, request.tenant_id)?;
+    let held = state
+        .store
+        .recall(&ctx)
+        .await
+        .map_err(|error| store_failed(&error, "list"))?;
+    let mut memories = Vec::with_capacity(held.len());
+    for (index, memory) in held.iter().enumerate() {
+        memories.push(state.listed(index + 1, memory));
     }
+    Ok(Json(MemoryList { memories }).into_response())
 }
 
 /// Removes one memory by its number in the list, or every memory when no number is sent.
-pub async fn forget(
+async fn forget(
     State(state): State<MemoryState>,
     headers: HeaderMap,
     Json(request): Json<MemoryForgetRequest>,
-) -> Response {
-    let ctx = match state.caller(&headers, request.user_id, request.tenant_id) {
-        Ok(ctx) => ctx,
-        Err(refused) => return refused,
-    };
+) -> Handled {
+    let ctx = state.require_caller(&headers, request.user_id, request.tenant_id)?;
     let removed = match request.number {
-        None => state.store.forget_all(&ctx).await,
-        Some(number) => {
-            let held = match state.store.recall(&ctx).await {
-                Ok(held) => held,
-                Err(error) => return unavailable(&error, "forget"),
-            };
-            let Some(memory) = number.checked_sub(1).and_then(|at| held.get(at)) else {
-                return (StatusCode::NOT_FOUND, "no memory with that number").into_response();
-            };
-            state.store.forget(&ctx, memory.id).await.map(u64::from)
-        }
+        Some(number) => forget_one(&state, &ctx, number).await?,
+        None => state
+            .store
+            .forget_all(&ctx)
+            .await
+            .map_err(|error| store_failed(&error, "forget"))?,
     };
-    match removed {
-        Ok(removed) => {
-            tracing::info!(user = %ctx.user_id, removed, "memories forgotten");
-            Json(MemoryForgetResponse { removed }).into_response()
-        }
-        Err(error) => unavailable(&error, "forget"),
-    }
+    tracing::info!(user = %ctx.user_id, removed, "memories forgotten");
+    Ok(Json(MemoryForgetResponse { removed }).into_response())
+}
+
+/// Removes the memory with this number in the list. Returns how many went, 0 or 1.
+async fn forget_one(
+    state: &MemoryState,
+    ctx: &RequestContext,
+    number: usize,
+) -> Result<u64, Response> {
+    let held = state
+        .store
+        .recall(ctx)
+        .await
+        .map_err(|error| store_failed(&error, "forget"))?;
+    let memory = number
+        .checked_sub(1)
+        .and_then(|index| held.get(index))
+        .ok_or_else(|| refuse(StatusCode::NOT_FOUND, "no memory with that number"))?;
+    let was_there = state
+        .store
+        .forget(ctx, memory.id)
+        .await
+        .map_err(|error| store_failed(&error, "forget"))?;
+    Ok(u64::from(was_there))
+}
+
+/// The 503 for a memory store that failed, logged with the action it failed at.
+fn store_failed(error: &impl fmt::Display, action: &str) -> Response {
+    tracing::error!(%error, "memory {action} failed");
+    refuse(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "could not reach the memory store",
+    )
 }

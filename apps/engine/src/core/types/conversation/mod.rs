@@ -1,4 +1,4 @@
-//! Visibility, Stored, ResetRequest, ResetResponse: who reads history, what it holds, how it ends.
+//! Visibility, StoredMessage, ResetRequest, ResetResponse: who reads history, what it holds, how it ends.
 
 pub mod file;
 pub mod image;
@@ -33,7 +33,7 @@ pub struct Parent {
 
 /// A message loaded from history and its position. A summary sits at the last message it replaces.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Stored {
+pub struct StoredMessage {
     /// Position in the conversation, increasing in the order messages were written.
     pub position: i64,
     /// The message.

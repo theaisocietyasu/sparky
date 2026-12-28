@@ -1,5 +1,7 @@
 //! Tool doubles: echo, slow, ordered, and failing tools.
 
+use std::sync::Arc;
+
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -8,6 +10,7 @@ use serde_json::{Value, json};
 use crate::core::traits::tools::Tool;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::tools::{RiskClass, ToolDefinition, ToolError, ToolOutput};
+use crate::runtime::harness::tools::ToolSet;
 
 /// Returns its arguments as text.
 pub struct Echo(pub RiskClass);
@@ -128,5 +131,13 @@ fn output(content: impl Into<String>) -> ToolOutput {
         content: content.into(),
         data: None,
         sources: Vec::new(),
+    }
+}
+
+impl ToolSet {
+    /// The set with one more tool in it, so a test can build one in a single line.
+    pub fn with(mut self, tool: Arc<dyn Tool>) -> Self {
+        self.insert(tool);
+        self
     }
 }

@@ -100,9 +100,9 @@ async fn the_bot_sees_each_notification_until_it_says_sent_and_reading_marks_the
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].user_id, "111");
     assert_eq!(out[0].text, "Essay");
-    assert!(reminders.sent(&[out[0].id.clone()]).await.is_ok());
+    assert!(reminders.mark_sent(&[out[0].id.clone()]).await.is_ok());
     assert_eq!(reminders.outgoing(10).await.unwrap_or_default(), vec![]);
-    assert!(reminders.read_all("g", "111").await.is_ok());
+    assert!(reminders.mark_all_read("g", "111").await.is_ok());
     let shown = reminders
         .notifications("g", "111", 10)
         .await

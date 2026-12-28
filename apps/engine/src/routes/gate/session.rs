@@ -9,6 +9,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chacha20poly1305::aead::{Aead, AeadCore, KeyInit, OsRng};
 use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
+use chrono::Utc;
 
 use crate::core::types::http::web::Session;
 
@@ -17,8 +18,6 @@ const NONCE_BYTES: usize = 24;
 
 /// Header a browser sets to say where a request comes from.
 const SEC_FETCH_SITE: &str = "sec-fetch-site";
-
-pub use crate::core::types::conversation::WEB_CHANNEL;
 
 /// What a route needs to read a web session.
 #[derive(Clone)]
@@ -68,15 +67,10 @@ impl WebAuth {
     // header, so we only accept our own site.
     /// True when the request comes from the site: its Origin is the site, or, with no Origin, the browser marks it same-origin behind the site proxy.
     pub fn is_from_site(&self, headers: &HeaderMap) -> bool {
-        match headers
-            .get(header::ORIGIN)
-            .and_then(|value| value.to_str().ok())
-        {
+        let read = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
+        match read(header::ORIGIN.as_str()) {
             Some(origin) => origin.trim_end_matches('/') == self.site,
-            None => headers
-                .get(SEC_FETCH_SITE)
-                .and_then(|value| value.to_str().ok())
-                .is_some_and(|value| value == "same-origin"),
+            None => read(SEC_FETCH_SITE) == Some("same-origin"),
         }
     }
 
@@ -85,13 +79,13 @@ impl WebAuth {
         if !self.is_from_site(headers) {
             return None;
         }
-        let value = cookie(headers, &self.cookie_name)?;
-        self.open(&value, chrono::Utc::now().timestamp())
+        let value = read_cookie(headers, &self.cookie_name)?;
+        self.open(&value, Utc::now().timestamp())
     }
 }
 
 /// The value of the cookie named name in the request, if sent.
-pub fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+pub fn read_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     headers
         .get_all(header::COOKIE)
         .iter()
@@ -102,7 +96,7 @@ pub fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
         .map(|(_, value)| value.to_owned())
 }
 
-/// A Set-Cookie value: HttpOnly and Secure, sent on cross-site requests, for max_age seconds.
-pub fn set_cookie(name: &str, value: &str, path: &str, max_age: i64) -> String {
-    format!("{name}={value}; Path={path}; Max-Age={max_age}; HttpOnly; Secure; SameSite=None")
+/// The Set-Cookie value for one cookie: HttpOnly and Secure, sent on cross-site requests, for max_age_secs.
+pub fn cookie_header(name: &str, value: &str, path: &str, max_age_secs: i64) -> String {
+    format!("{name}={value}; Path={path}; Max-Age={max_age_secs}; HttpOnly; Secure; SameSite=None")
 }

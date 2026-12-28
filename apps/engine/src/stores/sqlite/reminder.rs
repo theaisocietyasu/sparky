@@ -233,7 +233,7 @@ impl ReminderStore for SqliteReminders {
             .collect()
     }
 
-    async fn read_all(&self, tenant: &str, user: &str) -> Result<(), StoreError> {
+    async fn mark_all_read(&self, tenant: &str, user: &str) -> Result<(), StoreError> {
         sqlx::query(
             "UPDATE notifications SET read_at = ? \
              WHERE tenant_id = ? AND user_id = ? AND read_at IS NULL",
@@ -270,7 +270,7 @@ impl ReminderStore for SqliteReminders {
             .collect()
     }
 
-    async fn sent(&self, ids: &[String]) -> Result<(), StoreError> {
+    async fn mark_sent(&self, ids: &[String]) -> Result<(), StoreError> {
         let at = stamp(Utc::now());
         for id in ids {
             sqlx::query("UPDATE notifications SET sent_at = ? WHERE id = ? AND sent_at IS NULL")

@@ -11,12 +11,12 @@ pub(crate) mod web;
 
 #[test]
 fn a_secret_matches_only_when_every_byte_does() {
-    use crate::routes::auth::same_secret;
+    use crate::routes::gate::is_same_secret;
 
-    assert!(same_secret(b"change-me", b"change-me"));
-    assert!(!same_secret(b"change-mf", b"change-me"));
-    assert!(!same_secret(b"change", b"change-me"));
-    assert!(!same_secret(b"", b"change-me"));
+    assert!(is_same_secret(b"change-me", b"change-me"));
+    assert!(!is_same_secret(b"change-mf", b"change-me"));
+    assert!(!is_same_secret(b"change", b"change-me"));
+    assert!(!is_same_secret(b"", b"change-me"));
 }
 
 #[test]

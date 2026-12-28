@@ -7,7 +7,7 @@ use crate::core::tests::support::{Row, Scripted, history_of, push_row, text};
 use crate::core::traits::conversation::ConversationStore;
 use crate::core::traits::conversation::compaction::Compactor;
 use crate::core::types::agent::context::RequestContext;
-use crate::core::types::conversation::Stored;
+use crate::core::types::conversation::StoredMessage;
 use crate::core::types::conversation::message::{Message, Role, ToolCall};
 use crate::core::types::model::ModelError;
 use crate::core::types::store::StoreError;
@@ -124,7 +124,11 @@ impl ConversationStore for Loaded {
         Ok(0)
     }
 
-    async fn load(&self, _ctx: &RequestContext, limit: usize) -> Result<Vec<Stored>, StoreError> {
+    async fn load(
+        &self,
+        _ctx: &RequestContext,
+        limit: usize,
+    ) -> Result<Vec<StoredMessage>, StoreError> {
         Ok(self
             .rows
             .lock()

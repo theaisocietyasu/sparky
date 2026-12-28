@@ -24,9 +24,8 @@ impl ToolSet {
     }
 
     /// Adds a tool, replacing any with the same name.
-    pub fn with(mut self, tool: Arc<dyn Tool>) -> Self {
+    pub fn insert(&mut self, tool: Arc<dyn Tool>) {
         self.tools.insert(tool.definition().name, tool);
-        self
     }
 
     /// Looks a tool up by name. A tool an operator switched off is not found.

@@ -3,10 +3,9 @@
 use std::sync::Arc;
 
 use axum::http::StatusCode;
-use axum::response::IntoResponse;
 use axum::routing::get;
 
-use crate::core::tests::support::Fixed;
+use crate::core::tests::support::{Fixed, read_body};
 use crate::core::traits::health::Probe;
 use crate::routes::health::{HealthState, ready};
 
@@ -45,12 +44,7 @@ async fn report_with(probes: Vec<Arc<dyn Probe>>, key: &str) -> (StatusCode, ser
         model_base_url: model().await,
         model_api_key: secrecy::SecretString::from(key),
     };
-    let response = ready(axum::extract::State(state)).await.into_response();
-    let status = response.status();
-    let Ok(body) = axum::body::to_bytes(response.into_body(), 1 << 16).await else {
-        unreachable!("the body reads")
-    };
-    (status, serde_json::from_slice(&body).unwrap_or_default())
+    read_body(ready(axum::extract::State(state)).await).await
 }
 
 #[tokio::test]

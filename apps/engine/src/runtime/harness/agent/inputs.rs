@@ -5,7 +5,7 @@ use super::run::Inputs;
 use crate::core::types::agent::AgentError;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::conversation::message::{Message, Role};
-use crate::core::types::conversation::{Stored, Visibility};
+use crate::core::types::conversation::{StoredMessage, Visibility};
 use crate::core::types::memory::Memory;
 use crate::core::types::trace::TraceEvent;
 
@@ -85,7 +85,7 @@ impl Agent {
     async fn summarize_overflow(
         &self,
         ctx: &RequestContext,
-        turns: &[Stored],
+        turns: &[StoredMessage],
     ) -> Option<(Message, usize)> {
         let compactor = self.deps.compactor.as_ref()?;
         let chars_per_token = self.config.budget.chars_per_token;
@@ -119,12 +119,12 @@ impl Agent {
 }
 
 /// The messages of stored turns, in order.
-fn messages(turns: impl IntoIterator<Item = Stored>) -> impl Iterator<Item = Message> {
+fn messages(turns: impl IntoIterator<Item = StoredMessage>) -> impl Iterator<Item = Message> {
     turns.into_iter().map(|stored| stored.message)
 }
 
 /// Estimated tokens of every turn together.
-fn total_tokens(turns: &[Stored], chars_per_token: usize) -> usize {
+fn total_tokens(turns: &[StoredMessage], chars_per_token: usize) -> usize {
     turns
         .iter()
         .map(|stored| stored.message.estimated_tokens(chars_per_token))
@@ -135,7 +135,7 @@ fn total_tokens(turns: &[Stored], chars_per_token: usize) -> usize {
 // to the next user message, because history that opens with an answer to a question nobody can
 // see is confusing.
 /// Where the kept turns start: the newest turns within keep tokens, moved up to a user turn.
-fn tail_start(turns: &[Stored], keep: usize, chars_per_token: usize) -> usize {
+fn tail_start(turns: &[StoredMessage], keep: usize, chars_per_token: usize) -> usize {
     let mut spent = 0;
     let mut start = turns.len();
     for (index, stored) in turns.iter().enumerate().rev() {

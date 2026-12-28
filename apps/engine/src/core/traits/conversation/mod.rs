@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::conversation::message::Message;
-use crate::core::types::conversation::{ChatHit, ConversationSummary, Parent, Stored};
+use crate::core::types::conversation::{ChatHit, ConversationSummary, Parent, StoredMessage};
 use crate::core::types::store::StoreError;
 
 /// Durable conversation history, scoped by tenant, user, and conversation.
@@ -18,7 +18,11 @@ pub trait ConversationStore: Send + Sync {
     /// Whether the conversation exists and belongs to the user of this request.
     async fn owns(&self, ctx: &RequestContext) -> Result<bool, StoreError>;
     /// Loads history oldest first: the newest summary, then up to limit messages after it.
-    async fn load(&self, ctx: &RequestContext, limit: usize) -> Result<Vec<Stored>, StoreError>;
+    async fn load(
+        &self,
+        ctx: &RequestContext,
+        limit: usize,
+    ) -> Result<Vec<StoredMessage>, StoreError>;
     /// Appends turns in order.
     async fn append(&self, ctx: &RequestContext, turns: &[Message]) -> Result<(), StoreError>;
     /// Stores a summary that stands in for every message up to and including position covers.

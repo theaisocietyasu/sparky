@@ -30,9 +30,9 @@ pub trait ReminderStore: Send + Sync {
         limit: usize,
     ) -> Result<Vec<Notification>, StoreError>;
     /// Marks every notification of the user read.
-    async fn read_all(&self, tenant: &str, user: &str) -> Result<(), StoreError>;
+    async fn mark_all_read(&self, tenant: &str, user: &str) -> Result<(), StoreError>;
     /// Notifications not yet sent as a direct message, oldest first.
     async fn outgoing(&self, limit: usize) -> Result<Vec<Outgoing>, StoreError>;
     /// Marks notifications sent.
-    async fn sent(&self, ids: &[String]) -> Result<(), StoreError>;
+    async fn mark_sent(&self, ids: &[String]) -> Result<(), StoreError>;
 }

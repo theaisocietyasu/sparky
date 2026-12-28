@@ -3,24 +3,23 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::Router;
+use axum::http::{Method, StatusCode};
 use chrono::{Offset, Utc};
 use secrecy::SecretString;
 use serde_json::{Value, json};
-use tower::ServiceExt as _;
 
-use crate::core::tests::support::arizona;
+use crate::core::tests::support::{arizona, bearer, send};
 use crate::core::traits::memory::MemoryStore;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::memory::{MemoryKind, NewMemory};
-use crate::routes::memories::MemoryState;
-use crate::routes::rate_limit::RateLimiter;
+use crate::routes::gate::{Gate, RateLimiter};
+use crate::routes::memories::{self, MemoryState};
 use crate::stores::sqlite::{MemoryLimits, Seal, SqliteStore, StoreOptions};
 
 const TOKEN: &str = "change-me";
 
-async fn memories() -> Arc<dyn MemoryStore> {
+async fn filled_store() -> Arc<dyn MemoryStore> {
     let options = StoreOptions {
         path: "sqlite::memory:".into(),
         max_connections: 1,
@@ -48,49 +47,22 @@ async fn memories() -> Arc<dyn MemoryStore> {
     memory
 }
 
-fn router(store: Arc<dyn MemoryStore>, per_min: u32) -> axum::Router {
-    axum::Router::new()
-        .route(
-            "/memories/list",
-            axum::routing::post(crate::routes::memories::list),
-        )
-        .route(
-            "/memories/forget",
-            axum::routing::post(crate::routes::memories::forget),
-        )
-        .with_state(MemoryState {
-            store,
-            request_budget: Duration::from_secs(5),
-            offset: arizona(),
-            rate_limit: RateLimiter::new(per_min),
-            default_tenant: "guild".into(),
+fn router(store: Arc<dyn MemoryStore>, per_min: u32) -> Router {
+    memories::routes(MemoryState {
+        gate: Gate {
             service_token: SecretString::from(TOKEN),
             web: None,
-        })
+        },
+        rate_limit: RateLimiter::new(per_min),
+        store,
+        request_budget: Duration::from_secs(5),
+        offset: arizona(),
+        default_tenant: "guild".into(),
+    })
 }
 
-async fn post(router: &axum::Router, path: &str, token: &str, body: Value) -> (StatusCode, Value) {
-    let request = Request::builder()
-        .method("POST")
-        .uri(path)
-        .header("authorization", format!("Bearer {token}"))
-        .header("content-type", "application/json")
-        .body(Body::from(body.to_string()));
-    let Ok(request) = request else {
-        unreachable!("the request builds")
-    };
-    let response = match router.clone().oneshot(request).await {
-        Ok(response) => response,
-        Err(error) => match error {},
-    };
-    let status = response.status();
-    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
-        .await
-        .unwrap_or_default();
-    (
-        status,
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-    )
+async fn post(router: &Router, path: &str, token: &str, body: Value) -> (StatusCode, Value) {
+    send(router.clone(), Method::POST, path, bearer(token), body).await
 }
 
 fn texts(list: &Value) -> Vec<String> {
@@ -103,7 +75,7 @@ fn texts(list: &Value) -> Vec<String> {
 
 #[tokio::test]
 async fn list_numbers_the_callers_memories_newest_first() {
-    let router = router(memories().await, 60);
+    let router = router(filled_store().await, 60);
     let (status, list) = post(&router, "/memories/list", TOKEN, json!({"user_id": "111"})).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(texts(&list), ["second", "first"]);
@@ -114,7 +86,7 @@ async fn list_numbers_the_callers_memories_newest_first() {
 
 #[tokio::test]
 async fn forget_by_number_then_all_touches_only_the_caller() {
-    let store = memories().await;
+    let store = filled_store().await;
     let router = router(store, 60);
     let body = json!({"user_id": "111", "number": 1});
     let (status, done) = post(&router, "/memories/forget", TOKEN, body).await;
@@ -141,7 +113,7 @@ async fn forget_by_number_then_all_touches_only_the_caller() {
 
 #[tokio::test]
 async fn a_wrong_token_is_refused_and_the_rate_limit_applies() {
-    let router = router(memories().await, 1);
+    let router = router(filled_store().await, 1);
     let (status, _) = post(
         &router,
         "/memories/list",

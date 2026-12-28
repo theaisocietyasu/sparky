@@ -2,7 +2,7 @@
 
 #[test]
 fn the_rate_limiter_counts_per_user_and_is_off_at_zero() {
-    use crate::routes::rate_limit::RateLimiter;
+    use crate::routes::gate::RateLimiter;
 
     let limiter = RateLimiter::new(2);
     assert!(limiter.allow("a"));

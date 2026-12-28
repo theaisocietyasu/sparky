@@ -69,7 +69,7 @@ async fn registered_with(
     )
     .await;
     match built {
-        Ok((tools, _, _)) => tools.definitions(),
+        Ok(registry) => registry.tools.definitions(),
         Err(error) => unreachable!("the tools build: {error}"),
     }
 }

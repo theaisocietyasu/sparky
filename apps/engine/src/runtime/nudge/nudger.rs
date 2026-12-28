@@ -136,7 +136,7 @@ impl Nudger {
         let mut count = 0;
         for action in rules::all(facts, &self.settings.rules) {
             match action {
-                Action::Mark(kind, keys) => self.mark(who, kind, &keys).await?,
+                Action::Mark(kind, keys) => self.mark_sent(who, kind, &keys).await?,
                 Action::Send(nudge) => {
                     if count < room && prefs.allows(nudge.kind) {
                         self.send(who, &nudge).await?;
@@ -157,14 +157,14 @@ impl Nudger {
     }
 
     /// Keeps keys as sent without saying anything.
-    pub(super) async fn mark(
+    pub(super) async fn mark_sent(
         &self,
         who: &Person,
         kind: NudgeKind,
         keys: &[String],
     ) -> Result<(), String> {
         self.store
-            .mark(who, kind, keys)
+            .mark_sent(who, kind, keys)
             .await
             .map_err(failed("marking nudges as sent"))
     }

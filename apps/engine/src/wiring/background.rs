@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
-use super::Stores;
+use super::store::Stores;
 use crate::core::config::{Config, Nudges};
 use crate::core::traits::nudge::Background;
 use crate::core::traits::tools::upcoming::UpcomingSource;
@@ -37,7 +37,7 @@ impl Background for AgentBackground {
 }
 
 /// Quiet time and kinds for a student who set nothing.
-pub(super) fn defaults(config: &Config) -> NudgePrefs {
+pub(super) fn nudge_defaults(config: &Config) -> NudgePrefs {
     NudgePrefs {
         quiet_start: config.nudges.quiet_start,
         quiet_end: config.nudges.quiet_end,
@@ -82,7 +82,7 @@ fn settings(config: &Config) -> Settings {
         rules: rules(nudges),
         active_days: i64::from(nudges.active_days),
         daily_cap: nudges.daily_cap,
-        defaults: defaults(config),
+        defaults: nudge_defaults(config),
         offset: config.prompt.offset(),
         event_hour: nudges.event_hour,
         study_hour: nudges.study_hour,

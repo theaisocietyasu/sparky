@@ -21,7 +21,12 @@ pub trait NudgeStore: Send + Sync {
     /// The keys among keys that were already sent to the student.
     async fn sent_keys(&self, who: &Person, keys: &[String]) -> Result<Vec<String>, StoreError>;
     /// Marks keys sent without sending anything, so later changes stand out.
-    async fn mark(&self, who: &Person, kind: NudgeKind, keys: &[String]) -> Result<(), StoreError>;
+    async fn mark_sent(
+        &self,
+        who: &Person,
+        kind: NudgeKind,
+        keys: &[String],
+    ) -> Result<(), StoreError>;
     /// How many nudges the student was sent since.
     async fn count_since(&self, who: &Person, since: DateTime<Utc>) -> Result<usize, StoreError>;
     /// The text of the latest nudges of a kind, newest first.

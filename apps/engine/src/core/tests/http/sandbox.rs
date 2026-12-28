@@ -1,34 +1,26 @@
 //! The sandbox routes: who may read them, and what a kill accepts.
 
+use std::sync::Arc;
+
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use secrecy::SecretString;
 use tower::ServiceExt as _;
 
-use crate::routes::sandbox::SandboxState;
+use crate::routes::gate::Gate;
+use crate::routes::sandbox::{self, SandboxState};
+use crate::runtime::tools::sandbox::ContainerSandbox;
 
 const TOKEN: &str = "change-me";
 
 fn router() -> axum::Router {
-    axum::Router::new()
-        .route(
-            "/sandbox",
-            axum::routing::get(crate::routes::sandbox::report),
-        )
-        .route(
-            "/sandbox/enabled",
-            axum::routing::post(crate::routes::sandbox::switch),
-        )
-        .route(
-            "/sandbox/{name}",
-            axum::routing::delete(crate::routes::sandbox::kill),
-        )
-        .with_state(SandboxState {
-            sandbox: Some(std::sync::Arc::new(
-                crate::runtime::tools::sandbox::ContainerSandbox::default(),
-            )),
+    sandbox::routes(SandboxState {
+        gate: Gate {
             service_token: SecretString::from(TOKEN),
-        })
+            web: None,
+        },
+        sandbox: Some(Arc::new(ContainerSandbox::default())),
+    })
 }
 
 async fn status(request: Request<Body>) -> StatusCode {

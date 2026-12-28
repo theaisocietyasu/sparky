@@ -8,19 +8,22 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::Response;
+use axum::response::IntoResponse;
 use secrecy::SecretString;
 use serde_json::{Value, json};
 
-use crate::core::tests::support::{Held, Rooms, Scripted, agent_with_store, ctx, text};
+use crate::core::tests::support::{
+    Held, Rooms, Scripted, agent_with_store, bearer, ctx, read_body, text,
+};
 use crate::core::traits::conversation::ConversationStore;
 use crate::core::types::agent::AgentConfig;
 use crate::core::types::conversation::{ResetRequest, Visibility};
 use crate::core::types::http::chat::{ChatRequest, ConfirmRequest};
 use crate::core::types::store::StoreError;
-use crate::routes::chat::{ChatState, chat, confirm};
+use crate::routes::chat::{AttachmentRules, ChatState, WebLists, chat, confirm};
 use crate::routes::conversation::reset;
-use crate::routes::rate_limit::RateLimiter;
+use crate::routes::gate::{Gate, RateLimiter, WebAuth};
+use crate::routes::home::HomeRules;
 use crate::runtime::harness::tools::ToolSet;
 
 fn state(rooms: Arc<Rooms>) -> ChatState {
@@ -28,12 +31,14 @@ fn state(rooms: Arc<Rooms>) -> ChatState {
 }
 
 /// The chat state with the web sign-in on when web is set.
-pub(crate) fn state_with_web(
-    rooms: Arc<Rooms>,
-    web: Option<crate::routes::session::WebAuth>,
-) -> ChatState {
+pub(crate) fn state_with_web(rooms: Arc<Rooms>, web: Option<WebAuth>) -> ChatState {
     let replies = (0..16).map(|_| Ok(text("ok"))).collect();
     ChatState {
+        gate: Gate {
+            service_token: SecretString::from("t"),
+            web,
+        },
+        rate_limit: RateLimiter::new(0),
         agent: agent_with_store(
             Scripted::new(replies),
             ToolSet::new(),
@@ -44,43 +49,26 @@ pub(crate) fn state_with_web(
         confirmations: Some(Arc::new(Held::default())),
         request_budget: Duration::from_secs(5),
         default_tenant: "g".into(),
-        max_images: 4,
-        max_files: 4,
-        max_file_bytes: 2_000_000,
         turns: Arc::new(tokio::sync::Semaphore::new(4)),
         turn_wait: Duration::from_millis(50),
-        attachments_only_input: "what is this".into(),
-        service_token: SecretString::from("t"),
-        rate_limit: RateLimiter::new(0),
-        web,
-        web_lists: crate::routes::chat::WebLists {
+        attachments: AttachmentRules {
+            max_images: 4,
+            max_files: 4,
+            max_file_bytes: 2_000_000,
+            question_without_text: "what is this".into(),
+        },
+        web_lists: WebLists {
             conversations: 50,
             turns: 200,
             title_chars: 20,
         },
-        home: crate::routes::home::HomeRules::default(),
+        home: HomeRules::default(),
         canvas: None,
     }
 }
 
 fn headers() -> HeaderMap {
-    let mut headers = HeaderMap::new();
-    let Ok(value) = "Bearer t".parse() else {
-        unreachable!("a header value")
-    };
-    headers.insert("authorization", value);
-    headers
-}
-
-async fn read_body(response: Response) -> (StatusCode, Value) {
-    let status = response.status();
-    let Ok(bytes) = axum::body::to_bytes(response.into_body(), usize::MAX).await else {
-        unreachable!("a readable body")
-    };
-    (
-        status,
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-    )
+    bearer("t")
 }
 
 async fn send(state: &ChatState, body: Value) -> (StatusCode, Value) {
@@ -248,9 +236,13 @@ async fn a_reset_without_a_channel_or_token_is_refused() {
         tenant: None,
         channel: " ".into(),
     };
-    let response = reset(State(state.clone()), headers(), Json(request())).await;
+    let response = reset(State(state.clone()), headers(), Json(request()))
+        .await
+        .into_response();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    let response = reset(State(state), HeaderMap::new(), Json(request())).await;
+    let response = reset(State(state), HeaderMap::new(), Json(request()))
+        .await
+        .into_response();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }
 
@@ -273,7 +265,8 @@ async fn confirming_in_another_users_conversation_reads_as_missing() {
             visibility: Visibility::Public,
         }),
     )
-    .await;
+    .await
+    .into_response();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
@@ -375,10 +368,13 @@ async fn confirming_at_another_visibility_reads_as_missing() {
         headers(),
         Json(answer(Visibility::Public)),
     )
-    .await;
+    .await
+    .into_response();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     // Owned at the right visibility, the unknown token is what refuses it.
-    let response = confirm(State(state), headers(), Json(answer(Visibility::Private))).await;
+    let response = confirm(State(state), headers(), Json(answer(Visibility::Private)))
+        .await
+        .into_response();
     assert_eq!(response.status(), StatusCode::CONFLICT);
 }
 
@@ -393,9 +389,13 @@ async fn resetting_past_the_rate_limit_is_refused() {
         tenant: None,
         channel: "c1".into(),
     };
-    let first = reset(State(state.clone()), headers(), Json(request())).await;
+    let first = reset(State(state.clone()), headers(), Json(request()))
+        .await
+        .into_response();
     assert_eq!(first.status(), StatusCode::OK);
-    let second = reset(State(state), headers(), Json(request())).await;
+    let second = reset(State(state), headers(), Json(request()))
+        .await
+        .into_response();
     assert_eq!(second.status(), StatusCode::TOO_MANY_REQUESTS);
 }
 
@@ -470,7 +470,8 @@ async fn a_signed_in_browser_turn_runs_as_the_cookie_user_in_the_web_channel() {
         browser("https://evil.example.com", &sealed),
         Json(request()),
     )
-    .await;
+    .await
+    .into_response();
     assert_eq!(forged.status(), StatusCode::UNAUTHORIZED);
 
     let ended = |user: &str, channel: &str| ResetRequest {
@@ -574,12 +575,16 @@ async fn a_signed_in_student_lists_reads_and_deletes_only_their_web_chats() {
         )
         .await,
     ] {
-        assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+        assert_eq!(refused.into_response().status(), StatusCode::NOT_FOUND);
     }
-    let anonymous = list(State(state.clone()), HeaderMap::new()).await;
+    let anonymous = list(State(state.clone()), HeaderMap::new())
+        .await
+        .into_response();
     assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
 
-    let gone = delete(State(state.clone()), browser(SITE, &sealed), Path(id)).await;
+    let gone = delete(State(state.clone()), browser(SITE, &sealed), Path(id))
+        .await
+        .into_response();
     assert_eq!(gone.status(), StatusCode::OK);
     let (_, empty) = read_body(list(State(state), browser(SITE, &sealed)).await).await;
     assert_eq!(empty, json!([]));
@@ -637,14 +642,13 @@ async fn a_signed_in_student_has_one_home_that_holds_what_sparky_sent() {
     assert_eq!(turns[0]["notice"]["kind"], json!("brief"));
     let (_, listed) = read_body(list(State(state.clone()), browser(SITE, &sealed)).await).await;
     assert_eq!(listed, json!([]));
-    let anonymous = home(State(state), HeaderMap::new()).await;
+    let anonymous = home(State(state), HeaderMap::new()).await.into_response();
     assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
 }
 
 /// A signed-in web state over one in-memory store, with home welcome and router as given.
 async fn home_state(router: Option<&str>) -> (ChatState, String) {
     use crate::core::tests::http::web::{auth, session};
-    use crate::routes::home::HomeRules;
     use crate::runtime::harness::agent::task::{Task, TaskConfig};
     use crate::stores::sqlite::{SqliteStore, StoreOptions};
 

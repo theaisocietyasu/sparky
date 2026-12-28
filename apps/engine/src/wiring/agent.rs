@@ -1,4 +1,4 @@
-//! The agent and its helpers: loop limits, task models, compaction, guardrail, traces.
+//! The agent and its helpers: the model, loop limits, compaction, guardrail, the small tasks.
 
 // one model, many small jobs. the agent, the summarizer, the fact check and the home router are
 // all the same model with a different instruction and a different token limit.
@@ -6,21 +6,80 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::store::Stores;
+use super::tools::Registry;
 use crate::core::config::Config;
 use crate::core::traits::conversation::compaction::Compactor;
 use crate::core::traits::model::ModelProvider;
 use crate::core::traits::safety::guardrail::Guardrail;
+use crate::core::traits::tools::sandbox::Sandbox;
 use crate::core::traits::trace::TraceSink;
 use crate::core::types::agent::AgentConfig;
 use crate::routes::home::HomeRules;
 use crate::runtime::harness::agent::ground::Grounding;
 use crate::runtime::harness::agent::task::{Task, TaskConfig};
+use crate::runtime::harness::agent::{Agent, AgentDeps, PromptText};
 use crate::runtime::harness::compact::{self, ChatCompactor};
 use crate::runtime::harness::safety::guardrail::{RuleGuardrail, Rules};
-use crate::runtime::harness::trace::{JsonlSink, NullSink};
+use crate::runtime::harness::safety::policy::RiskPolicy;
+use crate::runtime::model::limit::Limited;
+use crate::runtime::model::rig_openai::{self, RigChat};
+use crate::runtime::tools::files::HttpFiles;
+
+/// The chat model, behind the queue that matches the slots its server has.
+pub(super) fn chat_model(config: &Config) -> anyhow::Result<Arc<dyn ModelProvider>> {
+    let client = rig_openai::client(&config.model.base_url, &config.model.api_key)
+        .map_err(|error| anyhow::anyhow!("model client: {error}"))?;
+    let params = config.model.additional_params()?;
+    let chat = Arc::new(RigChat::new(client, &config.model.name, params));
+    if config.agent.model_slots == 0 {
+        return Ok(chat);
+    }
+    let max_wait = Duration::from_secs(config.agent.model_queue_wait_secs);
+    Ok(Arc::new(Limited::new(
+        chat,
+        config.agent.model_slots,
+        max_wait,
+    )))
+}
+
+/// The agent over everything built before it.
+pub(super) fn build_agent(
+    config: &Config,
+    system_prompt: String,
+    model: Arc<dyn ModelProvider>,
+    trace: Arc<dyn TraceSink>,
+    stores: &Stores,
+    sandbox: Option<Arc<dyn Sandbox>>,
+    registry: Registry,
+) -> anyhow::Result<Agent> {
+    let files = HttpFiles::new(config.agent.file_hosts.clone(), config.agent.max_file_bytes)
+        .map_err(|error| anyhow::anyhow!("attachments: {error}"))?;
+    let grounding = grounding(config, &model);
+    let deps = AgentDeps {
+        compactor: compactor(config, &model),
+        guardrail: guardrail(config, &registry),
+        model,
+        tools: registry.tools,
+        policy: Arc::new(RiskPolicy::from(&config.policy)),
+        trace,
+        conversations: Some(Arc::clone(&stores.conversations)),
+        memory: Some(Arc::clone(&stores.memory)),
+        confirmations: Some(Arc::clone(&stores.confirmations)),
+        sandbox,
+        files: Some(Arc::new(files)),
+    };
+    let mut agent = Agent::new(deps, agent_config(config), system_prompt)
+        .with_prompt_text(PromptText::from(&config.prompt))
+        .with_mcp_names(registry.remote_names);
+    if let Some(grounding) = grounding {
+        agent = agent.with_grounding(grounding);
+    }
+    Ok(agent)
+}
 
 /// The loop limits and budgets, gathered from the sections that own them.
-pub(super) fn agent_config(config: &Config) -> AgentConfig {
+fn agent_config(config: &Config) -> AgentConfig {
     AgentConfig {
         provider_name: config.telemetry.provider_name.as_str().into(),
         model_name: config.model.name.as_str().into(),
@@ -54,7 +113,7 @@ pub(super) fn agent_config(config: &Config) -> AgentConfig {
 }
 
 /// A task config carrying the span settings, with the call settings at their defaults.
-pub(super) fn task_config(config: &Config) -> TaskConfig {
+fn task_config(config: &Config) -> TaskConfig {
     TaskConfig {
         provider_name: config.telemetry.provider_name.as_str().into(),
         model_name: config.model.name.as_str().into(),
@@ -64,10 +123,7 @@ pub(super) fn task_config(config: &Config) -> TaskConfig {
 }
 
 /// The chat agent, when compaction is on. Shares the model the loop calls.
-pub(super) fn compactor(
-    config: &Config,
-    model: &Arc<dyn ModelProvider>,
-) -> Option<Arc<dyn Compactor>> {
+fn compactor(config: &Config, model: &Arc<dyn ModelProvider>) -> Option<Arc<dyn Compactor>> {
     if !config.compaction.enabled {
         return None;
     }
@@ -93,58 +149,37 @@ pub(super) fn compactor(
 }
 
 /// The check on answers written without tools, when it is enabled. Shares the model the loop calls.
-pub(super) fn grounding(config: &Config, model: &Arc<dyn ModelProvider>) -> Option<Grounding> {
-    let set = &config.grounding;
-    set.enabled.then(|| {
-        let task = Task::new(
-            Arc::clone(model),
-            "grounding",
-            set.prompt.trim(),
-            TaskConfig {
-                max_tokens: set.max_tokens,
-                temperature: 0.0,
-                timeout: Duration::from_secs(set.timeout_secs),
-                ..task_config(config)
-            },
-        );
-        Grounding::new(task, set.retry_line.trim())
-    })
+fn grounding(config: &Config, model: &Arc<dyn ModelProvider>) -> Option<Grounding> {
+    let settings = &config.grounding;
+    if !settings.enabled {
+        return None;
+    }
+    let task = Task::new(
+        Arc::clone(model),
+        "grounding",
+        settings.prompt.trim(),
+        TaskConfig {
+            max_tokens: settings.max_tokens,
+            temperature: 0.0,
+            timeout: Duration::from_secs(settings.timeout_secs),
+            ..task_config(config)
+        },
+    );
+    Some(Grounding::new(task, settings.retry_line.trim()))
 }
 
 /// The response gate, when it is enabled. The registered tool names are protected from answers.
-pub(super) fn guardrail(config: &Config, tool_names: &[String]) -> Option<Arc<dyn Guardrail>> {
-    config.guardrail.enabled.then(|| {
-        let mut rules = Rules::from(&config.guardrail);
-        rules.protect_tools(tool_names);
-        Arc::new(RuleGuardrail::new(rules)) as Arc<dyn Guardrail>
-    })
-}
-
-/// Where traces are recorded, or a sink dropping them if off; old traces are pruned here once.
-pub(super) fn trace_sink(config: &Config) -> anyhow::Result<Arc<dyn TraceSink>> {
-    if !config.trace.enabled {
-        tracing::info!("jsonl traces are off");
-        return Ok(Arc::new(NullSink));
+fn guardrail(config: &Config, registry: &Registry) -> Option<Arc<dyn Guardrail>> {
+    if !config.guardrail.enabled {
+        return None;
     }
-    let sink = JsonlSink::new(&config.trace.dir, config.trace.max_file_bytes)?;
-    if config.trace.retention_hours > 0 {
-        let older_than = Duration::from_secs(config.trace.retention_hours * 3_600);
-        let pruner = JsonlSink::new(&config.trace.dir, config.trace.max_file_bytes)?;
-        let dir = config.trace.dir.clone();
-        tokio::spawn(async move {
-            loop {
-                match pruner.prune(older_than) {
-                    Ok(removed) if removed > 0 => {
-                        tracing::info!(removed, dir = %dir, "pruned old traces");
-                    }
-                    Ok(_) => {}
-                    Err(error) => tracing::warn!(%error, dir = %dir, "trace prune failed"),
-                }
-                tokio::time::sleep(Duration::from_hours(1)).await;
-            }
-        });
+    let mut tool_names = Vec::new();
+    for definition in registry.tools.definitions() {
+        tool_names.push(definition.name);
     }
-    Ok(Arc::new(sink))
+    let mut rules = Rules::from(&config.guardrail);
+    rules.protect_tools(&tool_names);
+    Some(Arc::new(RuleGuardrail::new(rules)))
 }
 
 /// The home chat rules: the welcome, and the choice that moves a new topic into a thread.

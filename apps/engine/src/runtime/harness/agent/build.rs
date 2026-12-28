@@ -125,7 +125,7 @@ impl Agent {
                 RiskClass::ReadPublic | RiskClass::ReadAuthenticated
             );
             if only_reads && self.deps.tools.is_on(&definition.name) {
-                read_only = read_only.with(Arc::clone(tool));
+                read_only.insert(Arc::clone(tool));
             }
         }
         read_only

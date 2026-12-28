@@ -3,13 +3,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use secrecy::{ExposeSecret, SecretString};
 use tower::ServiceExt as _;
 
 use crate::core::traits::tools::canvas::CanvasFeeds;
-use crate::routes::canvas::CanvasState;
+use crate::routes::canvas::{self, CanvasState};
+use crate::routes::gate::{Gate, WebAuth};
 use crate::stores::sqlite::{Seal, SqliteStore, StoreOptions};
 
 const TOKEN: &str = "change-me";
@@ -27,25 +29,23 @@ async fn feeds() -> Arc<dyn CanvasFeeds> {
     }
 }
 
-fn router(feeds: Option<Arc<dyn CanvasFeeds>>) -> axum::Router {
-    axum::Router::new()
-        .route(
-            "/canvas/feed",
-            axum::routing::post(crate::routes::canvas::save),
-        )
-        .route(
-            "/canvas/feed/remove",
-            axum::routing::post(crate::routes::canvas::remove),
-        )
-        .with_state(CanvasState {
-            feeds,
-            hosts: vec!["canvas.asu.edu".into()],
-            service_token: SecretString::from(TOKEN),
-            web: None,
-        })
+fn router(feeds: Option<Arc<dyn CanvasFeeds>>) -> Router {
+    router_with(feeds, None)
 }
 
-async fn post(router: axum::Router, path: &str, token: &str, body: &str) -> (StatusCode, String) {
+/// The routes with the web sign-in on when web is set.
+fn router_with(feeds: Option<Arc<dyn CanvasFeeds>>, web: Option<WebAuth>) -> Router {
+    canvas::routes(CanvasState {
+        gate: Gate {
+            service_token: SecretString::from(TOKEN),
+            web,
+        },
+        feeds,
+        hosts: vec!["canvas.asu.edu".into()],
+    })
+}
+
+async fn post(router: Router, path: &str, token: &str, body: &str) -> (StatusCode, String) {
     let request = Request::builder()
         .method("POST")
         .uri(path)
@@ -128,17 +128,7 @@ async fn a_web_session_saves_and_reads_only_its_own_link() {
     let Some(sealed) = web.seal(&session("222", &[], 3600)) else {
         unreachable!("the session seals")
     };
-    let app = axum::Router::new()
-        .route(
-            "/canvas/feed",
-            axum::routing::post(crate::routes::canvas::save).get(crate::routes::canvas::status),
-        )
-        .with_state(CanvasState {
-            feeds: Some(Arc::clone(&store)),
-            hosts: vec!["canvas.asu.edu".into()],
-            service_token: SecretString::from(TOKEN),
-            web: Some(web),
-        });
+    let app = router_with(Some(Arc::clone(&store)), Some(web));
     let send = |method: &str, body: String| {
         let mut request = Request::builder().method(method).uri("/canvas/feed");
         for (name, value) in &browser(SITE, &sealed) {

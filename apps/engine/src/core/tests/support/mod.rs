@@ -3,6 +3,7 @@
 mod admin;
 mod conversation;
 mod health;
+mod http;
 mod knowledge;
 mod memory;
 mod model;
@@ -27,6 +28,7 @@ use crate::runtime::harness::tools::ToolSet;
 pub use self::admin::Ledger;
 pub use self::conversation::{Recording, Rooms, Row, history_of, push_row};
 pub use self::health::Fixed;
+pub use self::http::{bearer, read_body, send};
 pub use self::knowledge::FakeQueries;
 pub use self::memory::Recalling;
 pub use self::model::{Scripted, calls, only_thought, text};

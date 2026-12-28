@@ -140,7 +140,12 @@ impl NudgeStore for SqliteNudges {
         Ok(found)
     }
 
-    async fn mark(&self, who: &Person, kind: NudgeKind, keys: &[String]) -> Result<(), StoreError> {
+    async fn mark_sent(
+        &self,
+        who: &Person,
+        kind: NudgeKind,
+        keys: &[String],
+    ) -> Result<(), StoreError> {
         let now = stamp(Utc::now());
         let mut transaction = self.pool.begin().await.map_err(database)?;
         for key in keys {

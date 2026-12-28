@@ -1,4 +1,4 @@
-//! Failure: the error response every route returns, and the mapping from an agent error to it.
+//! How a route says no: a short refusal in plain text, or a Failure with the request id.
 
 use axum::Json;
 use axum::http::StatusCode;
@@ -9,8 +9,17 @@ use crate::core::types::agent::AgentError;
 use crate::core::types::http::chat::ErrorBody;
 use crate::core::types::model::ModelError;
 
+/// What a handler returns: the answer, or the response that refuses the call. The caller gets
+/// whichever it is, so a handler can use ? on every check it makes.
+pub type Handled = Result<Response, Response>;
+
 /// What a caller hears about a conversation that is not theirs, whether or not it exists.
 pub const NO_SUCH_CONVERSATION: &str = "no such conversation";
+
+/// A refusal in plain text.
+pub(crate) fn refuse(status: StatusCode, reason: impl Into<String>) -> Response {
+    (status, reason.into()).into_response()
+}
 
 /// A turn that could not produce an answer.
 pub(crate) struct Failure {
@@ -31,6 +40,11 @@ impl Failure {
         }
     }
 
+    /// The 503 for something we need that did not answer. The caller is told only that.
+    pub(crate) fn unavailable(request_id: Uuid, reason: &str) -> Self {
+        Self::new(StatusCode::SERVICE_UNAVAILABLE, request_id, reason)
+    }
+
     // the details go to our log, the student gets one short sentence and the request id. with
     // that id we can find the rest.
     /// The failure an agent error maps to, logged with the request it ended.
@@ -38,11 +52,7 @@ impl Failure {
         match error {
             AgentError::Model(ModelError::Busy) => {
                 tracing::warn!(request_id = %request_id, "model at capacity");
-                Self::new(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    request_id,
-                    "the model is at capacity",
-                )
+                Self::unavailable(request_id, "the model is at capacity")
             }
             AgentError::Model(error) => {
                 tracing::error!(%error, request_id = %request_id, "model failed");
@@ -54,11 +64,7 @@ impl Failure {
             }
             AgentError::Store(error) => {
                 tracing::error!(%error, request_id = %request_id, "store failed");
-                Self::new(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    request_id,
-                    "a store is unavailable",
-                )
+                Self::unavailable(request_id, "a store is unavailable")
             }
         }
     }
@@ -66,6 +72,12 @@ impl Failure {
     /// The body sent to the caller.
     pub(crate) fn body(&self) -> &ErrorBody {
         &self.body
+    }
+}
+
+impl From<Failure> for Response {
+    fn from(failure: Failure) -> Self {
+        failure.into_response()
     }
 }
 

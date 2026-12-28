@@ -12,8 +12,8 @@ use crate::core::traits::identity::DiscordIdentity;
 use crate::core::types::http::web::{
     DiscordUser, GuildAccess, IdentityError, MANAGE_GUILD, Session,
 };
-use crate::routes::session::WebAuth;
-use crate::routes::web::WebState;
+use crate::routes::gate::WebAuth;
+use crate::routes::web::{self, WebState};
 
 pub(crate) const SITE: &str = "https://sparky.example.org";
 const GUILD: &str = "42";
@@ -140,18 +140,7 @@ fn state(guilds: Vec<GuildAccess>) -> WebState {
 }
 
 fn router(state: WebState) -> axum::Router {
-    axum::Router::new()
-        .route("/web/login", axum::routing::get(crate::routes::web::login))
-        .route(
-            "/web/callback",
-            axum::routing::get(crate::routes::web::callback),
-        )
-        .route("/web/me", axum::routing::get(crate::routes::web::me))
-        .route(
-            "/web/logout",
-            axum::routing::post(crate::routes::web::logout),
-        )
-        .with_state(state)
+    web::routes(state)
 }
 
 async fn call(
