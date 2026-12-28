@@ -234,8 +234,7 @@ class Trainer:
                 self.tokens_seen += len(item["input_ids"])
                 # the last group can be smaller, like 3 left over. then divide by 3 and not 8, or
                 # that step would be too weak.
-                divisor = len(group) if item is group[-1] else self.group_size
-                (loss / divisor).backward()
+                (loss / len(group)).backward()
             grad_norm = self.take_step()
             if self.step == 1 or self.step % LOG_EVERY_STEPS == 0 or self.step == self.total_steps:
                 self.log_step(epoch, losses, grad_norm)
