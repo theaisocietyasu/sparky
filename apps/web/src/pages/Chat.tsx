@@ -122,6 +122,8 @@ const Chat = () => {
   const [home, setHome] = useState<string | null | undefined>(undefined);
   const [threads, setThreads] = useState<ChatSummary[]>([]);
   const [shown, setShown] = useState<string | null>(null);
+  // a new object for every chat that loaded, so opening home twice marks it read twice.
+  const [loaded, setLoaded] = useState<{ id: string } | null>(null);
   const still = useReducedMotion() ?? false;
   const [turns, setTurns] = useState<Turn[]>([]);
   const [live, setLive] = useState<Live>(IDLE);
@@ -207,14 +209,21 @@ const Chat = () => {
         pin();
         landed.current = true;
         setTurns(loaded);
-        if (target === home) markRead();
+        setLoaded({ id: target });
       })
       .catch(() => live && navigate("/chat", { replace: true }))
       .finally(() => live && setShown(target));
     return () => {
       live = false;
     };
-  }, [target, home, navigate, markRead, epoch, pin]);
+    // home is not in this list on purpose. it arrives while a thread is still loading, and running
+    // again would throw that thread away.
+  }, [target, navigate, epoch, pin]);
+
+  // Home on screen is home read.
+  useEffect(() => {
+    if (home && loaded?.id === home) markRead();
+  }, [home, loaded, markRead]);
 
   // While home is open, Sparky's new messages appear in it.
   useEffect(() => {

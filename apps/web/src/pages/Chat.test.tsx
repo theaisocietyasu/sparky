@@ -464,6 +464,25 @@ describe("web chat", () => {
     expect(removed).toBeDefined();
   });
 
+  it("shows a thread that is opened by its own link, also when home answers before the thread does", async () => {
+    let sendTurns: (turns: Response) => void = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const path = url.replace(ENGINE, "");
+        if (path === "/web/me") return Response.json(ME);
+        if (path === "/web/home") return Response.json({ id: "h1" });
+        if (path === "/web/conversations") return Response.json([]);
+        if (path === "/web/conversations/c9") return new Promise<Response>((resolve) => (sendTurns = resolve));
+        return new Response("missing", { status: 404 });
+      }),
+    );
+    open("/chat/c9");
+    expect(await screen.findByRole("link", { name: "Back to home" })).toBeInTheDocument();
+    sendTurns(Response.json([{ position: 1, role: "assistant", text: "Friday at 9." }]));
+    expect(await screen.findByText("Friday at 9.")).toBeInTheDocument();
+  });
+
   it("links Canvas from Connected accounts in settings", async () => {
     let linked = false;
     const calls = engine({
