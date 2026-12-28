@@ -14,91 +14,95 @@ import json
 import sys
 import time
 import uuid
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from json_server import JsonHandler, serve
 
 ANSWER = "Hayden Library is on the Tempe campus. Its hours are on the library site."
-N_CTX = 8192
+DEFAULT_QUERY = "Hayden Library hours"
+MAX_QUERY_CHARS = 200
+CONTEXT_TOKENS = 8192
+USAGE = {"prompt_tokens": 1000, "completion_tokens": 20, "total_tokens": 1020}
 
 
-# it plays exactly one normal turn: first call -> "i want to search", then once it sees a tool
-# result -> a short answer. so the engine goes through its full loop.
-def reply(req):
-    msgs = req.get("messages", [])
-    if not req.get("tools"):
-        return {"content": "OK"}
-    if not any(m.get("role") == "tool" for m in msgs):
-        last = next((m for m in reversed(msgs) if m.get("role") == "user"), {})
-        text = last.get("content") if isinstance(last.get("content"), str) else "Hayden Library hours"
-        call = {"id": "call_" + uuid.uuid4().hex[:8], "type": "function",
-                "function": {"name": "search", "arguments": json.dumps({"query": text[:200]})}}
-        return {"content": None, "tool_calls": [call]}
-    return {"content": ANSWER}
-
-
-class Handler(BaseHTTPRequestHandler):
-    delay = 0.0
+class ModelHandler(JsonHandler):
     protocol_version = "HTTP/1.1"
-
-    def log_message(self, *args):
-        pass
-
-    def send(self, body):
-        data = json.dumps(body).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+    delay_secs = 0.0
 
     def do_GET(self):
         if self.path.startswith("/props"):
-            return self.send({"default_generation_settings": {"n_ctx": N_CTX}})
-        if self.path.startswith("/v1/models"):
-            return self.send({"object": "list", "data": [{"id": "stub", "object": "model"}]})
-        return self.send({"status": "ok"})
+            self.send_json({"default_generation_settings": {"n_ctx": CONTEXT_TOKENS}})
+        elif self.path.startswith("/v1/models"):
+            self.send_json({"object": "list", "data": [{"id": "stub", "object": "model"}]})
+        else:
+            self.send_json({"status": "ok"})
 
     def do_POST(self):
-        req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-        if self.delay:
-            time.sleep(self.delay)
-        msg = reply(req)
-        usage = {"prompt_tokens": 1000, "completion_tokens": 20, "total_tokens": 1020}
-        rid, created = "chatcmpl-" + uuid.uuid4().hex[:12], int(time.time())
-        finish = "tool_calls" if msg.get("tool_calls") else "stop"
-        if not req.get("stream"):
-            return self.send({"id": rid, "object": "chat.completion", "created": created, "model": "stub",
-                              "choices": [{"index": 0, "finish_reason": finish,
-                                           "message": {"role": "assistant", **msg}}],
-                              "usage": usage})
+        request = self.read_json()
+        if self.delay_secs:
+            time.sleep(self.delay_secs)
+        message = build_reply(request)
+        finish_reason = "tool_calls" if message.get("tool_calls") else "stop"
+        completion = {"id": "chatcmpl-" + uuid.uuid4().hex[:12], "created": int(time.time()), "model": "stub"}
+        if request.get("stream"):
+            self.stream_reply(completion, message, finish_reason)
+        else:
+            choice = {"index": 0, "finish_reason": finish_reason, "message": {"role": "assistant", **message}}
+            self.send_json({**completion, "object": "chat.completion", "choices": [choice], "usage": USAGE})
+
+    def stream_reply(self, completion, message, finish_reason):
+        """The reply in two chunks: all of it, then how it finished and what it used."""
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Connection", "close")
         self.end_headers()
         delta = {"role": "assistant"}
-        if msg.get("tool_calls"):
-            delta["tool_calls"] = [{"index": 0, **msg["tool_calls"][0]}]
+        if message.get("tool_calls"):
+            delta["tool_calls"] = [{"index": 0, **message["tool_calls"][0]}]
         else:
-            delta["content"] = msg["content"]
-        chunks = [{"index": 0, "delta": delta, "finish_reason": None},
-                  {"index": 0, "delta": {}, "finish_reason": finish}]
-        for i, ch in enumerate(chunks):
-            frame = {"id": rid, "object": "chat.completion.chunk", "created": created, "model": "stub",
-                     "choices": [ch]}
-            if i == len(chunks) - 1:
-                frame["usage"] = usage
-            self.wfile.write(f"data: {json.dumps(frame)}\n\n".encode())
+            delta["content"] = message["content"]
+        chunk = {**completion, "object": "chat.completion.chunk"}
+        self.send_event({**chunk, "choices": [{"index": 0, "delta": delta, "finish_reason": None}]})
+        last_choice = {"index": 0, "delta": {}, "finish_reason": finish_reason}
+        self.send_event({**chunk, "choices": [last_choice], "usage": USAGE})
         self.wfile.write(b"data: [DONE]\n\n")
         self.wfile.flush()
         self.close_connection = True
 
+    def send_event(self, chunk):
+        self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+
 
 def main():
     port = int(sys.argv[1])
-    Handler.delay = float(sys.argv[2]) / 1000 if len(sys.argv) > 2 else 0.0
-    print(f"stub model on :{port}, delay {Handler.delay * 1000:.0f} ms", flush=True)
-    ThreadingHTTPServer.daemon_threads = True
-    ThreadingHTTPServer.request_queue_size = 1024
-    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    delay_ms = float(sys.argv[2]) if len(sys.argv) > 2 else 0.0
+    ModelHandler.delay_secs = delay_ms / 1000
+    print(f"stub model on :{port}, delay {delay_ms:.0f} ms", flush=True)
+    serve(port, ModelHandler)
+
+
+# it plays exactly one normal turn: first call -> "i want to search", then once it sees a tool
+# result -> a short answer. so the engine goes through its full loop.
+def build_reply(request):
+    messages = request.get("messages", [])
+    if not request.get("tools"):
+        return {"content": "OK"}
+    if any(message.get("role") == "tool" for message in messages):
+        return {"content": ANSWER}
+    arguments = json.dumps({"query": last_question(messages)[:MAX_QUERY_CHARS]})
+    call = {
+        "id": "call_" + uuid.uuid4().hex[:8],
+        "type": "function",
+        "function": {"name": "search", "arguments": arguments},
+    }
+    return {"content": None, "tool_calls": [call]}
+
+
+def last_question(messages):
+    for message in reversed(messages):
+        if message.get("role") == "user":
+            content = message.get("content")
+            return content if isinstance(content, str) else DEFAULT_QUERY
+    return DEFAULT_QUERY
 
 
 if __name__ == "__main__":

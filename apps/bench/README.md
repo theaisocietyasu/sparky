@@ -25,6 +25,8 @@ Wikipedia articles about ASU, pinned by revision id (`fetch_corpus.py`). It is n
 | `summarize.py` | Rates per run on the test split, median and range |
 | `serve_bench.py` | Load test of the model server: time to first token, latency, tokens per second |
 | `engine_load.py` | Concurrent turns through the engine, with its resident memory |
+| `common.py` | What the scripts share: jsonl files, one JSON request, percentiles, a pool of clients |
+| `stubs/` | `stub_model.py` and `stub_platform.py`, with their small HTTP server (`json_server.py`) and the search (`bm25.py`) |
 | `stub_chain.py`, `trace_overhead.py` | The engine's own time per turn with the stub model |
 | `sol/*.sbatch` | The Sol jobs that produced RESULTS.md |
 

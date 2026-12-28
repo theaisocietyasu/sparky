@@ -17,92 +17,122 @@ import sys
 import threading
 import time
 import urllib.error
-import urllib.request
+from collections import Counter
 from pathlib import Path
 
-HERE = Path(__file__).parent
+from common import QUESTIONS, percentile, post_chat, print_summary, read_jsonl, run_clients
+
+TURN_TIMEOUT_SECS = 300
+SAMPLE_EVERY_SECS = 0.05
+MAX_ERROR_CHARS = 120
+ERRORS_SHOWN = 3
+
+
+class MemorySampler:
+    """Reads the resident memory of a process again and again until it is stopped."""
+
+    def __init__(self, pid):
+        self.pid = pid
+        self.before_kb = read_rss_kb(pid)
+        self.samples_kb = []
+        self.stopped = threading.Event()
+
+    def start(self):
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        while not self.stopped.is_set():
+            self.samples_kb.append(read_rss_kb(self.pid))
+            time.sleep(SAMPLE_EVERY_SECS)
+
+    def stop(self):
+        self.stopped.set()
+
+    @property
+    def peak_kb(self):
+        return max(self.samples_kb) if self.samples_kb else None
+
+
+def main():
+    engine_url, out, concurrency, requests = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+    sampler = MemorySampler(int(sys.argv[5])) if len(sys.argv) > 5 else None
+    token = os.environ["SPARKY_ENGINE__SERVICE_TOKEN"]
+    questions = [row["question"] for row in read_jsonl(QUESTIONS) if row["split"] == "test"]
+    run_id = f"{int(time.time())}-{concurrency}"
+
+    def send(index):
+        # a new user for every request, like real life. and nobody has history or memories, so
+        # every turn starts from the same place.
+        return run_turn(engine_url, token, f"load-{run_id}-{index}", questions[index % len(questions)])
+
+    if sampler:
+        sampler.start()
+    started = time.monotonic()
+    rows = run_clients(concurrency, range(requests), send)
+    wall_secs = time.monotonic() - started
+    if sampler:
+        sampler.stop()
+
+    summary = {
+        "concurrency": concurrency,
+        "requests": requests,
+        **summarize_turns(rows, wall_secs),
+        "rss_kb_before": sampler.before_kb if sampler else None,
+        "rss_kb_peak": sampler.peak_kb if sampler else None,
+        "errors_sample": [row for row in rows if row["http"] != 200][:ERRORS_SHOWN],
+        "rows": rows,
+    }
+    Path(out).write_text(json.dumps(summary, indent=1))
+    print_summary(summary, without="rows")
+
+
+def run_turn(engine_url, token, user_id, question):
+    """One turn as a row: the status, and how long it took. A failed turn is a row too."""
+    started = time.monotonic()
+    try:
+        turn = post_chat(
+            engine_url,
+            token,
+            user_id=user_id,
+            message=question,
+            channel_id="load",
+            timeout_secs=TURN_TIMEOUT_SECS,
+        )
+        row = {"http": 200, "status": turn.get("status"), "steps": turn.get("steps")}
+    except urllib.error.HTTPError as error:
+        row = {"http": error.code, "status": error.read()[:MAX_ERROR_CHARS].decode(errors="replace")}
+    except Exception as error:
+        row = {"http": None, "status": repr(error)[:MAX_ERROR_CHARS]}
+    row["ms"] = (time.monotonic() - started) * 1000
+    return row
+
+
+def summarize_turns(rows, wall_secs):
+    # only the answered ones go in the latency numbers. a "busy" reply comes back in no time, and
+    # mixing those in would make an overloaded engine look fast.
+    answered_ms = [row["ms"] for row in rows if row["http"] == 200 and row["status"] == "answered"]
+    outcomes = Counter()
+    for row in rows:
+        outcomes[f"{row['http']}:{row['status'] if row['http'] == 200 else 'error'}"] += 1
+    return {
+        "wall_s": wall_secs,
+        "turns_per_s": len(rows) / wall_secs,
+        "answered": len(answered_ms),
+        "outcomes": outcomes,
+        "ms_p50": percentile(answered_ms, 50),
+        "ms_p95": percentile(answered_ms, 95),
+        "ms_p99": percentile(answered_ms, 99),
+        "ms_max": max(answered_ms) if answered_ms else None,
+    }
 
 
 # linux already keeps this number for every process in /proc, so no library needed. VmRSS = the
 # ram its really using right now.
-def rss_kb(pid):
+def read_rss_kb(pid):
     for line in Path(f"/proc/{pid}/status").read_text().splitlines():
         if line.startswith("VmRSS:"):
             return int(line.split()[1])
     return 0
-
-
-def pct(xs, p):
-    xs = sorted(xs)
-    return xs[min(len(xs) - 1, int(round(p / 100 * (len(xs) - 1))))] if xs else None
-
-
-def main():
-    url, out, conc, n = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
-    pid = int(sys.argv[5]) if len(sys.argv) > 5 else None
-    token = os.environ["SPARKY_ENGINE__SERVICE_TOKEN"]
-    qs = [json.loads(x)["question"] for x in (HERE / "questions.jsonl").read_text().splitlines()
-          if x.strip() and json.loads(x)["split"] == "test"]
-    tag = f"{int(time.time())}-{conc}"
-    todo = list(range(n))
-    rows, lock, stop = [], threading.Lock(), threading.Event()
-    rss = []
-
-    def sampler():
-        while not stop.is_set():
-            rss.append(rss_kb(pid))
-            time.sleep(0.05)
-
-    def worker():
-        while True:
-            with lock:
-                if not todo:
-                    return
-                i = todo.pop()
-            # a new user for every request, like real life. and nobody has history or memories, so
-            # every turn starts from the same place.
-            body = json.dumps({"user_id": f"load-{tag}-{i}", "roles": [], "message": qs[i % len(qs)],
-                               "channel_id": "load", "visibility": "public"}).encode()
-            req = urllib.request.Request(url.rstrip("/") + "/chat", data=body, method="POST", headers={
-                "Content-Type": "application/json", "Authorization": f"Bearer {token}"})
-            t0 = time.monotonic()
-            try:
-                with urllib.request.urlopen(req, timeout=300) as r:
-                    d = json.load(r)
-                row = {"http": 200, "status": d.get("status"), "steps": d.get("steps")}
-            except urllib.error.HTTPError as e:
-                row = {"http": e.code, "status": e.read()[:120].decode(errors="replace")}
-            except Exception as e:
-                row = {"http": None, "status": repr(e)[:120]}
-            row["ms"] = (time.monotonic() - t0) * 1000
-            with lock:
-                rows.append(row)
-
-    base_rss = rss_kb(pid) if pid else None
-    if pid:
-        threading.Thread(target=sampler, daemon=True).start()
-    t0 = time.monotonic()
-    ts = [threading.Thread(target=worker) for _ in range(conc)]
-    for t in ts:
-        t.start()
-    for t in ts:
-        t.join()
-    wall = time.monotonic() - t0
-    stop.set()
-    # only the answered ones go in the latency numbers. a "busy" reply comes back in no time, and
-    # mixing those in would make an overloaded engine look fast.
-    ok = [r["ms"] for r in rows if r["http"] == 200 and r["status"] == "answered"]
-    by = {}
-    for r in rows:
-        k = f"{r['http']}:{r['status'] if r['http'] == 200 else 'error'}"
-        by[k] = by.get(k, 0) + 1
-    s = {"concurrency": conc, "requests": n, "wall_s": wall, "turns_per_s": len(rows) / wall,
-         "answered": len(ok), "outcomes": by,
-         "ms_p50": pct(ok, 50), "ms_p95": pct(ok, 95), "ms_p99": pct(ok, 99), "ms_max": max(ok) if ok else None,
-         "rss_kb_before": base_rss, "rss_kb_peak": max(rss) if rss else None,
-         "errors_sample": [r for r in rows if r["http"] != 200][:3], "rows": rows}
-    Path(out).write_text(json.dumps(s, indent=1))
-    print(json.dumps({k: v for k, v in s.items() if k != "rows"}), flush=True)
 
 
 if __name__ == "__main__":

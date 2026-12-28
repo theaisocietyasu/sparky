@@ -12,8 +12,14 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from common import CORPUS
+
 API = "https://en.wikipedia.org/w/api.php"
-UA = "sparky-bench/1.0 (benchmark corpus fetch)"
+USER_AGENT = "sparky-bench/1.0 (benchmark corpus fetch)"
+REQUEST_TIMEOUT_SECS = 30
+# 429 = "slow down". so wait longer each time.
+RETRY_WAITS_SECS = (5, 15, 45)
+PAUSE_SECS = 2
 TITLES = [
     "Arizona State University",
     "Arizona State University Tempe campus",
@@ -48,49 +54,63 @@ TITLES = [
 ]
 
 
-def fetch(title: str) -> dict:
-    q = {
-        "action": "query", "format": "json", "formatversion": "2", "redirects": "1",
-        "prop": "extracts|revisions|info", "explaintext": "1", "rvprop": "ids|timestamp",
-        "inprop": "url", "titles": title,
-    }
-    req = urllib.request.Request(API + "?" + urllib.parse.urlencode(q), headers={"User-Agent": UA})
-    # 429 = "slow down". so wait longer each time, and the 0 at the end means that was the last
-    # try.
-    for wait in (5, 15, 45, 0):
-        try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                page = json.load(r)["query"]["pages"][0]
-            break
-        except urllib.error.HTTPError as e:
-            if e.code != 429 or not wait:
-                raise
-            time.sleep(wait)
+def main():
+    out = Path(sys.argv[1]) if len(sys.argv) > 1 else CORPUS
+    # by title, because two of our names can lead to the same article.
+    pages = {}
+    for title in TITLES:
+        page = fetch_page(title)
+        if page is None:
+            print(f"missing: {title}", file=sys.stderr)
+        elif page["title"] not in pages:
+            pages[page["title"]] = page
+            print(f"{page['title']}: {len(page['text'])} chars, rev {page['revid']}", file=sys.stderr)
+            time.sleep(PAUSE_SECS)
+    out.write_text("".join(json.dumps(page) + "\n" for page in pages.values()))
+
+
+def fetch_page(title):
+    """The article as plain text with its revision id, or None when Wikipedia has none by that name."""
+    page = query_api({
+        "action": "query",
+        "format": "json",
+        "formatversion": "2",
+        "redirects": "1",
+        "prop": "extracts|revisions|info",
+        "explaintext": "1",
+        "rvprop": "ids|timestamp",
+        "inprop": "url",
+        "titles": title,
+    })["query"]["pages"][0]
     if "missing" in page:
-        raise LookupError(title)
-    rev = page["revisions"][0]
+        return None
+    revision = page["revisions"][0]
     return {
-        "title": page["title"], "url": page["fullurl"], "revid": rev["revid"],
-        "fetched_at": rev["timestamp"].rstrip("Z"), "text": page["extract"],
+        "title": page["title"],
+        "url": page["fullurl"],
+        "revid": revision["revid"],
+        "fetched_at": revision["timestamp"].rstrip("Z"),
+        "text": page["extract"],
     }
 
 
-def main() -> None:
-    out = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).parent / "corpus" / "pages.jsonl")
-    pages, seen = [], set()
-    for t in TITLES:
+def query_api(params):
+    url = API + "?" + urllib.parse.urlencode(params)
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    for wait_secs in RETRY_WAITS_SECS:
         try:
-            p = fetch(t)
-        except LookupError:
-            print(f"missing: {t}", file=sys.stderr)
-            continue
-        if p["title"] in seen:
-            continue
-        seen.add(p["title"])
-        time.sleep(2)
-        pages.append(p)
-        print(f"{p['title']}: {len(p['text'])} chars, rev {p['revid']}", file=sys.stderr)
-    out.write_text("".join(json.dumps(p) + "\n" for p in pages))
+            return get_json(request)
+        except urllib.error.HTTPError as error:
+            if error.code != 429:
+                raise
+            time.sleep(wait_secs)
+    # the last try. a 429 is an error like any other now.
+    return get_json(request)
+
+
+def get_json(request):
+    with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECS) as response:
+        return json.load(response)
 
 
 if __name__ == "__main__":

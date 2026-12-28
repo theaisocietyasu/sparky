@@ -13,36 +13,52 @@ import json
 import sys
 from pathlib import Path
 
-
-def pct(xs, p):
-    xs = sorted(xs)
-    return xs[min(len(xs) - 1, int(round(p / 100 * (len(xs) - 1))))]
+from common import percentile, print_summary, read_jsonl
 
 
 def main():
     rows = []
-    for f in Path(sys.argv[1]).glob("*.jsonl"):
-        ev = [json.loads(x) for x in f.read_text().splitlines() if x.strip()]
-        done = [e for e in ev if e.get("kind") == "completed"]
-        if not done:
-            continue
-        model = sum(e["duration_ms"] for e in ev if e.get("kind") == "model_call")
-        steps = {}
-        for e in ev:
-            if e.get("kind") == "tool_call":
-                # max and not sum. three searches in one step run at the same time, so 200 + 300 +
-                # 250 ms costs us 300, not 750.
-                steps[e["step"]] = max(steps.get(e["step"], 0), e["duration_ms"])
-        total = done[-1]["duration_ms"]
-        rows.append({"total_ms": total, "model_ms": model, "tool_ms": sum(steps.values()),
-                     "engine_ms": total - model - sum(steps.values()),
-                     "model_calls": sum(1 for e in ev if e.get("kind") == "model_call")})
-    eng = [r["engine_ms"] for r in rows]
-    s = {"turns": len(rows), "engine_ms_p50": pct(eng, 50), "engine_ms_p95": pct(eng, 95),
-         "engine_ms_p99": pct(eng, 99), "total_ms_p50": pct([r["total_ms"] for r in rows], 50),
-         "model_calls_per_turn": sum(r["model_calls"] for r in rows) / len(rows)}
-    Path(sys.argv[2]).write_text(json.dumps({**s, "rows": rows}))
-    print(json.dumps(s))
+    for path in Path(sys.argv[1]).glob("*.jsonl"):
+        row = split_turn(read_jsonl(path))
+        if row:
+            rows.append(row)
+    engine_ms = [row["engine_ms"] for row in rows]
+    summary = {
+        "turns": len(rows),
+        "engine_ms_p50": percentile(engine_ms, 50),
+        "engine_ms_p95": percentile(engine_ms, 95),
+        "engine_ms_p99": percentile(engine_ms, 99),
+        "total_ms_p50": percentile([row["total_ms"] for row in rows], 50),
+        "model_calls_per_turn": sum(row["model_calls"] for row in rows) / len(rows),
+        "rows": rows,
+    }
+    Path(sys.argv[2]).write_text(json.dumps(summary))
+    print_summary(summary, without="rows")
+
+
+def split_turn(events):
+    """How the time of one turn splits up, or None when the turn never completed."""
+    completed = [event for event in events if event.get("kind") == "completed"]
+    if not completed:
+        return None
+    model_calls_ms = [event["duration_ms"] for event in events if event.get("kind") == "model_call"]
+    longest_tool_ms = {}
+    for event in events:
+        if event.get("kind") == "tool_call":
+            # max and not sum. three searches in one step run at the same time, so 200 + 300 +
+            # 250 ms costs us 300, not 750.
+            step = event["step"]
+            longest_tool_ms[step] = max(longest_tool_ms.get(step, 0), event["duration_ms"])
+    total_ms = completed[-1]["duration_ms"]
+    model_ms = sum(model_calls_ms)
+    tool_ms = sum(longest_tool_ms.values())
+    return {
+        "total_ms": total_ms,
+        "model_ms": model_ms,
+        "tool_ms": tool_ms,
+        "engine_ms": total_ms - model_ms - tool_ms,
+        "model_calls": len(model_calls_ms),
+    }
 
 
 if __name__ == "__main__":

@@ -3,74 +3,87 @@
 Usage: python3 summarize.py EVAL_JSONL [EVAL_JSONL ...]
 """
 
-import json
 import statistics
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 
+from common import percentile, read_jsonl
 
-# gives the rate and also the raw counts. 100% of 2 questions and 100% of 80 questions are not the
-# same thing.
-def rate(rows, key, when=lambda r: True):
-    pool = [r for r in rows if when(r) and key in r]
-    return (sum(1 for r in pool if r[key]) / len(pool), sum(1 for r in pool if r[key]), len(pool)) if pool else None
-
-
-def pct(xs, p):
-    xs = sorted(xs)
-    return xs[min(len(xs) - 1, int(round(p / 100 * (len(xs) - 1))))]
+# What is reported: its name, the field of a row that says pass or fail, and the kind of question it
+# counts (None for all).
+METRICS = [
+    ("task success, all", "correct", None),
+    ("fact answered correctly", "correct", "fact"),
+    ("fact correct and in a search result (grounded)", "grounded", "fact"),
+    ("unanswerable declined", "correct", "unanswerable"),
+    ("out of scope declined", "correct", "refusal"),
+    ("chat with no tool", "correct", "chat"),
+    ("calc correct", "correct", "calc"),
+    ("right tool chosen", "right_tool", None),
+]
+ERRORS_SHOWN = 3
+MAX_ERROR_CHARS = 80
 
 
 def main():
     for path in sys.argv[1:]:
-        rows = [json.loads(x) for x in open(path) if x.strip()]
-        test = [r for r in rows if r["split"] == "test"]
+        rows = [row for row in read_jsonl(path) if row["split"] == "test"]
         runs = defaultdict(list)
-        for r in test:
-            runs[r["run"]].append(r)
-        print(f"== {path}: {len(test)} test rows, runs {sorted(runs)}")
-        metrics = {
-            "task success, all": ("correct", lambda r: True),
-            "fact answered correctly": ("correct", lambda r: r["kind"] == "fact"),
-            "fact correct and in a search result (grounded)": ("grounded", lambda r: r["kind"] == "fact"),
-            "unanswerable declined": ("correct", lambda r: r["kind"] == "unanswerable"),
-            "out of scope declined": ("correct", lambda r: r["kind"] == "refusal"),
-            "chat with no tool": ("correct", lambda r: r["kind"] == "chat"),
-            "calc correct": ("correct", lambda r: r["kind"] == "calc"),
-            "right tool chosen": ("right_tool", lambda r: True),
-        }
-        for name, (key, when) in metrics.items():
-            per = [rate(rs, key, when) for _, rs in sorted(runs.items())]
-            per = [p for p in per if p]
-            if not per:
-                continue
-            # the model samples, so two runs of the same thing give different scores. one run =
-            # luck. so run it a few times and show the median and how far it swings. if a change
-            # is smaller than that swing, we cant claim anything.
-            vals = [p[0] for p in per]
-            print(f"  {name}: median {statistics.median(vals):.1%} range {min(vals):.1%}-{max(vals):.1%} "
-                  f"per run {[f'{p[1]}/{p[2]}' for p in per]}")
-        calls = [c for r in test for c in r.get("tool_calls", [])]
-        ok = sum(1 for c in calls if c["ok"])
-        print(f"  tool calls: {len(calls)}, succeeded {ok} ({ok / len(calls):.1%})" if calls else "  no tool calls")
-        by_tool = defaultdict(int)
-        for c in calls:
-            by_tool[c["tool"]] += 1
-        print(f"  calls by tool: {dict(by_tool)}")
-        lat = [r["latency_ms"] for r in test if "latency_ms" in r]
-        print(f"  turn latency ms: p50 {pct(lat, 50)} p95 {pct(lat, 95)} max {max(lat)} (n={len(lat)})")
-        errs = [r for r in test if "error" in r]
-        print(f"  harness errors: {len(errs)} {[e['error'][:80] for e in errs[:3]]}")
-        status = defaultdict(int)
-        for r in test:
-            status[r.get("status")] += 1
-        print(f"  statuses: {dict(status)}")
-        mc = [m for r in test for m in r.get("model_calls", [])]
-        if mc:
-            pt = sum(m["usage"]["prompt_tokens"] for m in mc)
-            ct = sum(m["usage"]["completion_tokens"] for m in mc)
-            print(f"  model calls {len(mc)}, per turn {len(mc) / len(test):.2f}; prompt tokens per turn "
-                  f"{pt / len(test):.0f}, completion tokens per turn {ct / len(test):.0f}")
+        for row in rows:
+            runs[row["run"]].append(row)
+        print(f"== {path}: {len(rows)} test rows, runs {sorted(runs)}")
+        print_rates(runs)
+        print_tools(rows)
+        print_turns(rows)
+        print_model_calls(rows)
+
+
+# the model samples, so two runs of the same thing give different scores. one run = luck. so run
+# it a few times and show the median and how far it swings. if a change is smaller than that
+# swing, we cant claim anything.
+def print_rates(runs):
+    for name, field, kind in METRICS:
+        # the raw counts too. 100% of 2 questions and 100% of 80 questions are not the same thing.
+        rates, counts = [], []
+        for _, rows in sorted(runs.items()):
+            passed = [row[field] for row in rows if kind in (None, row["kind"]) and field in row]
+            if passed:
+                rates.append(sum(passed) / len(passed))
+                counts.append(f"{sum(passed)}/{len(passed)}")
+        if rates:
+            print(f"  {name}: median {statistics.median(rates):.1%} "
+                  f"range {min(rates):.1%}-{max(rates):.1%} per run {counts}")
+
+
+def print_tools(rows):
+    calls = [call for row in rows for call in row.get("tool_calls", [])]
+    if calls:
+        succeeded = sum(1 for call in calls if call["ok"])
+        print(f"  tool calls: {len(calls)}, succeeded {succeeded} ({succeeded / len(calls):.1%})")
+    else:
+        print("  no tool calls")
+    print(f"  calls by tool: {dict(Counter(call['tool'] for call in calls))}")
+
+
+def print_turns(rows):
+    latency_ms = [row["latency_ms"] for row in rows if "latency_ms" in row]
+    print(f"  turn latency ms: p50 {percentile(latency_ms, 50)} p95 {percentile(latency_ms, 95)} "
+          f"max {max(latency_ms)} (n={len(latency_ms)})")
+    errors = [row["error"] for row in rows if "error" in row]
+    print(f"  harness errors: {len(errors)} {[error[:MAX_ERROR_CHARS] for error in errors[:ERRORS_SHOWN]]}")
+    print(f"  statuses: {dict(Counter(row.get('status') for row in rows))}")
+
+
+def print_model_calls(rows):
+    usages = [call["usage"] for row in rows for call in row.get("model_calls", [])]
+    if not usages:
+        return
+    turns = len(rows)
+    prompt_tokens = sum(usage["prompt_tokens"] for usage in usages)
+    completion_tokens = sum(usage["completion_tokens"] for usage in usages)
+    print(f"  model calls {len(usages)}, per turn {len(usages) / turns:.2f}; "
+          f"prompt tokens per turn {prompt_tokens / turns:.0f}, "
+          f"completion tokens per turn {completion_tokens / turns:.0f}")
 
 
 if __name__ == "__main__":
