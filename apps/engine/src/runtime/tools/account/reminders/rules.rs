@@ -3,8 +3,8 @@
 use chrono::{DateTime, Duration, FixedOffset, NaiveDateTime, TimeZone, Utc};
 use serde::Deserialize;
 
+use crate::core::text::one_line;
 use crate::core::types::reminder::{NewReminder, Repeat};
-use crate::runtime::tools::text::one_line;
 
 /// The arguments of remind.
 #[derive(Debug, Deserialize)]

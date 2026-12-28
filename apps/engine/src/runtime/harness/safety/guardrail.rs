@@ -9,6 +9,8 @@
 
 use async_trait::async_trait;
 
+use crate::core::config;
+use crate::core::text::plural;
 use crate::core::traits::safety::guardrail::Guardrail;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::safety::guardrail::{Stage, Verdict};
@@ -50,12 +52,12 @@ impl Rules {
 
 impl Default for Rules {
     fn default() -> Self {
-        Self::from(&crate::core::config::Guardrail::default())
+        Self::from(&config::Guardrail::default())
     }
 }
 
-impl From<&crate::core::config::Guardrail> for Rules {
-    fn from(config: &crate::core::config::Guardrail) -> Self {
+impl From<&config::Guardrail> for Rules {
+    fn from(config: &config::Guardrail) -> Self {
         Self {
             denied_phrases: config
                 .denied_phrases
@@ -93,6 +95,25 @@ impl RuleGuardrail {
             reason: reason.into(),
         }
     }
+
+    /// Refuses an empty or endless answer, and hides protected terms in a good one.
+    fn check_answer(&self, text: &str) -> Verdict {
+        if text.trim().is_empty() {
+            return self.block("the answer was empty");
+        }
+        let chars = text.chars().count();
+        if self.rules.max_answer_chars > 0 && chars > self.rules.max_answer_chars {
+            return self.block(format!("the answer ran to {chars} characters"));
+        }
+        let redacted = redact_terms(text, &self.rules.protected_terms, &self.rules.redaction);
+        match redacted {
+            Some((cleaned, count)) => Verdict::Redact {
+                text: cleaned,
+                reason: format!("{count} protected {}", plural(count, "term", "terms")),
+            },
+            None => Verdict::Pass,
+        }
+    }
 }
 
 #[async_trait]
@@ -109,21 +130,7 @@ impl Guardrail for RuleGuardrail {
         }
         // Emptiness, length, and redaction apply only to an answer shown to the user.
         if stage == Stage::Answer {
-            if text.trim().is_empty() {
-                return self.block("the answer was empty");
-            }
-            let chars = text.chars().count();
-            if self.rules.max_answer_chars > 0 && chars > self.rules.max_answer_chars {
-                return self.block(format!("the answer ran to {chars} characters"));
-            }
-            if let Some((cleaned, count)) =
-                redact_terms(text, &self.rules.protected_terms, &self.rules.redaction)
-            {
-                return Verdict::Redact {
-                    text: cleaned,
-                    reason: format!("{count} protected {}", plural(count, "term", "terms")),
-                };
-            }
+            return self.check_answer(text);
         }
         Verdict::Pass
     }
@@ -139,7 +146,7 @@ fn redact_terms(text: &str, terms: &[String], redaction: &str) -> Option<(String
         .collect();
     // Longest first, so the longest term matching at a position wins over a shorter prefix.
     terms.sort_by_key(|term| std::cmp::Reverse(term.len()));
-    let mut out = String::with_capacity(text.len());
+    let mut cleaned = String::with_capacity(text.len());
     let mut count = 0;
     let mut index = 0;
     while let Some(&here) = chars.get(index) {
@@ -147,50 +154,37 @@ fn redact_terms(text: &str, terms: &[String], redaction: &str) -> Option<(String
             .iter()
             .find_map(|term| matches_at(&chars, index, term).then_some(term.len()))
         {
-            out.push_str(redaction);
+            cleaned.push_str(redaction);
             count += 1;
             index += len;
         } else {
-            out.push(here);
+            cleaned.push(here);
             index += 1;
         }
     }
-    (count > 0).then_some((out, count))
+    (count > 0).then_some((cleaned, count))
 }
 
 // the letter before and the letter after must not be part of a word, otherwise we'd cut a piece
 // out of the middle of a longer one.
-/// Whether a protected term sits at index i as a whole word, matched without ASCII case.
+/// Whether a protected term sits at index as a whole word, matched without ASCII case.
 fn matches_at(chars: &[char], index: usize, term: &[char]) -> bool {
-    let after = index + term.len();
-    if after > chars.len() {
+    let end = index + term.len();
+    if end > chars.len() {
         return false;
     }
-    if index
-        .checked_sub(1)
-        .and_then(|previous| chars.get(previous))
-        .is_some_and(|character| is_word(*character))
-    {
-        return false;
-    }
-    if chars
-        .get(after)
-        .is_some_and(|character| is_word(*character))
-    {
-        return false;
-    }
-    chars[index..after]
-        .iter()
-        .zip(term)
-        .all(|(character, term)| character.eq_ignore_ascii_case(term))
+    let before = index.checked_sub(1).and_then(|at| chars.get(at));
+    let after = chars.get(end);
+    let touches_a_word =
+        before.is_some_and(|it| is_word(*it)) || after.is_some_and(|it| is_word(*it));
+    !touches_a_word
+        && chars[index..end]
+            .iter()
+            .zip(term)
+            .all(|(character, expected)| character.eq_ignore_ascii_case(expected))
 }
 
 /// Whether a character joins a word, so a term touching it is part of a longer identifier.
 fn is_word(character: char) -> bool {
     character.is_alphanumeric() || character == '_'
-}
-
-/// The singular form for a count of one, the plural otherwise.
-fn plural(count: usize, one: &'static str, many: &'static str) -> &'static str {
-    if count == 1 { one } else { many }
 }

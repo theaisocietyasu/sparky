@@ -70,24 +70,24 @@ fn the_workspace_is_writable_but_never_executable_and_is_sized_by_configuration(
 
 #[test]
 fn a_long_output_keeps_its_head_and_its_tail() {
-    use crate::core::types::tools::sandbox::workspace_path;
-    use crate::runtime::tools::sandbox::output::clip;
+    use crate::core::text::cut_middle;
+    use crate::core::types::tools::sandbox::validate_file_name;
 
     // The exit at the end of a long run is kept.
     let long: String = std::iter::repeat_n('x', 100).collect();
     let text = format!("start{long}end");
-    let out = clip(&text, 20);
+    let out = cut_middle(&text, 20);
     assert!(out.starts_with("start"), "{out}");
     assert!(out.ends_with("end"), "{out}");
     assert!(out.contains("characters cut"), "{out}");
     // Short output is untouched, and a zero limit keeps everything.
-    assert_eq!(clip("short", 20), "short");
-    assert_eq!(clip(&text, 0), text);
+    assert_eq!(cut_middle("short", 20), "short");
+    assert_eq!(cut_middle(&text, 0), text);
 
     // A workspace name cannot climb out of the workspace.
-    assert!(workspace_path("result.txt").is_ok());
+    assert!(validate_file_name("result.txt").is_ok());
     for bad in ["../etc/passwd", "a/b", ".hidden", "", "a..b"] {
-        assert!(workspace_path(bad).is_err(), "{bad} was accepted");
+        assert!(validate_file_name(bad).is_err(), "{bad} was accepted");
     }
 }
 
@@ -272,7 +272,7 @@ fn a_session_container_is_scoped_to_the_caller() {
 
 #[test]
 fn a_session_name_that_could_reach_another_container_is_refused() {
-    use crate::core::types::tools::sandbox::session_name;
+    use crate::core::types::tools::sandbox::validate_session_name;
 
     for bad in [
         "",
@@ -283,10 +283,10 @@ fn a_session_name_that_could_reach_another_container_is_refused() {
         "$(sub)",
         &"x".repeat(49),
     ] {
-        assert!(session_name(bad).is_err(), "{bad:?} was accepted");
+        assert!(validate_session_name(bad).is_err(), "{bad:?} was accepted");
     }
     for good in ["work", "run-1", "my_session", "A1"] {
-        assert!(session_name(good).is_ok(), "{good:?} was refused");
+        assert!(validate_session_name(good).is_ok(), "{good:?} was refused");
     }
 }
 

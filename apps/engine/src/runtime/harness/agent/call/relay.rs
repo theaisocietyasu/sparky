@@ -7,10 +7,10 @@
 use tokio::sync::mpsc::unbounded_channel;
 
 use super::draft::{Draft, Release};
+use crate::core::text::cut_bytes;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::model::{ModelDelta, ModelError, ModelRequest, ModelResponse};
 use crate::core::types::safety::guardrail::{Stage, Verdict};
-use crate::core::types::safety::redact::truncate;
 use crate::core::types::trace::TraceEvent;
 use crate::runtime::harness::agent::Agent;
 
@@ -80,11 +80,11 @@ impl Agent {
         let event = match release {
             Release::Reasoning(text) => TraceEvent::ModelReasoning {
                 step,
-                text: truncate(&text, limit),
+                text: cut_bytes(&text, limit),
             },
             Release::Thought(text) => TraceEvent::ModelThought {
                 step,
-                text: truncate(&text, limit),
+                text: cut_bytes(&text, limit),
             },
             Release::Answer(text) => {
                 let Some(text) = self.checked_draft(ctx, text).await else {
@@ -94,7 +94,7 @@ impl Agent {
                 };
                 TraceEvent::AnswerDraft {
                     step,
-                    text: truncate(&text, limit),
+                    text: cut_bytes(&text, limit),
                 }
             }
         };

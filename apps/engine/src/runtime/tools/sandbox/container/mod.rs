@@ -27,7 +27,7 @@ use crate::core::traits::tools::sandbox::Sandbox;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::tools::sandbox::{
     Limits, SandboxCommand, SandboxError, SandboxOutput, SandboxRequest, SandboxSession,
-    ensure_command, session_name, workspace_path,
+    validate_command, validate_file_name, validate_session_name,
 };
 
 /// Directory the workspace is mounted at inside the container.
@@ -140,8 +140,12 @@ impl Sandbox for ContainerSandbox {
         ctx: &RequestContext,
         request: &SandboxRequest,
     ) -> Result<SandboxOutput, SandboxError> {
-        ensure_command(&request.command)?;
-        let session = request.session.as_deref().map(session_name).transpose()?;
+        validate_command(&request.command)?;
+        let session = request
+            .session
+            .as_deref()
+            .map(validate_session_name)
+            .transpose()?;
         let (command, container) = match &session {
             Some(session) => {
                 let name = Self::container_name(ctx, session);
@@ -193,8 +197,8 @@ impl Sandbox for ContainerSandbox {
         name: &str,
         content: &[u8],
     ) -> Result<String, SandboxError> {
-        let session = session_name(session)?;
-        let file = workspace_path(name)?;
+        let session = validate_session_name(session)?;
+        let file = validate_file_name(name)?;
         let container = Self::container_name(ctx, &session);
         self.start_session(ctx, &container, &session).await?;
         let path = format!("{WORKSPACE}/{file}");

@@ -6,6 +6,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::config::SandboxSettings;
 
+/// Longest session name.
+const MAX_SESSION_NAME_CHARS: usize = 48;
+
+/// Longest file name in a workspace.
+const MAX_FILE_NAME_CHARS: usize = 64;
+
 /// A command to run in an isolated environment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SandboxRequest {
@@ -94,25 +100,22 @@ pub enum SandboxError {
 }
 
 /// Refuses a command with nothing in it.
-pub fn ensure_command(command: &str) -> Result<(), SandboxError> {
+pub fn validate_command(command: &str) -> Result<(), SandboxError> {
     if command.trim().is_empty() {
         return Err(SandboxError::Refused("the command is empty".into()));
     }
     Ok(())
 }
 
-/// A container-safe session name; refused if empty, too long, or not alnum, hyphen, underscore.
-pub fn session_name(raw: &str) -> Result<String, SandboxError> {
+/// The session name without spaces around it, when it is safe to name a container with.
+pub fn validate_session_name(raw: &str) -> Result<String, SandboxError> {
     let name = raw.trim();
-    if name.is_empty() || name.len() > 48 {
+    if name.is_empty() || name.len() > MAX_SESSION_NAME_CHARS {
         return Err(SandboxError::Refused(
             "a session name is 1 to 48 characters".into(),
         ));
     }
-    if !name
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
-    {
+    if !name.bytes().all(is_name_byte) {
         return Err(SandboxError::Refused(
             "a session name takes letters, digits, hyphen and underscore".into(),
         ));
@@ -120,18 +123,15 @@ pub fn session_name(raw: &str) -> Result<String, SandboxError> {
     Ok(name.to_owned())
 }
 
-/// A workspace file name; refused if empty, too long, or not alnum, hyphen, underscore, dot.
-pub fn workspace_path(raw: &str) -> Result<String, SandboxError> {
+/// The file name without spaces around it, when it stays inside the workspace.
+pub fn validate_file_name(raw: &str) -> Result<String, SandboxError> {
     let name = raw.trim();
-    if name.is_empty() || name.len() > 64 {
+    if name.is_empty() || name.len() > MAX_FILE_NAME_CHARS {
         return Err(SandboxError::Refused(
             "a workspace name is 1 to 64 characters".into(),
         ));
     }
-    if !name
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' || byte == b'.')
-    {
+    if !name.bytes().all(|byte| is_name_byte(byte) || byte == b'.') {
         return Err(SandboxError::Refused(
             "a workspace name takes letters, digits, hyphen, underscore and dot".into(),
         ));
@@ -142,6 +142,11 @@ pub fn workspace_path(raw: &str) -> Result<String, SandboxError> {
         ));
     }
     Ok(name.to_owned())
+}
+
+/// Whether a byte is a letter, a digit, a hyphen or an underscore.
+fn is_name_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'
 }
 
 /// Port the egress proxy listens on.

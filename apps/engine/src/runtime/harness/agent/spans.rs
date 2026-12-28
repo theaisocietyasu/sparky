@@ -5,9 +5,9 @@ use tracing::Span;
 use tracing::field::Empty;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 
+use crate::core::text::cut_bytes;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::agent::{AgentError, Answer};
-use crate::core::types::safety::redact::truncate;
 use crate::core::types::trace::RunStatus;
 
 // the two spans below are the same except for the name. tracing wants the name and every field
@@ -59,7 +59,7 @@ pub(super) fn resume_span(ctx: &RequestContext, tool: &str) -> Span {
 pub(super) fn record_outcome(span: &Span, result: &Result<Answer, AgentError>, limit: usize) {
     match result {
         Ok(answer) => {
-            let text = truncate(&answer.text, limit);
+            let text = cut_bytes(&answer.text, limit);
             let status = format!("{:?}", answer.status);
             span.record("sparky.output", text.as_str());
             span.record("output.value", text.as_str());

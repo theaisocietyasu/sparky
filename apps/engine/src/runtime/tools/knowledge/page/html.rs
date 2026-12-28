@@ -3,7 +3,7 @@
 // not a real html parser, just enough to turn a page into text. skip script and style completely,
 // block tags become a newline, the rest a space. the model doesnt care about anything else.
 
-use crate::runtime::tools::text::one_line;
+use crate::core::text::one_line;
 
 /// Elements whose content is never shown.
 const HIDDEN: [&str; 6] = ["script", "style", "noscript", "svg", "template", "head"];

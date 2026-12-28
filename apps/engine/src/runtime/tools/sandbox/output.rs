@@ -6,6 +6,7 @@ use std::process::ExitStatus;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
+use crate::core::text::cut_middle;
 use crate::core::types::tools::sandbox::SandboxOutput;
 
 /// Longest a character gets in UTF-8.
@@ -20,22 +21,6 @@ const READ_BYTES: usize = 8_192;
 /// Bytes of a stream to keep so that max_chars characters are surely among them.
 pub(super) fn byte_cap(max_chars: usize) -> usize {
     max_chars.saturating_mul(MAX_CHAR_BYTES).max(MIN_CAP_BYTES)
-}
-
-// keep the start and the end, cut the middle. why? the start says what ran, and the error is
-// always in the last lines.
-/// Keeps the head and the tail of text, marking what was dropped between them.
-pub(crate) fn clip(text: &str, max: usize) -> String {
-    let count = text.chars().count();
-    if max == 0 || count <= max {
-        return text.to_owned();
-    }
-    let head_len = max.div_ceil(2);
-    let tail_len = max - head_len;
-    let dropped = count - max;
-    let head: String = text.chars().take(head_len).collect();
-    let tail: String = text.chars().skip(count - tail_len).collect();
-    format!("{head}\n[{dropped} characters cut]\n{tail}")
 }
 
 /// What a command produced, each stream held to its head and tail of cap bytes.
@@ -55,8 +40,8 @@ impl Bounded {
     pub(super) fn into_output(self, max_chars: usize, session: Option<String>) -> SandboxOutput {
         SandboxOutput {
             exit_code: self.exit_code(),
-            stdout: clip(&String::from_utf8_lossy(&self.stdout), max_chars),
-            stderr: clip(&String::from_utf8_lossy(&self.stderr), max_chars),
+            stdout: cut_middle(&String::from_utf8_lossy(&self.stdout), max_chars),
+            stderr: cut_middle(&String::from_utf8_lossy(&self.stderr), max_chars),
             session,
         }
     }

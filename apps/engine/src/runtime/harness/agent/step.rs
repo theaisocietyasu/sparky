@@ -10,13 +10,13 @@ use super::conclude::Stop;
 use super::guard::Guarded;
 use super::prompt::assemble::assemble;
 use super::run::{Inputs, Run};
+use crate::core::text::cut_bytes;
 use crate::core::types::agent::assemble::{Sections, Templates};
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::conversation::message::Message;
 use crate::core::types::model::{FinishReason, ModelError, ModelResponse};
 use crate::core::types::safety::guardrail::Stage;
 use crate::core::types::safety::policy::ConfirmationRequest;
-use crate::core::types::safety::redact::truncate;
 use crate::core::types::tools::{REMEMBER, SEARCH};
 use crate::core::types::trace::{RunStatus, TraceEvent};
 
@@ -157,7 +157,7 @@ impl Agent {
             ctx,
             TraceEvent::ModelThought {
                 step,
-                text: truncate(&text, self.config.max_span_value_chars),
+                text: cut_bytes(&text, self.config.max_span_value_chars),
             },
         );
         true

@@ -3,6 +3,7 @@
 pub mod clock;
 pub mod config;
 pub mod telemetry;
+pub mod text;
 pub mod traits;
 pub mod types;
 

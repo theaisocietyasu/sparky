@@ -8,8 +8,9 @@ use tokio::process::Command;
 
 use super::WasmSandbox;
 use super::runner::{self, SETUP_FAILED, SHELL, SUBCOMMAND};
+use crate::core::text::cut_middle;
 use crate::core::types::tools::sandbox::SandboxError;
-use crate::runtime::tools::sandbox::output::{Bounded, bounded_input, byte_cap, clip};
+use crate::runtime::tools::sandbox::output::{Bounded, bounded_input, byte_cap};
 
 /// Longest the first compilation may take.
 const WARM_BUDGET: Duration = Duration::from_mins(10);
@@ -100,7 +101,7 @@ impl WasmSandbox {
             })?;
         if output.exit_code() == SETUP_FAILED {
             let reason = String::from_utf8_lossy(&output.stderr);
-            return Err(SandboxError::Runtime(clip(
+            return Err(SandboxError::Runtime(cut_middle(
                 reason.trim(),
                 MAX_SETUP_ERROR_CHARS,
             )));

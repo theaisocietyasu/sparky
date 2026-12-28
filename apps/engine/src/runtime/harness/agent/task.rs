@@ -10,12 +10,13 @@ use std::time::Duration;
 use tracing::Instrument;
 use tracing::field::Empty;
 
+use crate::core::text::cut_bytes;
 use crate::core::traits::model::ModelProvider;
 use crate::core::types::agent::AgentConfig;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::conversation::message::Message;
 use crate::core::types::model::{ModelError, ModelRequest};
-use crate::core::types::safety::redact::{json, truncate};
+use crate::core::types::safety::redact::json;
 
 /// What a task sends with every call.
 #[derive(Debug, Clone)]
@@ -85,7 +86,7 @@ impl Task {
             thinking: false,
         };
         let limit = self.config.max_span_value_chars;
-        let prompt = truncate(&json(&request.messages), limit);
+        let prompt = cut_bytes(&json(&request.messages), limit);
         let span = tracing::info_span!(
             "task",
             "gen_ai.operation.name" = "chat",

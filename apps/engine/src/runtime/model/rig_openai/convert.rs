@@ -7,29 +7,32 @@
 use ::rig_core::completion::{
     AssistantContent, CompletionError, FinishReason as RigFinish, ToolDefinition as RigTool,
 };
+use ::rig_core::http_client::Error as HttpError;
 use ::rig_core::message::{
     DocumentSourceKind, Image as RigImage, ImageMediaType, Message as RigMessage, ReasoningContent,
-    UserContent,
+    Text, ToolCall as RigToolCall, ToolResultContent, UserContent, non_empty,
 };
+use serde_json::{Map, Value};
 
 use crate::core::config::{CHAT_TEMPLATE_KWARGS, ENABLE_THINKING};
 use crate::core::types::conversation::message::{Message, Role, ToolCall};
 use crate::core::types::model::{FinishReason, ModelError};
 use crate::core::types::tools::ToolDefinition;
 
+/// Characters kept of the body of an error answer.
+const MAX_ERROR_BODY_CHARS: usize = 500;
+
 /// The provider request fields for one call: params with the chat template switch set to thinking.
-pub(crate) fn with_thinking(params: &serde_json::Value, thinking: bool) -> serde_json::Value {
+pub(crate) fn with_thinking(params: &Value, thinking: bool) -> Value {
     let mut params = params.clone();
-    if let serde_json::Value::Object(map) = &mut params {
-        let kwargs = map
-            .entry(CHAT_TEMPLATE_KWARGS)
-            .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
-        if let serde_json::Value::Object(kwargs) = kwargs {
-            kwargs.insert(
-                ENABLE_THINKING.to_owned(),
-                serde_json::Value::Bool(thinking),
-            );
-        }
+    let Some(fields) = params.as_object_mut() else {
+        return params;
+    };
+    let kwargs = fields
+        .entry(CHAT_TEMPLATE_KWARGS)
+        .or_insert_with(|| Value::Object(Map::new()));
+    if let Some(kwargs) = kwargs.as_object_mut() {
+        kwargs.insert(ENABLE_THINKING.to_owned(), Value::Bool(thinking));
     }
     params
 }
@@ -48,39 +51,8 @@ pub(crate) fn to_rig(
                 preamble.push(format!("Summary of earlier turns: {}", message.content));
             }
             Role::User => history.push(user_message(message)),
-            Role::Assistant => {
-                let mut content = Vec::with_capacity(message.tool_calls.len() + 1);
-                if !message.content.is_empty() {
-                    content.push(AssistantContent::text(&message.content));
-                }
-                for call in &message.tool_calls {
-                    content.push(AssistantContent::tool_call(
-                        &call.id,
-                        &call.name,
-                        call.arguments.clone(),
-                    ));
-                }
-                history.push(RigMessage::Assistant { id: None, content });
-            }
-            Role::Tool => {
-                let (Some(call_id), Some(name)) = (
-                    message.tool_call_id.as_deref(),
-                    message.tool_name.as_deref(),
-                ) else {
-                    return Err(ModelError::Malformed(
-                        "tool result without call id or tool name".into(),
-                    ));
-                };
-                history.push(RigMessage::User {
-                    content: vec![UserContent::tool_result_from_wire(
-                        call_id,
-                        name,
-                        vec![::rig_core::message::ToolResultContent::text(
-                            &message.content,
-                        )],
-                    )],
-                });
-            }
+            Role::Assistant => history.push(assistant_message(message)),
+            Role::Tool => history.push(tool_message(message)?),
         }
     }
     let preamble = (!preamble.is_empty()).then(|| preamble.join("\n\n"));
@@ -94,22 +66,53 @@ fn user_message(message: &Message) -> RigMessage {
     }
     let mut content = Vec::with_capacity(message.images.len() + 1);
     if !message.content.is_empty() {
-        content.push(UserContent::Text(::rig_core::message::Text::new(
-            &message.content,
-        )));
+        content.push(UserContent::Text(Text::new(&message.content)));
     }
-    content.extend(message.images.iter().map(|image| {
-        UserContent::Image(RigImage {
+    for image in &message.images {
+        content.push(UserContent::Image(RigImage {
             data: DocumentSourceKind::url(&image.url),
             media_type: media_type(&image.media_type),
             detail: None,
             additional_params: None,
-        })
-    }));
-    match ::rig_core::message::non_empty(content) {
+        }));
+    }
+    match non_empty(content) {
         Some(content) => RigMessage::User { content },
         None => RigMessage::user(&message.content),
     }
+}
+
+/// A turn of the model: what it wrote, then the tools it called.
+fn assistant_message(message: &Message) -> RigMessage {
+    let mut content = Vec::with_capacity(message.tool_calls.len() + 1);
+    if !message.content.is_empty() {
+        content.push(AssistantContent::text(&message.content));
+    }
+    for call in &message.tool_calls {
+        content.push(AssistantContent::tool_call(
+            &call.id,
+            &call.name,
+            call.arguments.clone(),
+        ));
+    }
+    RigMessage::Assistant { id: None, content }
+}
+
+/// The result of one tool call, or an error when it does not say which call it answers.
+fn tool_message(message: &Message) -> Result<RigMessage, ModelError> {
+    let call_id = message.tool_call_id.as_deref();
+    let tool_name = message.tool_name.as_deref();
+    let (Some(call_id), Some(tool_name)) = (call_id, tool_name) else {
+        return Err(ModelError::Malformed(
+            "tool result without call id or tool name".into(),
+        ));
+    };
+    let result = vec![ToolResultContent::text(&message.content)];
+    Ok(RigMessage::User {
+        content: vec![UserContent::tool_result_from_wire(
+            call_id, tool_name, result,
+        )],
+    })
 }
 
 /// The Rig media type for one of IMAGE_MEDIA_TYPES. None lets the provider sniff it.
@@ -132,70 +135,90 @@ pub(super) fn tool_to_rig(tool: &ToolDefinition) -> RigTool {
     }
 }
 
+/// What a model answered, in core types.
+#[derive(Default)]
+pub(crate) struct Reply {
+    /// The text.
+    pub text: String,
+    /// What it reasoned on the way.
+    pub reasoning: String,
+    /// The tools it wants to call.
+    pub tool_calls: Vec<ToolCall>,
+}
+
 /// Maps Rig response content into core types: text, reasoning, and calls. Media is dropped.
-pub(crate) fn from_rig(choice: Vec<AssistantContent>) -> (String, String, Vec<ToolCall>) {
-    let mut text = String::new();
-    let mut reasoning = String::new();
-    let mut calls = Vec::new();
-    for item in choice {
+pub(crate) fn from_rig(content: Vec<AssistantContent>) -> Reply {
+    let mut reply = Reply::default();
+    for item in content {
         match item {
-            AssistantContent::Text(block) => text.push_str(&block.text),
-            AssistantContent::ToolCall(call) => {
-                let id = call
-                    .provider
-                    .as_ref()
-                    .map_or_else(|| call.id.to_string(), |provider| provider.call_id.clone());
-                calls.push(ToolCall {
-                    id,
-                    name: call.function.name,
-                    arguments: call.function.arguments,
-                });
-            }
+            AssistantContent::Text(block) => reply.text.push_str(&block.text),
+            AssistantContent::ToolCall(call) => reply.tool_calls.push(tool_call(call)),
             AssistantContent::Reasoning(thought) => {
-                for block in thought.content {
-                    if let ReasoningContent::Text { text, .. } | ReasoningContent::Summary(text) =
-                        block
-                    {
-                        if !reasoning.is_empty() {
-                            reasoning.push('\n');
-                        }
-                        reasoning.push_str(&text);
-                    }
-                }
+                add_reasoning(&mut reply.reasoning, thought.content);
             }
             AssistantContent::Image(_) => {}
         }
     }
-    (text, reasoning, calls)
+    reply
+}
+
+/// One tool call, under the id the provider gave it when there is one.
+fn tool_call(call: RigToolCall) -> ToolCall {
+    let id = match &call.provider {
+        Some(provider) => provider.call_id.clone(),
+        None => call.id.to_string(),
+    };
+    ToolCall {
+        id,
+        name: call.function.name,
+        arguments: call.function.arguments,
+    }
+}
+
+/// Adds each readable block of a thought to the reasoning, one per line.
+fn add_reasoning(reasoning: &mut String, blocks: Vec<ReasoningContent>) {
+    for block in blocks {
+        let (ReasoningContent::Text { text, .. } | ReasoningContent::Summary(text)) = block else {
+            continue;
+        };
+        if !reasoning.is_empty() {
+            reasoning.push('\n');
+        }
+        reasoning.push_str(&text);
+    }
 }
 
 /// The ModelError a Rig completion error maps to.
-pub(super) fn map_error(error: CompletionError) -> ModelError {
-    use ::rig_core::http_client::Error as Http;
+pub(super) fn model_error(error: CompletionError) -> ModelError {
     match error {
-        CompletionError::HttpError(http) => match http {
-            Http::InvalidStatusCode(status) => ModelError::Status {
-                status: status.as_u16(),
-                body: String::new(),
-            },
-            Http::InvalidStatusCodeWithMessage(status, body) => ModelError::Status {
-                status: status.as_u16(),
-                body: body.chars().take(500).collect(),
-            },
-            other => {
-                let text = other.to_string();
-                if text.contains("timed out") {
-                    ModelError::Timeout
-                } else {
-                    ModelError::Transport(text)
-                }
-            }
-        },
-        CompletionError::JsonError(json) => ModelError::Malformed(json.to_string()),
+        CompletionError::HttpError(error) => http_error(error),
+        CompletionError::JsonError(error) => ModelError::Malformed(error.to_string()),
         CompletionError::ResponseError(text) | CompletionError::ProviderError(text) => {
             ModelError::Transport(text)
         }
         other => ModelError::Malformed(other.to_string()),
+    }
+}
+
+/// The ModelError a failed HTTP call maps to: the status when there was one, else what broke.
+fn http_error(error: HttpError) -> ModelError {
+    match error {
+        HttpError::InvalidStatusCode(status) => ModelError::Status {
+            status: status.as_u16(),
+            body: String::new(),
+        },
+        HttpError::InvalidStatusCodeWithMessage(status, body) => ModelError::Status {
+            status: status.as_u16(),
+            body: body.chars().take(MAX_ERROR_BODY_CHARS).collect(),
+        },
+        other => {
+            let text = other.to_string();
+            if text.contains("timed out") {
+                ModelError::Timeout
+            } else {
+                ModelError::Transport(text)
+            }
+        }
     }
 }
 

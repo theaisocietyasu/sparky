@@ -11,6 +11,7 @@ use axum::{Json, Router};
 use serde_json::json;
 use uuid::Uuid;
 
+use crate::core::text::one_line;
 use crate::core::traits::conversation::ConversationStore;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::conversation::message::Role;
@@ -154,8 +155,7 @@ fn parse_id(id: &str) -> Result<Uuid, Response> {
 
 /// A title on one line, cut to max_chars.
 fn short_title(title: &str, max_chars: usize) -> String {
-    let words: Vec<&str> = title.split_whitespace().collect();
-    words.join(" ").chars().take(max_chars).collect()
+    one_line(title).chars().take(max_chars).collect()
 }
 
 /// A stored message as the page shows it. Tool traffic and empty messages are not shown.

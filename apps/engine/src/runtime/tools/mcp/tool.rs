@@ -6,9 +6,13 @@ use rmcp::service::{Peer, RoleClient};
 use serde_json::Value;
 
 use super::fill::Fill;
+use crate::core::text::cut;
 use crate::core::traits::tools::Tool;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::tools::{ToolDefinition, ToolError, ToolOutput};
+
+/// Ends a result that was too long to hand back whole.
+const CUT_MARK: &str = "\n…[truncated]";
 
 /// One remote MCP tool, callable through the harness.
 pub struct McpTool {
@@ -50,7 +54,7 @@ impl Tool for McpTool {
             }));
         }
         Ok(ToolOutput {
-            content: truncate(text, self.max_output_chars),
+            content: cut(&text, self.max_output_chars, CUT_MARK),
             data: result.structured_content,
             sources: Vec::new(),
         })
@@ -69,15 +73,6 @@ fn text_of(result: &CallToolResult) -> String {
         }
     }
     text
-}
-
-/// Text cut to max characters, saying so when something was cut.
-fn truncate(text: String, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text;
-    }
-    let kept: String = text.chars().take(max).collect();
-    format!("{kept}\n…[truncated]")
 }
 
 // when the server is down, the proxy in front of it answers with a pretty html error page and the

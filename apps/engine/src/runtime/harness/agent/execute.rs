@@ -12,9 +12,10 @@ use super::run::{Run, ToolOutcome};
 use super::spans::record_failure;
 use super::step::StepOutcome;
 use crate::core::clock::elapsed_ms;
+use crate::core::text::cut_bytes;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::conversation::message::{Message, ToolCall};
-use crate::core::types::safety::redact::{masked, redact, redact_text, truncate};
+use crate::core::types::safety::redact::{masked, redact, redact_text};
 use crate::core::types::tools::{RiskClass, ToolError};
 use crate::core::types::trace::{RunStatus, TraceEvent};
 
@@ -294,6 +295,6 @@ fn traced_result(risk: RiskClass, content: &str, limit: usize) -> String {
     if risk == RiskClass::ReadAuthenticated {
         masked(content)
     } else {
-        truncate(&redact_text(content), limit)
+        cut_bytes(&redact_text(content), limit)
     }
 }

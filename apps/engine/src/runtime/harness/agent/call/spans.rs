@@ -4,8 +4,9 @@ use tracing::Span;
 use tracing::field::Empty;
 
 use super::attempt::ModelCall;
+use crate::core::text::cut_bytes;
 use crate::core::types::model::{ModelRequest, ModelResponse};
-use crate::core::types::safety::redact::{json, truncate};
+use crate::core::types::safety::redact::json;
 use crate::runtime::harness::agent::Agent;
 
 impl Agent {
@@ -17,7 +18,7 @@ impl Agent {
         request: &ModelRequest,
     ) -> Span {
         let limit = self.config.max_span_value_chars;
-        let prompt = truncate(&json(&self.traced_messages(&request.messages)), limit);
+        let prompt = cut_bytes(&json(&self.traced_messages(&request.messages)), limit);
         tracing::info_span!(
             "llm",
             "gen_ai.operation.name" = "chat",
@@ -41,7 +42,7 @@ impl Agent {
             "session.id" = %call.ctx.conversation_id,
             "user.id" = %call.ctx.user_id,
             "sparky.span" = "llm",
-            "sparky.tools" = %truncate(&json(&request.tools), limit),
+            "sparky.tools" = %cut_bytes(&json(&request.tools), limit),
             "sparky.step" = call.step,
             "sparky.attempt" = attempt,
             "sparky.thinking" = request.thinking,
@@ -70,7 +71,7 @@ pub(in crate::runtime::harness::agent) fn record_reply(
     span.record("gen_ai.usage.output_tokens", completion_tokens);
     span.record("llm.token_count.completion", completion_tokens);
 
-    let shown = truncate(&json(&[response.as_message()]), limit);
+    let shown = cut_bytes(&json(&[response.as_message()]), limit);
     span.record("gen_ai.output.messages", shown.as_str());
     span.record("output.value", shown.as_str());
 }

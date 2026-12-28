@@ -19,13 +19,13 @@ use self::address::parse_url;
 use self::fetch::{FetchedPage, PageFetcher};
 use self::html::{html_text, html_title, looks_like_html};
 use crate::core::config::ReadPage;
+use crate::core::text::{cut, one_line};
 use crate::core::traits::knowledge::discovery::Discovery;
 use crate::core::traits::tools::Tool;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::knowledge::evidence::Citation;
 use crate::core::types::tools::{RiskClass, ToolDefinition, ToolError, ToolOutput};
 use crate::runtime::tools::args::require_text;
-use crate::runtime::tools::text::{cut, one_line};
 
 /// Name of the page reading tool.
 pub const READ_PAGE: &str = "read_page";

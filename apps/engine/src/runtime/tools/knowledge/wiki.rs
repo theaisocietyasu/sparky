@@ -9,13 +9,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::core::config::Wikipedia as WikipediaConfig;
+use crate::core::text::cut;
 use crate::core::traits::tools::Tool;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::tools::{RiskClass, ToolDefinition, ToolError, ToolOutput};
 use crate::runtime::tools::args::require_text;
 use crate::runtime::tools::http;
 use crate::runtime::tools::output::structured;
-use crate::runtime::tools::text::cut;
 
 /// Name of the Wikipedia tool.
 pub const WIKIPEDIA_LOOKUP: &str = "wikipedia_lookup";

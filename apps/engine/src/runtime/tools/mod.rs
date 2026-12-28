@@ -23,6 +23,5 @@ mod args;
 mod built;
 mod http;
 mod output;
-mod text;
 
 pub use built::Built;

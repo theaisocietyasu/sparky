@@ -262,7 +262,7 @@ fn only_files_within_the_cap_are_accepted_and_names_cannot_leave_the_workspace()
         };
         let safe = format!("upload-{}", file.safe_name());
         assert!(
-            crate::core::types::tools::sandbox::workspace_path(&safe).is_ok(),
+            crate::core::types::tools::sandbox::validate_file_name(&safe).is_ok(),
             "{name} became {safe}, which the workspace refuses"
         );
     }

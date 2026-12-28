@@ -7,19 +7,19 @@ use super::conclude::Stop;
 use super::run::{Inputs, Run};
 use super::spans::{current_trace_id, record_outcome, resume_span, run_span};
 use super::step::StepOutcome;
+use crate::core::text::cut_bytes;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::agent::{AgentError, Answer};
 use crate::core::types::conversation::message::{Message, ToolCall};
 use crate::core::types::model::ModelError;
 use crate::core::types::safety::policy::PendingAction;
-use crate::core::types::safety::redact::truncate;
 use crate::core::types::trace::{RunStatus, TraceEvent};
 
 impl Agent {
     /// Runs one user message to completion; one CHAIN span per request, conversation as session.
     pub async fn run(&self, ctx: &RequestContext, input: &str) -> Result<Answer, AgentError> {
         let limit = self.config.max_span_value_chars;
-        let span = run_span(ctx, &truncate(input, limit));
+        let span = run_span(ctx, &cut_bytes(input, limit));
         let result = self.run_turn(ctx, input).instrument(span.clone()).await;
         record_outcome(&span, &result, limit);
         result

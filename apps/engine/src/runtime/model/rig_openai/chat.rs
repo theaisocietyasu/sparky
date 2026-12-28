@@ -2,20 +2,21 @@
 
 use ::rig_core::completion::{
     AssistantContent, CompletionModel as _, CompletionRequest, FinishReason as RigFinish,
-    ToolDefinition as RigTool,
+    ToolDefinition as RigTool, Usage as RigUsage,
 };
 use ::rig_core::message::ToolChoice;
 use ::rig_core::providers::openai::{CompletionModel, CompletionsClient};
 use ::rig_core::streaming::StreamedAssistantContent;
 use async_trait::async_trait;
 use futures::StreamExt as _;
+use serde_json::Value;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::core::traits::model::ModelProvider;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::model::{ModelDelta, ModelError, ModelRequest, ModelResponse, Usage};
 use crate::runtime::model::rig_openai::convert::{
-    finish_reason, from_rig, map_error, to_rig, tool_to_rig, with_thinking,
+    Reply, finish_reason, from_rig, model_error, to_rig, tool_to_rig, with_thinking,
 };
 
 /// ModelProvider over the chat-completions model of Rig.
@@ -24,7 +25,7 @@ pub struct RigChat {
     model: CompletionModel,
     name: String,
     /// Provider-specific request fields sent with every completion.
-    additional_params: serde_json::Value,
+    additional_params: Value,
 }
 
 impl RigChat {
@@ -32,7 +33,7 @@ impl RigChat {
     pub fn new(
         client: CompletionsClient,
         model_name: impl Into<String>,
-        additional_params: serde_json::Value,
+        additional_params: Value,
     ) -> Self {
         let name = model_name.into();
         Self {
@@ -41,9 +42,7 @@ impl RigChat {
             additional_params,
         }
     }
-}
 
-impl RigChat {
     /// A model request in the shape Rig sends.
     fn to_rig_request(&self, request: &ModelRequest) -> Result<CompletionRequest, ModelError> {
         let (preamble, chat_history) = to_rig(&request.messages)?;
@@ -68,16 +67,19 @@ impl RigChat {
     fn to_model_response(
         &self,
         choice: Vec<AssistantContent>,
-        usage: ::rig_core::completion::Usage,
+        usage: RigUsage,
         reported: Option<&RigFinish>,
     ) -> ModelResponse {
-        let (content, reasoning, tool_calls) = from_rig(choice);
-        let finish_reason = finish_reason(reported, &content, &tool_calls);
-        ModelResponse {
-            content,
+        let Reply {
+            text,
             reasoning,
             tool_calls,
-            finish_reason,
+        } = from_rig(choice);
+        ModelResponse {
+            finish_reason: finish_reason(reported, &text, &tool_calls),
+            content: text,
+            reasoning,
+            tool_calls,
             usage: Usage {
                 prompt_tokens: u32::try_from(usage.input_tokens).unwrap_or(u32::MAX),
                 completion_tokens: u32::try_from(usage.output_tokens).unwrap_or(u32::MAX),
@@ -95,7 +97,7 @@ impl ModelProvider for RigChat {
         request: ModelRequest,
     ) -> Result<ModelResponse, ModelError> {
         let request = self.to_rig_request(&request)?;
-        let response = self.model.completion(request).await.map_err(map_error)?;
+        let response = self.model.completion(request).await.map_err(model_error)?;
         Ok(self.to_model_response(response.choice, response.usage, None))
     }
 
@@ -106,13 +108,13 @@ impl ModelProvider for RigChat {
         deltas: UnboundedSender<ModelDelta>,
     ) -> Result<ModelResponse, ModelError> {
         let request = self.to_rig_request(&request)?;
-        let mut stream = self.model.stream(request).await.map_err(map_error)?;
-        let mut usage = ::rig_core::completion::Usage::new();
+        let mut stream = self.model.stream(request).await.map_err(model_error)?;
+        let mut usage = RigUsage::new();
         let mut reported = None;
         let mut finished = false;
         while let Some(item) = stream.next().await {
             // A closed receiver means nobody is watching; the completion continues.
-            match item.map_err(map_error)? {
+            match item.map_err(model_error)? {
                 StreamedAssistantContent::ReasoningDelta { reasoning, .. } => {
                     let _ = deltas.send(ModelDelta::Reasoning(reasoning));
                 }

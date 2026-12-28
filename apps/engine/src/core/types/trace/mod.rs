@@ -1,6 +1,7 @@
 //! TraceEvent, RunStatus, TraceRecord.
 
-pub mod plain;
+mod detailed;
+mod plain;
 pub mod progress;
 pub mod status;
 
@@ -15,6 +16,9 @@ use crate::core::types::memory::MemoryKind;
 use crate::core::types::model::{FinishReason, Usage};
 use crate::core::types::safety::guardrail::Stage;
 use crate::core::types::safety::policy::Decision;
+
+/// The slot the answer draft is written to.
+pub const ANSWER_SLOT: &str = "answer";
 
 /// One thing that happened during a request. Never carries secrets or raw credentials.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -286,9 +290,6 @@ impl TraceEvent {
         }
     }
 }
-
-/// The slot the answer draft is written to.
-pub const ANSWER_SLOT: &str = "answer";
 
 /// A trace event with its envelope.
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -23,8 +23,8 @@ use super::state::SandboxState;
 use crate::core::traits::tools::sandbox::Sandbox;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::tools::sandbox::{
-    SandboxCommand, SandboxError, SandboxOutput, SandboxRequest, SandboxSession, ensure_command,
-    session_name, workspace_path,
+    SandboxCommand, SandboxError, SandboxOutput, SandboxRequest, SandboxSession, validate_command,
+    validate_file_name, validate_session_name,
 };
 
 pub use limits::WasmLimits;
@@ -57,8 +57,12 @@ impl Sandbox for WasmSandbox {
         ctx: &RequestContext,
         request: &SandboxRequest,
     ) -> Result<SandboxOutput, SandboxError> {
-        ensure_command(&request.command)?;
-        let session = request.session.as_deref().map(session_name).transpose()?;
+        validate_command(&request.command)?;
+        let session = request
+            .session
+            .as_deref()
+            .map(validate_session_name)
+            .transpose()?;
         let workspace = self.open_workspace(ctx).await?;
 
         let budget = self.limits.timeout.min(ctx.remaining());
@@ -108,8 +112,8 @@ impl Sandbox for WasmSandbox {
         name: &str,
         content: &[u8],
     ) -> Result<String, SandboxError> {
-        session_name(session)?;
-        let file = workspace_path(name)?;
+        validate_session_name(session)?;
+        let file = validate_file_name(name)?;
         let workspace = self.open_workspace(ctx).await?;
         tokio::fs::write(workspace.path.join(&file), content)
             .await
