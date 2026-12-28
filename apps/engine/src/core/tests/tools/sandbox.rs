@@ -18,7 +18,7 @@ fn ctx() -> RequestContext {
 
 #[test]
 fn every_flag_that_seals_the_container_is_passed_once_with_its_value() {
-    let args = ContainerSandbox::new(Limits::default()).args();
+    let args = ContainerSandbox::new(Limits::default()).throwaway_args();
 
     // Each sealing flag appears exactly once, followed by its value.
     for (flag, value) in [
@@ -296,7 +296,7 @@ fn a_session_call_keeps_the_container_and_a_plain_call_does_not() {
 
     let s = ContainerSandbox::new(Limits::default());
     // Without a session the container is removed when the command exits.
-    assert!(s.args().contains(&"--rm".to_owned()));
+    assert!(s.throwaway_args().contains(&"--rm".to_owned()));
     // The sealing flags are the same on both paths.
     let seal = s.seal().join(" ");
     assert!(seal.contains("--network none"), "{seal}");
@@ -413,23 +413,22 @@ fn a_caller_holding_the_most_sessions_loses_the_least_recently_used_one() {
         .map(|n| ContainerSandbox::container_name(&ctx, n))
         .collect();
     for name in &names {
-        s.note_used(name, "held", true);
+        s.state.note_run(name, "held");
         // Distinct instants, so the oldest is unambiguous.
         std::thread::sleep(Duration::from_millis(2));
     }
     // Another caller's sessions never count against this one.
     let other = RequestContext::new("g", "someone-else", Duration::from_secs(5));
-    s.note_used(
+    s.state.note_run(
         &ContainerSandbox::container_name(&other, "theirs"),
         "theirs",
-        true,
     );
 
     let evicted = s.least_recently_used(&ctx);
     assert_eq!(evicted.as_ref(), names.first());
 
     // Using the oldest again makes the other one the candidate.
-    s.note_used(&names[0], "first", true);
+    s.state.note_run(&names[0], "first");
     assert_eq!(s.least_recently_used(&ctx).as_ref(), names.get(1));
 }
 
@@ -440,18 +439,16 @@ fn a_session_idle_past_its_budget_is_swept_and_a_fresh_one_is_not() {
         ..Limits::default()
     });
     let name = ContainerSandbox::container_name(&ctx(), "stale");
-    s.note_used(&name, "idle", true);
+    s.state.note_run(&name, "idle");
     assert_eq!(s.idle_sessions(), vec![name]);
 
     let fresh = ContainerSandbox::new(Limits {
         session_idle_secs: 3_600,
         ..Limits::default()
     });
-    fresh.note_used(
-        &ContainerSandbox::container_name(&ctx(), "warm"),
-        "warm",
-        true,
-    );
+    fresh
+        .state
+        .note_run(&ContainerSandbox::container_name(&ctx(), "warm"), "warm");
     assert_eq!(fresh.idle_sessions().len(), 0);
 }
 
@@ -607,10 +604,10 @@ async fn a_call_that_ends_any_way_at_all_leaves_nothing_reported_as_running() {
 
 #[test]
 fn every_container_the_engine_starts_is_labelled_so_it_can_be_found_again() {
-    use crate::runtime::tools::sandbox::container::LABEL;
+    use crate::runtime::tools::sandbox::container::seal::LABEL;
 
     let sandbox = ContainerSandbox::new(Limits::default());
-    for args in [sandbox.seal(), sandbox.args()] {
+    for args in [sandbox.seal(), sandbox.throwaway_args()] {
         let at = args.iter().position(|a| a == "--label");
         assert_eq!(
             at.and_then(|i| args.get(i + 1)).map(String::as_str),
@@ -780,7 +777,7 @@ fn past_the_engine_wide_cap_the_least_recently_used_session_of_anyone_goes() {
     for user in ["ana", "ben", "cy"] {
         let ctx = RequestContext::new("g", user, Duration::from_secs(5));
         let name = ContainerSandbox::container_name(&ctx, "s");
-        s.note_used(&name, "s", true);
+        s.state.note_run(&name, "s");
         names.push(name);
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -789,7 +786,7 @@ fn past_the_engine_wide_cap_the_least_recently_used_session_of_anyone_goes() {
         max_sessions_total: 10,
         ..Limits::default()
     });
-    small.note_used(&names[0], "s", true);
+    small.state.note_run(&names[0], "s");
     assert!(
         small.least_recently_used_overall().is_none(),
         "under the cap nothing goes"

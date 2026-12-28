@@ -1,5 +1,6 @@
 //! Shared foundations: config, telemetry, types, traits, and tests. Imports nothing else here.
 
+pub mod clock;
 pub mod config;
 pub mod telemetry;
 pub mod traits;

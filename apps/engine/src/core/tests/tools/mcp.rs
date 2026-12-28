@@ -5,10 +5,11 @@ use serde_json::json;
 use crate::core::tests::support::ctx;
 use crate::core::types::conversation::Visibility;
 use crate::core::types::tools::{RiskClass, ToolError};
-use crate::runtime::tools::mcp::{
-    Fill, compact_schema, is_private, platform_name, platform_risk, required_only, risk_for,
-    take_confirm, take_member,
-};
+use crate::runtime::tools::mcp::fill::Fill;
+use crate::runtime::tools::mcp::platform::{platform_name, starts_with_any};
+use crate::runtime::tools::mcp::risk::{pinned_risk, platform_risk, risk_for, unoffered};
+use crate::runtime::tools::mcp::schema::{compact_schema, required_only};
+use crate::runtime::tools::mcp::tool::is_html;
 
 #[test]
 fn reads_and_inspection_run_freely() {
@@ -89,8 +90,6 @@ fn compact_schema_trims_descriptions_and_noise() {
 fn a_pinned_risk_replaces_the_one_derived_from_the_name() {
     use std::collections::BTreeMap;
 
-    use crate::runtime::tools::mcp::pinned_risk;
-
     let risks = BTreeMap::from([
         ("update_event".to_owned(), RiskClass::Destructive),
         ("list_events".to_owned(), RiskClass::ReadAuthenticated),
@@ -110,8 +109,6 @@ fn a_pinned_risk_replaces_the_one_derived_from_the_name() {
 #[test]
 fn a_pin_the_server_does_not_list_is_reported() {
     use std::collections::BTreeMap;
-
-    use crate::runtime::tools::mcp::unoffered;
 
     let risks = BTreeMap::from([
         ("create_event".to_owned(), RiskClass::ExternalWrite),
@@ -155,7 +152,7 @@ fn the_confirm_argument_is_hidden_from_the_model() {
     let Some(map) = schema.as_object_mut() else {
         unreachable!("schema is an object")
     };
-    assert!(take_confirm(map));
+    assert!(Fill::take_from(map, false).confirm);
     assert_eq!(
         schema,
         json!({"type": "object", "properties": {"key": {"type": "string"}}, "required": ["key"]})
@@ -164,17 +161,17 @@ fn the_confirm_argument_is_hidden_from_the_model() {
     let Some(map) = plain.as_object_mut() else {
         unreachable!("schema is an object")
     };
-    assert!(!take_confirm(map));
+    assert!(!Fill::take_from(map, false).confirm);
 }
 
 #[test]
 fn a_private_prefix_matches_the_tools_it_names() {
     let prefixes = vec!["canvas.".to_owned()];
-    assert!(is_private("canvas.grades", &prefixes));
-    assert!(is_private("canvas.assignment_grades", &prefixes));
-    assert!(!is_private("knowledge.query", &prefixes));
-    assert!(!is_private("org.info", &prefixes));
-    assert!(!is_private("canvas.grades", &[String::new()]));
+    assert!(starts_with_any("canvas.grades", &prefixes));
+    assert!(starts_with_any("canvas.assignment_grades", &prefixes));
+    assert!(!starts_with_any("knowledge.query", &prefixes));
+    assert!(!starts_with_any("org.info", &prefixes));
+    assert!(!starts_with_any("canvas.grades", &[String::new()]));
 }
 
 #[test]
@@ -188,7 +185,7 @@ fn the_member_argument_is_hidden_from_the_model() {
     let Some(map) = schema.as_object_mut() else {
         unreachable!("schema is an object")
     };
-    assert!(take_member(map));
+    assert!(Fill::take_from(map, true).member);
     assert_eq!(
         schema,
         json!({"type": "object", "properties": {}, "required": [], "additionalProperties": false})
@@ -248,7 +245,6 @@ fn a_public_platform_tool_sends_the_arguments_as_given() {
 
 #[test]
 fn a_proxy_error_page_reads_as_html_and_a_result_does_not() {
-    use crate::runtime::tools::mcp::is_html;
     assert!(is_html(
         "  <!DOCTYPE html> <html lang=\"en\"><title>Waiting</title>"
     ));

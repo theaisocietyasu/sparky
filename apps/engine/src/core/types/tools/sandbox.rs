@@ -93,6 +93,14 @@ pub enum SandboxError {
     Refused(String),
 }
 
+/// Refuses a command with nothing in it.
+pub fn ensure_command(command: &str) -> Result<(), SandboxError> {
+    if command.trim().is_empty() {
+        return Err(SandboxError::Refused("the command is empty".into()));
+    }
+    Ok(())
+}
+
 /// A container-safe session name; refused if empty, too long, or not alnum, hyphen, underscore.
 pub fn session_name(raw: &str) -> Result<String, SandboxError> {
     let name = raw.trim();

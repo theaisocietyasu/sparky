@@ -11,8 +11,9 @@ use crate::core::traits::tools::sandbox::Sandbox;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::tools::sandbox::{SandboxError, SandboxRequest};
 use crate::runtime::tools::sandbox::Wording;
+use crate::runtime::tools::sandbox::wasm::limits::Folders;
 use crate::runtime::tools::sandbox::wasm::runner::package_id;
-use crate::runtime::tools::sandbox::wasm::{Folders, WasmLimits, WasmSandbox};
+use crate::runtime::tools::sandbox::wasm::{WasmLimits, WasmSandbox};
 
 /// A fresh folder under the system temp folder.
 fn scratch() -> PathBuf {

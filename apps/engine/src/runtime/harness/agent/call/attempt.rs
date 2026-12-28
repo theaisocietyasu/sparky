@@ -6,13 +6,13 @@ use tracing::{Instrument, Span};
 
 use super::retry::backoff;
 use super::spans::record_reply;
+use crate::core::clock::elapsed_ms;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::agent::thinking::ThinkingChoice;
 use crate::core::types::conversation::message::Message;
 use crate::core::types::model::{ModelError, ModelResponse};
 use crate::core::types::trace::TraceEvent;
 use crate::runtime::harness::agent::Agent;
-use crate::runtime::harness::agent::run::elapsed_ms;
 use crate::runtime::harness::agent::spans::record_failure;
 
 /// What one model call is asked, the same for every attempt.

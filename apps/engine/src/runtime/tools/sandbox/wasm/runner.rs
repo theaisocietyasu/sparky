@@ -21,6 +21,7 @@ use wasmer_wasix::runtime::task_manager::tokio::TokioTaskManager;
 use wasmer_wasix::virtual_fs::{
     ArcFile, AsyncReadExt, AsyncSeekExt, BufferFile, NullFile, VirtualFile,
 };
+use wasmer_wasix::{WasiError, WasiRuntimeError};
 
 /// Subcommand the engine runs itself under to be the child.
 pub const SUBCOMMAND: &str = "sandbox-run";
@@ -29,32 +30,26 @@ pub const SUBCOMMAND: &str = "sandbox-run";
 pub const GUEST_WORK: &str = "/work";
 
 /// Package that runs the command. Every other package is put on its PATH.
-const SHELL: &str = "wasmer/bash";
+pub const SHELL: &str = "wasmer/bash";
 
 /// Exit status of a child that could not run the command at all.
 pub const SETUP_FAILED: i32 = 125;
 
-/// Why the command did not run.
-#[derive(Debug, thiserror::Error)]
-pub enum RunError {
-    /// The packages or the runtime could not be set up.
-    #[error("{0}")]
-    Setup(String),
-}
+/// Bytes of each stream kept when the engine passed no usable cap.
+const DEFAULT_CAP_BYTES: usize = 16_384;
 
-fn setup(error: impl std::fmt::Display) -> RunError {
-    RunError::Setup(error.to_string())
-}
+/// Set before every command. bash in WASIX does not read the environment it is given.
+const ENVIRONMENT: &str = "HOME=/work PYTHON_COLORS=0 NO_COLOR=1 TERM=dumb";
 
-/// The registry name and version of a file named namespace__name@version.webc.
-pub fn package_id(path: &Path) -> Option<(String, semver::Version)> {
-    let stem = path.file_name()?.to_str()?.strip_suffix(".webc")?;
-    let (name, version) = stem.split_once('@')?;
-    let (namespace, name) = name.split_once("__")?;
-    Some((
-        format!("{namespace}/{name}"),
-        semver::Version::parse(version).ok()?,
-    ))
+/// The folders a run reads and writes.
+#[derive(Debug, Clone, Copy)]
+pub struct RunFolders<'a> {
+    /// The packages, each file named namespace__name@version.webc.
+    pub packages: &'a Path,
+    /// Compiled modules.
+    pub cache: &'a Path,
+    /// The student folder, mapped to GUEST_WORK.
+    pub work: &'a Path,
 }
 
 /// What the command printed and how it ended.
@@ -66,6 +61,18 @@ pub struct Ran {
     pub stdout: Vec<u8>,
     /// Standard error, cut at the cap.
     pub stderr: Vec<u8>,
+}
+
+/// Why the command did not run.
+#[derive(Debug, thiserror::Error)]
+pub enum RunError {
+    /// The packages or the runtime could not be set up.
+    #[error("{0}")]
+    Setup(String),
+}
+
+fn setup_error(error: impl std::fmt::Display) -> RunError {
+    RunError::Setup(error.to_string())
 }
 
 /// Runs the child: args are packages, cache and work folders and an output cap; stdin is the command.
@@ -81,14 +88,12 @@ pub fn main(args: &[String]) -> i32 {
     if std::io::stdin().read_to_string(&mut command).is_err() {
         return SETUP_FAILED;
     }
-    let cap = cap.parse().unwrap_or(16_384);
-    match run(
-        Path::new(packages),
-        Path::new(cache),
-        Path::new(work),
-        &command,
-        cap,
-    ) {
+    let folders = RunFolders {
+        packages: Path::new(packages),
+        cache: Path::new(cache),
+        work: Path::new(work),
+    };
+    match run(folders, &command, cap.parse().unwrap_or(DEFAULT_CAP_BYTES)) {
         Ok(ran) => {
             let _ = std::io::stdout().write_all(&ran.stdout);
             let _ = std::io::stderr().write_all(&ran.stderr);
@@ -101,106 +106,119 @@ pub fn main(args: &[String]) -> i32 {
     }
 }
 
-/// Runs command with bash over work, every package in packages on its PATH and no network.
-pub fn run(
-    packages: &Path,
-    cache: &Path,
-    work: &Path,
-    command: &str,
-    cap: usize,
-) -> Result<Ran, RunError> {
+/// Runs command with bash over the work folder, every package on its PATH and no network.
+pub fn run(folders: RunFolders<'_>, command: &str, cap: usize) -> Result<Ran, RunError> {
     let tokio = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .map_err(setup)?;
-    tokio.block_on(run_in(packages, cache, work, command, cap))
+        .map_err(setup_error)?;
+    tokio.block_on(async {
+        let mut runtime = build_runtime(folders.cache);
+        let files = load_packages(folders.packages, &mut runtime)?;
+        let Some(shell) = files.get(SHELL) else {
+            return Err(setup_error(format!(
+                "no {SHELL} package in {}",
+                folders.packages.display()
+            )));
+        };
+        let shell = open_package(shell, &runtime).await?;
+        let mut tools = Vec::new();
+        for (name, path) in &files {
+            if name != SHELL {
+                tools.push(open_package(path, &runtime).await?);
+            }
+        }
+        run_shell(runtime, shell, tools, folders.work, command, cap).await
+    })
+}
+
+/// The registry name and version of a file named namespace__name@version.webc.
+pub fn package_id(path: &Path) -> Option<(String, semver::Version)> {
+    let stem = path.file_name()?.to_str()?.strip_suffix(".webc")?;
+    let (name, version) = stem.split_once('@')?;
+    let (namespace, name) = name.split_once("__")?;
+    let version = semver::Version::parse(version).ok()?;
+    Some((format!("{namespace}/{name}"), version))
+}
+
+/// A runtime that compiles once, keeps what it compiled in cache, and has no network.
+fn build_runtime(cache: &Path) -> PluggableRuntime {
+    let tasks = Arc::new(TokioTaskManager::new(tokio::runtime::Handle::current()));
+    let mut runtime = PluggableRuntime::new(Arc::clone(&tasks) as Arc<_>);
+    let compiler = wasmer::sys::Cranelift::default();
+    runtime.set_engine(wasmer::sys::EngineBuilder::new(compiler).engine().into());
+    runtime.set_networking_implementation(UnsupportedVirtualNetworking::default());
+    runtime
+        .set_module_cache(SharedCache::default().with_fallback(FileSystemCache::new(cache, tasks)));
+    runtime
 }
 
 /// The packages in folder by registry name, loaded into the runtime source and loader.
-fn load(folder: &Path, rt: &mut PluggableRuntime) -> Result<HashMap<String, PathBuf>, RunError> {
+fn load_packages(
+    folder: &Path,
+    runtime: &mut PluggableRuntime,
+) -> Result<HashMap<String, PathBuf>, RunError> {
     let mut source = InMemorySource::new();
     let loader = BuiltinPackageLoader::new();
     let mut files = HashMap::new();
-    for entry in std::fs::read_dir(folder).map_err(setup)? {
-        let path = entry.map_err(setup)?.path();
+    for entry in std::fs::read_dir(folder).map_err(setup_error)? {
+        let path = entry.map_err(setup_error)?.path();
         let Some((name, version)) = package_id(&path) else {
             continue;
         };
-        let mut summary = PackageSummary::from_webc_file(&path).map_err(setup)?;
+        let mut summary = PackageSummary::from_webc_file(&path).map_err(setup_error)?;
         summary.pkg.id = PackageId::new_named(name.clone(), version);
-        let container = wasmer_package::utils::from_disk(&path).map_err(setup)?;
+        let container = wasmer_package::utils::from_disk(&path).map_err(setup_error)?;
         loader.insert_cached(summary.dist.webc_sha256, &container);
         source.add(summary);
         files.insert(name, path);
     }
-    rt.set_source(source);
-    rt.set_package_loader(loader);
+    runtime.set_source(source);
+    runtime.set_package_loader(loader);
     Ok(files)
 }
 
-async fn run_in(
-    packages: &Path,
-    cache: &Path,
+/// One package, ready to run.
+async fn open_package(path: &Path, runtime: &PluggableRuntime) -> Result<BinaryPackage, RunError> {
+    let container = wasmer_package::utils::from_disk(path).map_err(setup_error)?;
+    BinaryPackage::from_webc(&container, runtime)
+        .await
+        .map_err(setup_error)
+}
+
+/// Runs the command with bash and the tools beside it, and collects what it printed.
+async fn run_shell(
+    runtime: PluggableRuntime,
+    shell: BinaryPackage,
+    tools: Vec<BinaryPackage>,
     work: &Path,
     command: &str,
     cap: usize,
 ) -> Result<Ran, RunError> {
-    let tasks = Arc::new(TokioTaskManager::new(tokio::runtime::Handle::current()));
-    let mut rt = PluggableRuntime::new(Arc::clone(&tasks) as Arc<_>);
-    rt.set_engine(
-        wasmer::sys::EngineBuilder::new(wasmer::sys::Cranelift::default())
-            .engine()
-            .into(),
-    );
-    rt.set_networking_implementation(UnsupportedVirtualNetworking::default());
-    rt.set_module_cache(
-        SharedCache::default().with_fallback(FileSystemCache::new(cache, tasks.clone())),
-    );
-    let files = load(packages, &mut rt)?;
-    let shell_file = files
-        .get(SHELL)
-        .ok_or_else(|| RunError::Setup(format!("no {SHELL} package in {}", packages.display())))?;
-    let open = |path: &Path| wasmer_package::utils::from_disk(path).map_err(setup);
-    let shell = BinaryPackage::from_webc(&open(shell_file)?, &rt)
-        .await
-        .map_err(setup)?;
-    let mut tools = Vec::new();
-    for (name, path) in &files {
-        if name != SHELL {
-            tools.push(
-                BinaryPackage::from_webc(&open(path)?, &rt)
-                    .await
-                    .map_err(setup)?,
-            );
-        }
-    }
     let stdout = ArcFile::new(Box::<BufferFile>::default());
     let stderr = ArcFile::new(Box::<BufferFile>::default());
-    let (out, err) = (stdout.clone(), stderr.clone());
-    // bash in WASIX does not read the environment it is given, so the script sets it.
-    let script =
-        format!("export HOME={GUEST_WORK} PYTHON_COLORS=0 NO_COLOR=1 TERM=dumb\n{command}");
-    let host = work.to_path_buf();
-    let rt = Arc::new(rt);
+    let (guest_stdout, guest_stderr) = (stdout.clone(), stderr.clone());
+    let script = format!("export {ENVIRONMENT}\n{command}");
+    let workspace = MappedDirectory {
+        host: work.to_path_buf(),
+        guest: GUEST_WORK.into(),
+    };
     let ended = tokio::task::spawn_blocking(move || {
         WasiRunner::new()
             .with_args(["-c", script.as_str()])
             .with_injected_packages(tools)
-            .with_mapped_directories([MappedDirectory {
-                host,
-                guest: GUEST_WORK.into(),
-            }])
+            .with_mapped_directories([workspace])
             .with_current_dir(GUEST_WORK)
             .with_stdin(Box::<NullFile>::default())
-            .with_stdout(Box::new(out) as Box<dyn VirtualFile + Send + Sync>)
-            .with_stderr(Box::new(err) as Box<dyn VirtualFile + Send + Sync>)
-            .run_command("bash", &shell, RuntimeOrEngine::Runtime(rt))
+            .with_stdout(Box::new(guest_stdout) as Box<dyn VirtualFile + Send + Sync>)
+            .with_stderr(Box::new(guest_stderr) as Box<dyn VirtualFile + Send + Sync>)
+            .run_command("bash", &shell, RuntimeOrEngine::Runtime(Arc::new(runtime)))
     })
     .await
-    .map_err(setup)?;
+    .map_err(setup_error)?;
     let exit_code = match ended {
         Ok(()) => 0,
-        Err(error) => exit_code(&error).ok_or_else(|| setup(format!("{error:#}")))?,
+        Err(error) => exit_code_of(&error).ok_or_else(|| setup_error(format!("{error:#}")))?,
     };
     Ok(Ran {
         exit_code,
@@ -210,21 +228,18 @@ async fn run_in(
 }
 
 /// The exit status a run that ended with a non-zero code carries.
-fn exit_code(error: &anyhow::Error) -> Option<i32> {
-    error.chain().find_map(|cause| {
-        cause
-            .downcast_ref::<wasmer_wasix::WasiError>()
-            .and_then(|error| match error {
-                wasmer_wasix::WasiError::Exit(code) => Some(code.raw()),
-                _ => None,
-            })
-            .or_else(|| {
-                cause
-                    .downcast_ref::<wasmer_wasix::WasiRuntimeError>()
-                    .and_then(wasmer_wasix::WasiRuntimeError::as_exit_code)
-                    .map(|code| code.raw())
-            })
-    })
+fn exit_code_of(error: &anyhow::Error) -> Option<i32> {
+    for cause in error.chain() {
+        if let Some(WasiError::Exit(code)) = cause.downcast_ref::<WasiError>() {
+            return Some(code.raw());
+        }
+        if let Some(error) = cause.downcast_ref::<WasiRuntimeError>()
+            && let Some(code) = error.as_exit_code()
+        {
+            return Some(code.raw());
+        }
+    }
+    None
 }
 
 /// The first cap bytes written to file.

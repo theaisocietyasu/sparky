@@ -1,7 +1,8 @@
 //! Keeping the turns, recording the outcome, and building the answer.
 
 use super::Agent;
-use super::run::{Run, elapsed_ms};
+use super::run::Run;
+use crate::core::clock::elapsed_ms;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::agent::{AgentError, Answer};
 use crate::core::types::conversation::Visibility;

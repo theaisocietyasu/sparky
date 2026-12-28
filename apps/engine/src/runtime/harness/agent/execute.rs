@@ -8,9 +8,10 @@ use tracing::{Instrument, Span};
 
 use super::Agent;
 use super::conclude::Stop;
-use super::run::{Run, ToolOutcome, elapsed_ms};
+use super::run::{Run, ToolOutcome};
 use super::spans::record_failure;
 use super::step::StepOutcome;
+use crate::core::clock::elapsed_ms;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::conversation::message::{Message, ToolCall};
 use crate::core::types::safety::redact::{masked, redact, redact_text, truncate};

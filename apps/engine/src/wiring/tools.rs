@@ -24,7 +24,7 @@ use crate::core::types::tools::sandbox::Limits as SandboxLimits;
 use crate::runtime::harness::tools::ToolSet;
 use crate::runtime::tools::account::canvas;
 use crate::runtime::tools::knowledge::search::Search;
-use crate::runtime::tools::mcp::{self, McpLimits};
+use crate::runtime::tools::mcp::{self, McpLimits, PlatformServer};
 use crate::runtime::tools::memory::{self, MemoryRules, MemoryTasks};
 use crate::runtime::tools::remind::{self, RemindRules};
 use crate::runtime::tools::sandbox::{
@@ -124,16 +124,16 @@ pub(crate) async fn build_tools(
         config.platform.mcp_endpoint(),
         config.platform.token.as_ref(),
     ) {
-        let remote = mcp::connect_platform(
+        let server = PlatformServer {
             url,
-            token.expose_secret(),
-            &config.platform.mcp_tools,
-            &config.platform.mcp_private,
-            &config.platform.mcp_skip,
-            &McpLimits::from(&config.mcp),
-        )
-        .await
-        .map_err(|error| anyhow::anyhow!("platform mcp at {url}: {error}"))?;
+            token: token.expose_secret(),
+            allow: &config.platform.mcp_tools,
+            private: &config.platform.mcp_private,
+            skip: &config.platform.mcp_skip,
+        };
+        let remote = mcp::connect_platform(server, &McpLimits::from(&config.mcp))
+            .await
+            .map_err(|error| anyhow::anyhow!("platform mcp at {url}: {error}"))?;
         let mut registered = 0;
         for tool in remote {
             if disabled(&tool.definition().name) {

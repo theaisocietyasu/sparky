@@ -185,9 +185,8 @@ async fn a_deadline_is_said_once_across_passes() {
 #[tokio::test]
 async fn the_week_plan_is_said_once_on_a_sunday() {
     let store = open().await;
-    let sunday = match Utc.with_ymd_and_hms(2026, 11, 8, 19, 0, 0) {
-        chrono::LocalResult::Single(moment) => moment,
-        _ => unreachable!("a valid time"),
+    let Some(sunday) = Utc.with_ymd_and_hms(2026, 11, 8, 19, 0, 0).single() else {
+        unreachable!("a valid time")
     };
     let in_three_days = due_at(sunday + Duration::days(3), "Lab 4");
     let nudger = nudger(&store, vec![in_three_days], None, 10);
