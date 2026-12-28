@@ -2,10 +2,11 @@
 
 use async_trait::async_trait;
 use chrono::Utc;
+use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
-use super::{database, stamp};
+use super::column::{column_error, row_limit, stamp};
 use crate::core::traits::conversation::ConversationStore;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::conversation::message::{Message, Role};
@@ -16,6 +17,9 @@ use crate::core::types::store::StoreError;
 
 /// The row role of a summary.
 const SUMMARY: &str = "summary";
+
+/// Most words of a search that are looked for.
+const MAX_SEARCH_WORDS: usize = 12;
 
 /// The role column of a message. The whole message, its own role included, is the content.
 fn row_role(message: &Message) -> &'static str {
@@ -28,14 +32,39 @@ fn row_role(message: &Message) -> &'static str {
     }
 }
 
-/// One message as the content column.
-fn content(message: &Message) -> Result<String, StoreError> {
+/// A message as the content column holds it.
+fn to_content(message: &Message) -> Result<String, StoreError> {
     serde_json::to_string(message).map_err(|error| StoreError::Database(error.to_string()))
 }
 
-/// One message from the content column.
-fn message(text: &str) -> Result<Message, StoreError> {
-    serde_json::from_str(text).map_err(|error| StoreError::Database(format!("message: {error}")))
+/// The message in a content column.
+fn from_content(text: &str) -> Result<Message, StoreError> {
+    serde_json::from_str(text).map_err(|error| column_error("message", error))
+}
+
+/// The message of a row, kept at position.
+fn read_message(row: &SqliteRow, position: i64) -> Result<StoredMessage, StoreError> {
+    let text: String = row.try_get("content")?;
+    Ok(StoredMessage {
+        position,
+        message: from_content(&text)?,
+    })
+}
+
+/// The message a conversation is a thread of, None when it is not a thread.
+fn read_parent(row: &SqliteRow) -> Result<Option<Parent>, StoreError> {
+    let id: Option<String> = row.try_get("parent_id")?;
+    let position: Option<i64> = row.try_get("parent_seq")?;
+    let (Some(id), Some(position)) = (id, position) else {
+        return Ok(None);
+    };
+    let Ok(conversation_id) = Uuid::parse_str(&id) else {
+        return Ok(None);
+    };
+    Ok(Some(Parent {
+        conversation_id,
+        position,
+    }))
 }
 
 // the search syntax has its own operators, so a normal "-" or a quote from a student is a syntax
@@ -45,10 +74,18 @@ fn fts_query(query: &str) -> Option<String> {
     let words: Vec<String> = query
         .split(|character: char| !character.is_alphanumeric())
         .filter(|word| word.chars().count() > 1)
-        .take(12)
+        .take(MAX_SEARCH_WORDS)
         .map(|word| format!("\"{}\"*", word.to_lowercase()))
         .collect();
     (!words.is_empty()).then(|| words.join(" OR "))
+}
+
+/// One row to add to a conversation.
+struct NewRow {
+    role: &'static str,
+    content: String,
+    /// The last message a summary stands for, None on a normal message.
+    covers: Option<i64>,
 }
 
 /// Conversations held in the SQLite file.
@@ -63,13 +100,9 @@ impl SqliteConversations {
     }
 
     /// Writes rows to the request conversation in one transaction, or NotOwned.
-    async fn write(
-        &self,
-        ctx: &RequestContext,
-        rows: &[(&str, String, Option<i64>)],
-    ) -> Result<(), StoreError> {
+    async fn write(&self, ctx: &RequestContext, rows: &[NewRow]) -> Result<(), StoreError> {
         let now = stamp(Utc::now());
-        let mut transaction = self.pool.begin().await.map_err(database)?;
+        let mut transaction = self.pool.begin().await?;
         // the ownership check is inside the update itself. zero rows touched means its not your
         // conversation, and nothing gets written.
         let touched = sqlx::query(
@@ -80,26 +113,25 @@ impl SqliteConversations {
         .bind(&ctx.tenant_id)
         .bind(&ctx.user_id)
         .execute(&mut *transaction)
-        .await
-        .map_err(database)?;
+        .await?;
         if touched.rows_affected() == 0 {
             return Err(StoreError::NotOwned);
         }
-        for (role, body, covers) in rows {
+        for row in rows {
             sqlx::query(
                 "INSERT INTO messages (conversation_id, role, content, covers, created_at) \
                  VALUES (?, ?, ?, ?, ?)",
             )
             .bind(ctx.conversation_id.to_string())
-            .bind(role)
-            .bind(body)
-            .bind(covers)
+            .bind(row.role)
+            .bind(&row.content)
+            .bind(row.covers)
             .bind(&now)
             .execute(&mut *transaction)
-            .await
-            .map_err(database)?;
+            .await?;
         }
-        transaction.commit().await.map_err(database)
+        transaction.commit().await?;
+        Ok(())
     }
 
     /// Whether the request conversation belongs to the caller, at any visibility.
@@ -111,9 +143,53 @@ impl SqliteConversations {
         .bind(&ctx.tenant_id)
         .bind(&ctx.user_id)
         .fetch_optional(&self.pool)
-        .await
-        .map_err(database)?;
+        .await?;
         Ok(found.is_some())
+    }
+
+    /// The latest summary of a conversation, at the position it covers. None on a short chat.
+    async fn latest_summary(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Option<StoredMessage>, StoreError> {
+        let row = sqlx::query(
+            "SELECT seq, content, covers FROM messages WHERE conversation_id = ? AND role = ? \
+             ORDER BY seq DESC LIMIT 1",
+        )
+        .bind(conversation_id)
+        .bind(SUMMARY)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let seq: i64 = row.try_get("seq")?;
+        let covers: Option<i64> = row.try_get("covers")?;
+        read_message(&row, covers.unwrap_or(seq)).map(Some)
+    }
+
+    /// The newest messages past position, oldest first, summaries left out.
+    async fn messages_after(
+        &self,
+        conversation_id: &str,
+        position: i64,
+        limit: usize,
+    ) -> Result<Vec<StoredMessage>, StoreError> {
+        let newest_first = sqlx::query(
+            "SELECT seq, content FROM messages WHERE conversation_id = ? AND role != ? AND seq > ? \
+             ORDER BY seq DESC LIMIT ?",
+        )
+        .bind(conversation_id)
+        .bind(SUMMARY)
+        .bind(position)
+        .bind(row_limit(limit.max(1)))
+        .fetch_all(&self.pool)
+        .await?;
+        let mut messages = Vec::with_capacity(newest_first.len());
+        for row in newest_first.iter().rev() {
+            messages.push(read_message(row, row.try_get("seq")?)?);
+        }
+        Ok(messages)
     }
 }
 
@@ -134,8 +210,7 @@ impl ConversationStore for SqliteConversations {
         .bind(&now)
         .bind(&now)
         .execute(&self.pool)
-        .await
-        .map_err(database)?;
+        .await?;
         let same = sqlx::query(
             "SELECT 1 FROM conversations WHERE id = ? AND tenant_id = ? AND user_id = ? \
              AND channel_id = ? AND visibility = ?",
@@ -146,8 +221,7 @@ impl ConversationStore for SqliteConversations {
         .bind(channel_id)
         .bind(ctx.visibility.as_str())
         .fetch_optional(&self.pool)
-        .await
-        .map_err(database)?;
+        .await?;
         match same {
             Some(_) => Ok(()),
             None => Err(StoreError::NotOwned),
@@ -164,8 +238,7 @@ impl ConversationStore for SqliteConversations {
         .bind(&ctx.user_id)
         .bind(ctx.visibility.as_str())
         .fetch_optional(&self.pool)
-        .await
-        .map_err(database)?;
+        .await?;
         Ok(found.is_some())
     }
 
@@ -181,57 +254,26 @@ impl ConversationStore for SqliteConversations {
             return Ok(Vec::new());
         }
         let id = ctx.conversation_id.to_string();
-        let summary = sqlx::query(
-            "SELECT seq, content, covers FROM messages WHERE conversation_id = ? AND role = ? \
-             ORDER BY seq DESC LIMIT 1",
-        )
-        .bind(&id)
-        .bind(SUMMARY)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(database)?;
-        let mut out = Vec::new();
-        let mut start = 0_i64;
-        if let Some(row) = summary {
-            let seq: i64 = row.try_get("seq").map_err(database)?;
-            let covers: Option<i64> = row.try_get("covers").map_err(database)?;
-            start = covers.unwrap_or(seq);
-            let text: String = row.try_get("content").map_err(database)?;
-            out.push(StoredMessage {
-                position: start,
-                message: message(&text)?,
-            });
-        }
-        let limit = i64::try_from(limit.max(1)).unwrap_or(i64::MAX);
-        let recent = sqlx::query(
-            "SELECT seq, content FROM messages WHERE conversation_id = ? AND role != ? AND seq > ? \
-             ORDER BY seq DESC LIMIT ?",
-        )
-        .bind(&id)
-        .bind(SUMMARY)
-        .bind(start)
-        .bind(limit)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(database)?;
-        for row in recent.iter().rev() {
-            let text: String = row.try_get("content").map_err(database)?;
-            out.push(StoredMessage {
-                position: row.try_get("seq").map_err(database)?,
-                message: message(&text)?,
-            });
-        }
-        Ok(out)
+        let summary = self.latest_summary(&id).await?;
+        let covered = summary.as_ref().map_or(0, |summary| summary.position);
+        let mut messages = Vec::new();
+        messages.extend(summary);
+        messages.extend(self.messages_after(&id, covered, limit).await?);
+        Ok(messages)
     }
 
     async fn append(&self, ctx: &RequestContext, turns: &[Message]) -> Result<(), StoreError> {
         if turns.is_empty() {
             return Ok(());
         }
-        let rows = turns
-            .iter()
-            .map(|message| Ok((row_role(message), content(message)?, None)))
-            .collect::<Result<Vec<_>, StoreError>>()?;
+        let mut rows = Vec::with_capacity(turns.len());
+        for message in turns {
+            rows.push(NewRow {
+                role: row_role(message),
+                content: to_content(message)?,
+                covers: None,
+            });
+        }
         self.write(ctx, &rows).await
     }
 
@@ -246,8 +288,12 @@ impl ConversationStore for SqliteConversations {
                 "covers must be a message position".into(),
             ));
         }
-        self.write(ctx, &[(SUMMARY, content(summary)?, Some(covers))])
-            .await
+        let row = NewRow {
+            role: SUMMARY,
+            content: to_content(summary)?,
+            covers: Some(covers),
+        };
+        self.write(ctx, &[row]).await
     }
 
     async fn latest(
@@ -264,15 +310,14 @@ impl ConversationStore for SqliteConversations {
         .bind(channel_id)
         .bind(ctx.visibility.as_str())
         .fetch_optional(&self.pool)
-        .await
-        .map_err(database)?;
+        .await?;
         let Some(row) = row else {
             return Ok(None);
         };
-        let id: String = row.try_get("id").map_err(database)?;
+        let id: String = row.try_get("id")?;
         Uuid::parse_str(&id)
             .map(Some)
-            .map_err(|error| StoreError::Database(format!("conversation id {id}: {error}")))
+            .map_err(|error| column_error(&format!("conversation id {id}"), error))
     }
 
     async fn end(&self, ctx: &RequestContext, channel_id: &str) -> Result<u64, StoreError> {
@@ -286,8 +331,7 @@ impl ConversationStore for SqliteConversations {
         .bind(channel_id)
         .bind(home_id(&ctx.tenant_id, &ctx.user_id).to_string())
         .execute(&self.pool)
-        .await
-        .map_err(database)?;
+        .await?;
         Ok(ended.rows_affected())
     }
 
@@ -297,7 +341,6 @@ impl ConversationStore for SqliteConversations {
         channel_id: &str,
         limit: usize,
     ) -> Result<Vec<ConversationSummary>, StoreError> {
-        let limit = i64::try_from(limit.max(1)).unwrap_or(i64::MAX);
         let rows = sqlx::query(
             "SELECT c.id, c.updated_at, c.parent_id, c.parent_seq, (SELECT m.content FROM messages m \
              WHERE m.conversation_id = c.id AND m.role = 'user' ORDER BY m.seq LIMIT 1) AS first \
@@ -308,32 +351,24 @@ impl ConversationStore for SqliteConversations {
         .bind(&ctx.user_id)
         .bind(channel_id)
         .bind(home_id(&ctx.tenant_id, &ctx.user_id).to_string())
-        .bind(limit)
+        .bind(row_limit(limit.max(1)))
         .fetch_all(&self.pool)
-        .await
-        .map_err(database)?;
-        let mut out = Vec::new();
-        for row in rows {
-            let first: Option<String> = row.try_get("first").map_err(database)?;
+        .await?;
+        let mut summaries = Vec::new();
+        for row in &rows {
+            let first: Option<String> = row.try_get("first")?;
+            // a conversation without a question has no title, so there is nothing to show.
             let Some(first) = first else {
                 continue;
             };
-            let parent_id: Option<String> = row.try_get("parent_id").map_err(database)?;
-            let parent_seq: Option<i64> = row.try_get("parent_seq").map_err(database)?;
-            let parent = parent_id.zip(parent_seq).and_then(|(id, position)| {
-                Uuid::parse_str(&id).ok().map(|conversation_id| Parent {
-                    conversation_id,
-                    position,
-                })
-            });
-            out.push(ConversationSummary {
-                id: row.try_get("id").map_err(database)?,
-                title: message(&first)?.content,
-                updated_at: row.try_get("updated_at").map_err(database)?,
-                parent,
+            summaries.push(ConversationSummary {
+                id: row.try_get("id")?,
+                title: from_content(&first)?.content,
+                updated_at: row.try_get("updated_at")?,
+                parent: read_parent(row)?,
             });
         }
-        Ok(out)
+        Ok(summaries)
     }
 
     async fn search(
@@ -358,18 +393,17 @@ impl ConversationStore for SqliteConversations {
         .bind(&ctx.tenant_id)
         .bind(&ctx.user_id)
         .bind(ctx.conversation_id.to_string())
-        .bind(i64::try_from(limit.max(1)).unwrap_or(i64::MAX))
+        .bind(row_limit(limit.max(1)))
         .fetch_all(&self.pool)
-        .await
-        .map_err(database)?;
+        .await?;
         rows.iter()
             .map(|row| {
                 Ok(ChatHit {
-                    conversation_id: row.try_get("id").map_err(database)?,
-                    channel_id: row.try_get("channel_id").map_err(database)?,
-                    role: row.try_get("role").map_err(database)?,
-                    snippet: row.try_get("snippet").map_err(database)?,
-                    at: row.try_get("created_at").map_err(database)?,
+                    conversation_id: row.try_get("id")?,
+                    channel_id: row.try_get("channel_id")?,
+                    role: row.try_get("role")?,
+                    snippet: row.try_get("snippet")?,
+                    at: row.try_get("created_at")?,
                 })
             })
             .collect()
@@ -393,8 +427,7 @@ impl ConversationStore for SqliteConversations {
         .bind(&ctx.user_id)
         .bind(parent.position)
         .execute(&self.pool)
-        .await
-        .map_err(database)?;
+        .await?;
         Ok(())
     }
 
@@ -403,21 +436,19 @@ impl ConversationStore for SqliteConversations {
             return Ok(false);
         }
         let id = ctx.conversation_id.to_string();
-        let mut transaction = self.pool.begin().await.map_err(database)?;
+        let mut transaction = self.pool.begin().await?;
         sqlx::query("DELETE FROM messages WHERE conversation_id = ?")
             .bind(&id)
             .execute(&mut *transaction)
-            .await
-            .map_err(database)?;
+            .await?;
         let gone =
             sqlx::query("DELETE FROM conversations WHERE id = ? AND tenant_id = ? AND user_id = ?")
                 .bind(&id)
                 .bind(&ctx.tenant_id)
                 .bind(&ctx.user_id)
                 .execute(&mut *transaction)
-                .await
-                .map_err(database)?;
-        transaction.commit().await.map_err(database)?;
+                .await?;
+        transaction.commit().await?;
         Ok(gone.rows_affected() > 0)
     }
 }

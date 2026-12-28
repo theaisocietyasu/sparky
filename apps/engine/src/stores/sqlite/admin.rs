@@ -8,10 +8,13 @@ use chrono::Utc;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqlitePool};
 
-use super::{database, stamp};
+use super::column::{column_error, row_limit, stamp};
 use crate::core::traits::admin::AdminStore;
 use crate::core::types::admin::{AdminChange, ChangeKind, HeldAction, NewChange};
 use crate::core::types::store::StoreError;
+
+/// The columns read_change needs.
+const COLUMNS: &str = "id, kind, key, value, actor_user_id, created_at";
 
 /// Admin changes held in the SQLite file.
 pub struct SqliteAdmin {
@@ -25,23 +28,21 @@ impl SqliteAdmin {
     }
 }
 
-/// A stored change.
-fn change(row: &SqliteRow) -> Result<AdminChange, StoreError> {
-    let kind: String = row.try_get("kind").map_err(database)?;
-    let value: String = row.try_get("value").map_err(database)?;
+/// The change a row holds.
+fn read_change(row: &SqliteRow) -> Result<AdminChange, StoreError> {
+    let kind: String = row.try_get("kind")?;
+    let value: String = row.try_get("value")?;
     Ok(AdminChange {
-        id: row.try_get("id").map_err(database)?,
+        id: row.try_get("id")?,
         kind: ChangeKind::parse(&kind)
             .ok_or_else(|| StoreError::Database(format!("admin change kind {kind}")))?,
-        key: row.try_get("key").map_err(database)?,
+        key: row.try_get("key")?,
         value: serde_json::from_str(&value)
-            .map_err(|error| StoreError::Database(format!("admin change value: {error}")))?,
-        actor: row.try_get("actor_user_id").map_err(database)?,
-        created_at: row.try_get("created_at").map_err(database)?,
+            .map_err(|error| column_error("admin change value", error))?,
+        actor: row.try_get("actor_user_id")?,
+        created_at: row.try_get("created_at")?,
     })
 }
-
-const COLUMNS: &str = "id, kind, key, value, actor_user_id, created_at";
 
 #[async_trait]
 impl AdminStore for SqliteAdmin {
@@ -59,9 +60,8 @@ impl AdminStore for SqliteAdmin {
         .bind(&new.actor)
         .bind(stamp(Utc::now()))
         .fetch_one(&self.pool)
-        .await
-        .map_err(database)?;
-        change(&row)
+        .await?;
+        read_change(&row)
     }
 
     async fn current(&self, tenant: &str) -> Result<Vec<AdminChange>, StoreError> {
@@ -72,9 +72,8 @@ impl AdminStore for SqliteAdmin {
         ))
         .bind(tenant)
         .fetch_all(&self.pool)
-        .await
-        .map_err(database)?;
-        rows.iter().map(change).collect()
+        .await?;
+        rows.iter().map(read_change).collect()
     }
 
     async fn history(&self, tenant: &str, limit: usize) -> Result<Vec<AdminChange>, StoreError> {
@@ -82,11 +81,10 @@ impl AdminStore for SqliteAdmin {
             "SELECT {COLUMNS} FROM admin_changes WHERE tenant_id = ? ORDER BY id DESC LIMIT ?"
         ))
         .bind(tenant)
-        .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+        .bind(row_limit(limit))
         .fetch_all(&self.pool)
-        .await
-        .map_err(database)?;
-        rows.iter().map(change).collect()
+        .await?;
+        rows.iter().map(read_change).collect()
     }
 
     async fn change(&self, tenant: &str, id: i64) -> Result<Option<AdminChange>, StoreError> {
@@ -96,9 +94,8 @@ impl AdminStore for SqliteAdmin {
         .bind(tenant)
         .bind(id)
         .fetch_optional(&self.pool)
-        .await
-        .map_err(database)?;
-        row.as_ref().map(change).transpose()
+        .await?;
+        row.as_ref().map(read_change).transpose()
     }
 
     async fn held(&self, tenant: &str) -> Result<Vec<HeldAction>, StoreError> {
@@ -110,19 +107,17 @@ impl AdminStore for SqliteAdmin {
         .bind(tenant)
         .bind(stamp(Utc::now()))
         .fetch_all(&self.pool)
-        .await
-        .map_err(database)?;
+        .await?;
         rows.iter()
             .map(|row| {
                 Ok(HeldAction {
-                    token: row.try_get("token").map_err(database)?,
-                    user_id: row.try_get("user_id").map_err(database)?,
+                    token: row.try_get("token")?,
+                    user_id: row.try_get("user_id")?,
                     tool: row
-                        .try_get::<Option<String>, _>("tool")
-                        .map_err(database)?
+                        .try_get::<Option<String>, _>("tool")?
                         .unwrap_or_default(),
-                    created_at: row.try_get("created_at").map_err(database)?,
-                    expires_at: row.try_get("expires_at").map_err(database)?,
+                    created_at: row.try_get("created_at")?,
+                    expires_at: row.try_get("expires_at")?,
                 })
             })
             .collect()
@@ -139,8 +134,7 @@ impl AdminStore for SqliteAdmin {
         .bind(tenant)
         .bind(&now)
         .execute(&self.pool)
-        .await
-        .map_err(database)?;
+        .await?;
         Ok(done.rows_affected() == 1)
     }
 }

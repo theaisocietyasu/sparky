@@ -7,10 +7,11 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
-use reqwest::Client;
 use reqwest::redirect::Policy;
+use reqwest::{Client, Response};
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
 use crate::core::traits::identity::DiscordIdentity;
 use crate::core::types::http::web::{DiscordUser, GuildAccess, IdentityError};
@@ -46,17 +47,6 @@ struct RawGuild {
     permissions: String,
 }
 
-/// The short reason a request failed, without the URL or body.
-fn failure(error: &reqwest::Error) -> String {
-    if error.is_timeout() {
-        "timed out".to_owned()
-    } else if error.is_connect() {
-        "could not connect".to_owned()
-    } else {
-        "request failed".to_owned()
-    }
-}
-
 impl DiscordOAuth {
     /// Builds the client over the API base, the application id and secret, and a request budget.
     pub fn new(
@@ -69,7 +59,7 @@ impl DiscordOAuth {
             .timeout(timeout)
             .redirect(Policy::none())
             .build()
-            .map_err(|error| IdentityError::Unreachable(failure(&error)))?;
+            .map_err(unreachable_error)?;
         Ok(Self {
             http,
             api: api.trim_end_matches('/').to_owned(),
@@ -79,31 +69,19 @@ impl DiscordOAuth {
     }
 
     /// A GET with the access token, read as T.
-    async fn get<T: serde::de::DeserializeOwned>(
-        &self,
-        path: &str,
-        token: &str,
-    ) -> Result<T, IdentityError> {
+    async fn get<T: DeserializeOwned>(&self, path: &str, token: &str) -> Result<T, IdentityError> {
         let response = self
             .http
             .get(format!("{}{path}", self.api))
             .bearer_auth(token)
             .send()
             .await
-            .map_err(|error| IdentityError::Unreachable(failure(&error)))?;
-        if !response.status().is_success() {
-            return Err(IdentityError::Refused(response.status().as_u16()));
-        }
-        response
-            .json()
-            .await
-            .map_err(|error| IdentityError::Malformed(failure(&error)))
+            .map_err(unreachable_error)?;
+        read_answer(response).await
     }
-}
 
-#[async_trait]
-impl DiscordIdentity for DiscordOAuth {
-    async fn sign_in(&self, code: &str, redirect_uri: &str) -> Result<DiscordUser, IdentityError> {
+    /// Trades the one time code for the access token of the student.
+    async fn exchange_code(&self, code: &str, redirect_uri: &str) -> Result<String, IdentityError> {
         let form = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("client_id", &self.client_id)
             .append_pair("client_secret", self.client_secret.expose_secret())
@@ -121,16 +99,49 @@ impl DiscordIdentity for DiscordOAuth {
             .body(form)
             .send()
             .await
-            .map_err(|error| IdentityError::Unreachable(failure(&error)))?;
-        if !response.status().is_success() {
-            return Err(IdentityError::Refused(response.status().as_u16()));
-        }
-        let token: TokenResponse = response
-            .json()
-            .await
-            .map_err(|error| IdentityError::Malformed(failure(&error)))?;
-        let user: RawUser = self.get("/users/@me", &token.access_token).await?;
-        let guilds: Vec<RawGuild> = self.get("/users/@me/guilds", &token.access_token).await?;
+            .map_err(unreachable_error)?;
+        let token: TokenResponse = read_answer(response).await?;
+        Ok(token.access_token)
+    }
+}
+
+/// The body of an answer read as T, or why Discord refused.
+async fn read_answer<T: DeserializeOwned>(response: Response) -> Result<T, IdentityError> {
+    if !response.status().is_success() {
+        return Err(IdentityError::Refused(response.status().as_u16()));
+    }
+    response.json().await.map_err(malformed_error)
+}
+
+#[allow(clippy::needless_pass_by_value)]
+/// An error for a request that never got an answer.
+fn unreachable_error(error: reqwest::Error) -> IdentityError {
+    IdentityError::Unreachable(failure_reason(&error))
+}
+
+#[allow(clippy::needless_pass_by_value)]
+/// An error for an answer that is not the shape we expect.
+fn malformed_error(error: reqwest::Error) -> IdentityError {
+    IdentityError::Malformed(failure_reason(&error))
+}
+
+/// The short reason a request failed, without the URL or body.
+fn failure_reason(error: &reqwest::Error) -> String {
+    if error.is_timeout() {
+        "timed out".to_owned()
+    } else if error.is_connect() {
+        "could not connect".to_owned()
+    } else {
+        "request failed".to_owned()
+    }
+}
+
+#[async_trait]
+impl DiscordIdentity for DiscordOAuth {
+    async fn sign_in(&self, code: &str, redirect_uri: &str) -> Result<DiscordUser, IdentityError> {
+        let token = self.exchange_code(code, redirect_uri).await?;
+        let user: RawUser = self.get("/users/@me", &token).await?;
+        let guilds: Vec<RawGuild> = self.get("/users/@me/guilds", &token).await?;
         Ok(DiscordUser {
             id: user.id,
             name: user.global_name.unwrap_or(user.username),

@@ -2,17 +2,22 @@
 
 use super::seal;
 use crate::stores::sqlite::Seal;
+use crate::stores::sqlite::seal::Sealed;
 
 #[test]
 fn sealed_text_opens_with_its_nonce_and_not_with_another_key() {
-    let Some((nonce, sealed)) = seal().seal("my student id is 1234") else {
+    let Ok(sealed) = seal().seal("the note", "my student id is 1234") else {
         unreachable!("the cipher seals")
     };
-    assert_ne!(sealed, b"my student id is 1234".to_vec());
+    assert_ne!(sealed.bytes, b"my student id is 1234");
     assert_eq!(
-        seal().open(&nonce, &sealed).as_deref(),
+        seal().open(&sealed).as_deref(),
         Some("my student id is 1234")
     );
-    assert_eq!(Seal::new(&[8; 32]).open(&nonce, &sealed), None);
-    assert_eq!(seal().open(&nonce[1..], &sealed), None);
+    assert_eq!(Seal::new(&[8; 32]).open(&sealed), None);
+    let short_nonce = Sealed {
+        nonce: sealed.nonce[1..].to_vec(),
+        ..sealed
+    };
+    assert_eq!(seal().open(&short_nonce), None);
 }

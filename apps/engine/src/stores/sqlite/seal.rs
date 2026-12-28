@@ -9,9 +9,31 @@
 
 use chacha20poly1305::aead::{Aead, AeadCore, KeyInit, OsRng};
 use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
+use sqlx::Row as _;
+use sqlx::sqlite::SqliteRow;
+
+use crate::core::types::store::StoreError;
 
 /// Length of an XChaCha20 nonce in bytes.
 const NONCE_BYTES: usize = 24;
+
+/// One sealed text, as its two columns hold it.
+pub struct Sealed {
+    /// The random number it was sealed with.
+    pub nonce: Vec<u8>,
+    /// The unreadable bytes.
+    pub bytes: Vec<u8>,
+}
+
+impl Sealed {
+    /// The nonce and sealed columns of a row.
+    pub(super) fn read(row: &SqliteRow) -> Result<Self, StoreError> {
+        Ok(Self {
+            nonce: row.try_get("nonce")?,
+            bytes: row.try_get("sealed")?,
+        })
+    }
+}
 
 /// Seals and opens memory text with one key.
 #[derive(Clone)]
@@ -27,17 +49,26 @@ impl Seal {
         }
     }
 
-    /// The nonce and the sealed bytes of text, or None if the cipher refused.
-    pub fn seal(&self, text: &str) -> Option<(Vec<u8>, Vec<u8>)> {
+    /// The text sealed. what names it in the error, when the cipher refuses.
+    pub fn seal(&self, what: &str, text: &str) -> Result<Sealed, StoreError> {
         let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
-        let sealed = self.cipher.encrypt(&nonce, text.as_bytes()).ok()?;
-        Some((nonce.to_vec(), sealed))
+        let bytes = self
+            .cipher
+            .encrypt(&nonce, text.as_bytes())
+            .map_err(|_| StoreError::Database(format!("{what} could not be sealed")))?;
+        Ok(Sealed {
+            nonce: nonce.to_vec(),
+            bytes,
+        })
     }
 
-    /// The text sealed under nonce, or None if the nonce, the key or the bytes do not match.
-    pub fn open(&self, nonce: &[u8], sealed: &[u8]) -> Option<String> {
-        let nonce: [u8; NONCE_BYTES] = nonce.try_into().ok()?;
-        let plain = self.cipher.decrypt(&XNonce::from(nonce), sealed).ok()?;
+    /// The text back in clear, or None if the nonce, the key or the bytes do not match.
+    pub fn open(&self, sealed: &Sealed) -> Option<String> {
+        let nonce: [u8; NONCE_BYTES] = sealed.nonce.as_slice().try_into().ok()?;
+        let plain = self
+            .cipher
+            .decrypt(&XNonce::from(nonce), sealed.bytes.as_slice())
+            .ok()?;
         String::from_utf8(plain).ok()
     }
 }

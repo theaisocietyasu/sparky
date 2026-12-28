@@ -8,7 +8,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use sqlx::SqlitePool;
 
-use super::{database, stamp};
+use super::column::stamp;
 use crate::core::types::store::StoreError;
 
 /// How often the prune runs and how long an idle conversation is kept.
@@ -42,15 +42,13 @@ pub async fn prune_once(
         sqlx::query("DELETE FROM memories WHERE expires_at IS NOT NULL AND expires_at <= ?")
             .bind(&at)
             .execute(pool)
-            .await
-            .map_err(database)?
+            .await?
             .rows_affected();
     let pending_actions =
         sqlx::query("DELETE FROM pending_actions WHERE status != 'pending' OR expires_at <= ?")
             .bind(&at)
             .execute(pool)
-            .await
-            .map_err(database)?
+            .await?
             .rows_affected();
     let conversations = match idle_days {
         Some(days) => {
@@ -58,8 +56,7 @@ pub async fn prune_once(
             sqlx::query("DELETE FROM conversations WHERE updated_at < ?")
                 .bind(cutoff)
                 .execute(pool)
-                .await
-                .map_err(database)?
+                .await?
                 .rows_affected()
         }
         None => 0,

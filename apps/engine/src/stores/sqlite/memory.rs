@@ -6,7 +6,8 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
-use super::{Seal, database, parse_stamp, stamp};
+use super::column::{read_optional_stamp, read_stamp, row_limit, stamp};
+use super::seal::{Seal, Sealed};
 use crate::core::traits::memory::MemoryStore;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::memory::{Memory, MemoryKind, NewMemory};
@@ -23,27 +24,6 @@ pub struct MemoryLimits {
     pub offset: FixedOffset,
 }
 
-/// One row to insert, as the import and remember write it.
-#[derive(Debug, Clone)]
-pub(super) struct MemoryRow {
-    /// Row id.
-    pub id: Uuid,
-    /// Kind.
-    pub kind: MemoryKind,
-    /// The text in clear.
-    pub content: String,
-    /// Sealed at rest.
-    pub sensitive: bool,
-    /// The conversation it came from.
-    pub source_conversation: Option<Uuid>,
-    /// The newest message of that conversation when it was written.
-    pub source_seq: Option<i64>,
-    /// When it was written.
-    pub created_at: DateTime<Utc>,
-    /// When it stops being recalled.
-    pub expires_at: Option<DateTime<Utc>>,
-}
-
 /// Memories held in the SQLite file.
 pub struct SqliteMemory {
     pool: SqlitePool,
@@ -51,8 +31,8 @@ pub struct SqliteMemory {
     limits: MemoryLimits,
 }
 
-/// The end of day due, by the local clock.
-fn end_of(due: NaiveDate, offset: FixedOffset) -> Option<DateTime<Utc>> {
+/// The last second of the day due, by the local clock.
+fn end_of_day(due: NaiveDate, offset: FixedOffset) -> Option<DateTime<Utc>> {
     let end = due.and_time(NaiveTime::from_hms_opt(23, 59, 59)?);
     offset
         .from_local_datetime(&end)
@@ -66,35 +46,50 @@ impl SqliteMemory {
         Self { pool, seal, limits }
     }
 
-    /// The memory from one row, or None when a sealed row does not open.
-    fn row(&self, row: &SqliteRow) -> Result<Option<Memory>, StoreError> {
-        let id: String = row.try_get("id").map_err(database)?;
-        let kind: String = row.try_get("kind").map_err(database)?;
-        let bytes: Vec<u8> = row.try_get("content").map_err(database)?;
-        let sensitive: bool = row.try_get("sensitive").map_err(database)?;
-        let content = if sensitive {
-            let nonce: Option<Vec<u8>> = row.try_get("nonce").map_err(database)?;
-            let opened = nonce.and_then(|nonce| self.seal.open(&nonce, &bytes));
-            // the key changed or the row is broken. lose this one memory, not the whole answer.
-            let Some(text) = opened else {
-                tracing::warn!(memory_id = %id, "a sealed memory does not open; left out of recall");
-                return Ok(None);
-            };
-            text
-        } else {
-            String::from_utf8(bytes).map_err(|error| StoreError::Database(error.to_string()))?
+    /// The memory a row holds, or None when a sealed row does not open.
+    fn read_memory(&self, row: &SqliteRow) -> Result<Option<Memory>, StoreError> {
+        let id: String = row.try_get("id")?;
+        let kind: String = row.try_get("kind")?;
+        // the key changed or the row is broken. lose this one memory, not the whole answer.
+        let Some(content) = self.read_content(row)? else {
+            tracing::warn!(memory_id = %id, "a sealed memory does not open; left out of recall");
+            return Ok(None);
         };
-        let created: String = row.try_get("created_at").map_err(database)?;
-        let expires: Option<String> = row.try_get("expires_at").map_err(database)?;
         Ok(Some(Memory {
             id: Uuid::parse_str(&id).map_err(|error| StoreError::Database(error.to_string()))?,
             kind: MemoryKind::parse(&kind)
                 .ok_or_else(|| StoreError::Database(format!("memory kind {kind} is unknown")))?,
             content,
-            sensitive,
-            created_at: parse_stamp(&created)?,
-            expires_at: expires.as_deref().map(parse_stamp).transpose()?,
+            sensitive: row.try_get("sensitive")?,
+            created_at: read_stamp(row, "created_at")?,
+            expires_at: read_optional_stamp(row, "expires_at")?,
         }))
+    }
+
+    /// The text of a row in clear, or None when it is sealed and does not open.
+    fn read_content(&self, row: &SqliteRow) -> Result<Option<String>, StoreError> {
+        let bytes: Vec<u8> = row.try_get("content")?;
+        let sensitive: bool = row.try_get("sensitive")?;
+        if !sensitive {
+            let text = String::from_utf8(bytes)
+                .map_err(|error| StoreError::Database(error.to_string()))?;
+            return Ok(Some(text));
+        }
+        let nonce: Option<Vec<u8>> = row.try_get("nonce")?;
+        let Some(nonce) = nonce else {
+            return Ok(None);
+        };
+        Ok(self.seal.open(&Sealed { nonce, bytes }))
+    }
+
+    /// When a memory stops being recalled: a task with a date at the end of that day, the rest never.
+    fn expiry(&self, memory: &NewMemory) -> Result<Option<DateTime<Utc>>, StoreError> {
+        let (MemoryKind::Task, Some(due)) = (memory.kind, memory.due) else {
+            return Ok(None);
+        };
+        let end = end_of_day(due, self.limits.offset)
+            .ok_or_else(|| StoreError::Database(format!("due date {due}")))?;
+        Ok(Some(end))
     }
 
     /// Deletes the oldest memories of the caller until one more fits under the cap.
@@ -103,20 +98,18 @@ impl SqliteMemory {
         connection: &mut SqliteConnection,
         ctx: &RequestContext,
     ) -> Result<(), StoreError> {
-        let (count,): (i64,) =
-            sqlx::query_as("SELECT COUNT(*) FROM memories WHERE tenant_id = ? AND user_id = ?")
+        let count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM memories WHERE tenant_id = ? AND user_id = ?")
                 .bind(&ctx.tenant_id)
                 .bind(&ctx.user_id)
                 .fetch_one(&mut *connection)
-                .await
-                .map_err(database)?;
-        let cap = i64::try_from(self.limits.max_per_user).unwrap_or(i64::MAX);
-        let over = count + 1 - cap;
+                .await?;
+        let over = count + 1 - row_limit(self.limits.max_per_user);
         if over <= 0 {
             return Ok(());
         }
         // why facts first? a lost fact comes up again on its own, a lost deadline hurts.
-        // Facts go first, then preferences, then tasks; oldest first within each.
+        // so facts go first, then preferences, then tasks. oldest first within each.
         sqlx::query(
             "DELETE FROM memories WHERE id IN (SELECT id FROM memories \
              WHERE tenant_id = ? AND user_id = ? ORDER BY \
@@ -127,50 +120,57 @@ impl SqliteMemory {
         .bind(&ctx.user_id)
         .bind(over)
         .execute(&mut *connection)
-        .await
-        .map_err(database)?;
+        .await?;
+        Ok(())
+    }
+
+    /// Writes one memory of the caller, sealed when it is sensitive.
+    async fn insert(
+        &self,
+        connection: &mut SqliteConnection,
+        ctx: &RequestContext,
+        memory: &Memory,
+        source_seq: Option<i64>,
+    ) -> Result<(), StoreError> {
+        let (content, nonce) = if memory.sensitive {
+            let sealed = self.seal.seal("a sensitive memory", &memory.content)?;
+            (sealed.bytes, Some(sealed.nonce))
+        } else {
+            (memory.content.as_bytes().to_vec(), None)
+        };
+        sqlx::query(
+            "INSERT INTO memories (id, tenant_id, user_id, kind, content, sensitive, nonce, \
+             source_conversation, source_seq, created_at, expires_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(memory.id.to_string())
+        .bind(&ctx.tenant_id)
+        .bind(&ctx.user_id)
+        .bind(memory.kind.as_str())
+        .bind(content)
+        .bind(memory.sensitive)
+        .bind(nonce)
+        .bind(ctx.conversation_id.to_string())
+        .bind(source_seq)
+        .bind(stamp(memory.created_at))
+        .bind(memory.expires_at.map(stamp))
+        .execute(connection)
+        .await?;
         Ok(())
     }
 }
 
-/// Inserts one memory for tenant and user, sealing it when it is sensitive. False if the id exists.
-pub(super) async fn insert(
+/// The newest message of the conversation a memory comes from, None when it has no message yet.
+async fn newest_message(
     connection: &mut SqliteConnection,
-    seal: &Seal,
-    tenant_id: &str,
-    user_id: &str,
-    memory: &MemoryRow,
-) -> Result<bool, StoreError> {
-    let (content, nonce) = if memory.sensitive {
-        let Some((nonce, sealed)) = seal.seal(&memory.content) else {
-            return Err(StoreError::Database(
-                "a sensitive memory could not be sealed".into(),
-            ));
-        };
-        (sealed, Some(nonce))
-    } else {
-        (memory.content.as_bytes().to_vec(), None)
-    };
-    let done = sqlx::query(
-        "INSERT INTO memories (id, tenant_id, user_id, kind, content, sensitive, nonce, \
-         source_conversation, source_seq, created_at, expires_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
-    )
-    .bind(memory.id.to_string())
-    .bind(tenant_id)
-    .bind(user_id)
-    .bind(memory.kind.as_str())
-    .bind(content)
-    .bind(memory.sensitive)
-    .bind(nonce)
-    .bind(memory.source_conversation.map(|id| id.to_string()))
-    .bind(memory.source_seq)
-    .bind(stamp(memory.created_at))
-    .bind(memory.expires_at.map(stamp))
-    .execute(connection)
-    .await
-    .map_err(database)?;
-    Ok(done.rows_affected() == 1)
+    ctx: &RequestContext,
+) -> Result<Option<i64>, StoreError> {
+    let newest: Option<i64> =
+        sqlx::query_scalar("SELECT MAX(seq) FROM messages WHERE conversation_id = ?")
+            .bind(ctx.conversation_id.to_string())
+            .fetch_one(connection)
+            .await?;
+    Ok(newest)
 }
 
 #[async_trait]
@@ -192,65 +192,32 @@ impl MemoryStore for SqliteMemory {
         .bind(stamp(soon))
         .bind(stamp(soon))
         .fetch_all(&self.pool)
-        .await
-        .map_err(database)?;
-        let mut out = Vec::with_capacity(rows.len());
+        .await?;
+        let mut memories = Vec::with_capacity(rows.len());
         for row in &rows {
-            if let Some(memory) = self.row(row)? {
-                out.push(memory);
+            if let Some(memory) = self.read_memory(row)? {
+                memories.push(memory);
             }
         }
-        Ok(out)
+        Ok(memories)
     }
 
-    async fn remember(
-        &self,
-        ctx: &RequestContext,
-        memory: &NewMemory,
-    ) -> Result<Memory, StoreError> {
-        let expires_at = match (memory.kind, memory.due) {
-            (MemoryKind::Task, Some(due)) => Some(
-                end_of(due, self.limits.offset)
-                    .ok_or_else(|| StoreError::Database(format!("due date {due}")))?,
-            ),
-            _ => None,
-        };
-        let mut transaction = self.pool.begin().await.map_err(database)?;
-        let source: Option<(i64,)> = sqlx::query_as(
-            "SELECT MAX(seq) FROM messages WHERE conversation_id = ? HAVING MAX(seq) IS NOT NULL",
-        )
-        .bind(ctx.conversation_id.to_string())
-        .fetch_optional(&mut *transaction)
-        .await
-        .map_err(database)?;
-        self.make_room(&mut transaction, ctx).await?;
-        let row = MemoryRow {
+    async fn remember(&self, ctx: &RequestContext, new: &NewMemory) -> Result<Memory, StoreError> {
+        let memory = Memory {
             id: Uuid::new_v4(),
-            kind: memory.kind,
-            content: memory.text.clone(),
-            sensitive: memory.sensitive,
-            source_conversation: Some(ctx.conversation_id),
-            source_seq: source.map(|(seq,)| seq),
+            kind: new.kind,
+            content: new.text.clone(),
+            sensitive: new.sensitive,
             created_at: Utc::now(),
-            expires_at,
+            expires_at: self.expiry(new)?,
         };
-        insert(
-            &mut transaction,
-            &self.seal,
-            &ctx.tenant_id,
-            &ctx.user_id,
-            &row,
-        )
-        .await?;
-        transaction.commit().await.map_err(database)?;
-        Ok(Memory {
-            id: row.id,
-            kind: row.kind,
-            content: row.content,
-            sensitive: row.sensitive,
-            created_at: row.created_at,
-            expires_at: row.expires_at,
-        })
+        let mut transaction = self.pool.begin().await?;
+        let source_seq = newest_message(&mut transaction, ctx).await?;
+        self.make_room(&mut transaction, ctx).await?;
+        self.insert(&mut transaction, ctx, &memory, source_seq)
+            .await?;
+        transaction.commit().await?;
+        Ok(memory)
     }
 
     async fn forget(&self, ctx: &RequestContext, id: Uuid) -> Result<bool, StoreError> {
@@ -260,8 +227,7 @@ impl MemoryStore for SqliteMemory {
                 .bind(&ctx.tenant_id)
                 .bind(&ctx.user_id)
                 .execute(&self.pool)
-                .await
-                .map_err(database)?;
+                .await?;
         Ok(done.rows_affected() == 1)
     }
 
@@ -270,8 +236,7 @@ impl MemoryStore for SqliteMemory {
             .bind(&ctx.tenant_id)
             .bind(&ctx.user_id)
             .execute(&self.pool)
-            .await
-            .map_err(database)?;
+            .await?;
         Ok(done.rows_affected())
     }
 }

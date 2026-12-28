@@ -4,13 +4,14 @@ use std::collections::HashSet;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use sqlx::{Row, SqlitePool};
-use uuid::Uuid;
+use sqlx::sqlite::SqliteRow;
+use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 
-use super::{Seal, database, home, parse_stamp, stamp};
+use super::column::{parse_stamp, row_limit, stamp};
+use super::home::{self, Delivery};
+use super::seal::{Seal, Sealed};
 use crate::core::traits::nudge::NudgeStore;
 use crate::core::types::conversation::home_id;
-use crate::core::types::conversation::message::Notice;
 use crate::core::types::nudge::{Nudge, NudgeKind, NudgePrefs, Person};
 use crate::core::types::store::StoreError;
 
@@ -35,12 +36,38 @@ fn off_column(off: &[NudgeKind]) -> String {
         .join(",")
 }
 
-/// Hour columns as stored, out of range values moved to 0.
-fn hour(value: i64) -> u8 {
-    u8::try_from(value)
+/// The hour in a column, an out of range value moved to 0.
+fn read_hour(row: &SqliteRow, column: &str) -> Result<u8, StoreError> {
+    let value: i64 = row.try_get(column)?;
+    let hour = u8::try_from(value)
         .ok()
         .filter(|hour| *hour < 24)
-        .unwrap_or(0)
+        .unwrap_or(0);
+    Ok(hour)
+}
+
+/// Writes down that these keys were said, so the same thing is not said twice.
+async fn insert_sent_keys(
+    transaction: &mut Transaction<'_, Sqlite>,
+    who: &Person,
+    kind: NudgeKind,
+    keys: &[String],
+) -> Result<(), StoreError> {
+    let now = stamp(Utc::now());
+    for key in keys {
+        sqlx::query(
+            "INSERT OR IGNORE INTO nudges_sent (tenant_id, user_id, key, kind, created_at) \
+             VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(&who.tenant)
+        .bind(&who.user)
+        .bind(key)
+        .bind(kind.as_str())
+        .bind(&now)
+        .execute(&mut **transaction)
+        .await?;
+    }
+    Ok(())
 }
 
 #[async_trait]
@@ -53,22 +80,21 @@ impl NudgeStore for SqliteNudges {
         )
         .bind(stamp(since))
         .fetch_all(&self.pool)
-        .await
-        .map_err(database)?;
+        .await?;
         // Newest first, so the first tenant seen for a user is their latest.
         let mut seen: HashSet<String> = HashSet::new();
-        let mut out = Vec::new();
+        let mut people = Vec::new();
         for row in &rows {
-            let user: String = row.try_get("user_id").map_err(database)?;
+            let user: String = row.try_get("user_id")?;
             if !seen.insert(user.clone()) {
                 continue;
             }
-            out.push(Person {
-                tenant: row.try_get("tenant_id").map_err(database)?,
+            people.push(Person {
+                tenant: row.try_get("tenant_id")?,
                 user,
             });
         }
-        Ok(out)
+        Ok(people)
     }
 
     async fn first_seen(&self, who: &Person) -> Result<Option<DateTime<Utc>>, StoreError> {
@@ -79,8 +105,7 @@ impl NudgeStore for SqliteNudges {
         .bind(&who.user)
         .bind(home_id(&who.tenant, &who.user).to_string())
         .fetch_one(&self.pool)
-        .await
-        .map_err(database)?;
+        .await?;
         first.as_deref().map(parse_stamp).transpose()
     }
 
@@ -91,13 +116,14 @@ impl NudgeStore for SqliteNudges {
         .bind(&who.tenant)
         .bind(&who.user)
         .fetch_optional(&self.pool)
-        .await
-        .map_err(database)?;
-        let Some(row) = row else { return Ok(None) };
-        let off: String = row.try_get("off").map_err(database)?;
+        .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let off: String = row.try_get("off")?;
         Ok(Some(NudgePrefs {
-            quiet_start: hour(row.try_get("quiet_start").map_err(database)?),
-            quiet_end: hour(row.try_get("quiet_end").map_err(database)?),
+            quiet_start: read_hour(&row, "quiet_start")?,
+            quiet_end: read_hour(&row, "quiet_end")?,
             off: off.split(',').filter_map(NudgeKind::parse).collect(),
         }))
     }
@@ -116,8 +142,7 @@ impl NudgeStore for SqliteNudges {
         .bind(off_column(&prefs.off))
         .bind(stamp(Utc::now()))
         .execute(&self.pool)
-        .await
-        .map_err(database)?;
+        .await?;
         Ok(())
     }
 
@@ -131,8 +156,7 @@ impl NudgeStore for SqliteNudges {
             .bind(&who.user)
             .bind(key)
             .fetch_optional(&self.pool)
-            .await
-            .map_err(database)?;
+            .await?;
             if hit.is_some() {
                 found.push(key.clone());
             }
@@ -146,23 +170,10 @@ impl NudgeStore for SqliteNudges {
         kind: NudgeKind,
         keys: &[String],
     ) -> Result<(), StoreError> {
-        let now = stamp(Utc::now());
-        let mut transaction = self.pool.begin().await.map_err(database)?;
-        for key in keys {
-            sqlx::query(
-                "INSERT OR IGNORE INTO nudges_sent (tenant_id, user_id, key, kind, created_at) \
-                 VALUES (?, ?, ?, ?, ?)",
-            )
-            .bind(&who.tenant)
-            .bind(&who.user)
-            .bind(key)
-            .bind(kind.as_str())
-            .bind(&now)
-            .execute(&mut *transaction)
-            .await
-            .map_err(database)?;
-        }
-        transaction.commit().await.map_err(database)
+        let mut transaction = self.pool.begin().await?;
+        insert_sent_keys(&mut transaction, who, kind, keys).await?;
+        transaction.commit().await?;
+        Ok(())
     }
 
     async fn count_since(&self, who: &Person, since: DateTime<Utc>) -> Result<usize, StoreError> {
@@ -174,8 +185,7 @@ impl NudgeStore for SqliteNudges {
         .bind(&who.user)
         .bind(stamp(since))
         .fetch_one(&self.pool)
-        .await
-        .map_err(database)?;
+        .await?;
         Ok(usize::try_from(count).unwrap_or(0))
     }
 
@@ -192,77 +202,39 @@ impl NudgeStore for SqliteNudges {
         .bind(&who.tenant)
         .bind(&who.user)
         .bind(kind.as_str())
-        .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+        .bind(row_limit(limit))
         .fetch_all(&self.pool)
-        .await
-        .map_err(database)?;
-        Ok(rows
-            .iter()
-            .filter_map(|row| {
-                let nonce: Vec<u8> = row.try_get("nonce").ok()?;
-                let sealed: Vec<u8> = row.try_get("sealed").ok()?;
-                let text = self.seal.open(&nonce, &sealed);
-                if text.is_none() {
+        .await?;
+        let mut texts = Vec::new();
+        for row in &rows {
+            match self.seal.open(&Sealed::read(row)?) {
+                Some(text) => texts.push(text),
+                None => {
                     tracing::warn!(user = %who.user, "a sealed nudge does not open; left out of recent nudges");
                 }
-                text
-            })
-            .collect())
+            }
+        }
+        Ok(texts)
     }
 
     // three writes in one transaction: the notification, the message in the home chat, and the
     // key that says "already said this". if we crash in between, either all of it happened or
     // none of it.
     async fn send(&self, who: &Person, nudge: &Nudge) -> Result<(), StoreError> {
-        let Some((nonce, sealed)) = self.seal.seal(&nudge.text) else {
-            return Err(StoreError::Database("the nudge could not be sealed".into()));
+        let sealed = self.seal.seal("the nudge", &nudge.text)?;
+        let delivery = Delivery {
+            tenant: &who.tenant,
+            user: &who.user,
+            kind: nudge.kind.as_str(),
+            text: &nudge.text,
+            sealed,
+            at: Utc::now(),
         };
-        let at = Utc::now();
-        let now = stamp(at);
-        let id = Uuid::new_v4().simple().to_string();
-        let mut transaction = self.pool.begin().await.map_err(database)?;
-        sqlx::query(
-            "INSERT INTO notifications (id, tenant_id, user_id, nonce, sealed, created_at, kind) \
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&id)
-        .bind(&who.tenant)
-        .bind(&who.user)
-        .bind(nonce)
-        .bind(sealed)
-        .bind(&now)
-        .bind(nudge.kind.as_str())
-        .execute(&mut *transaction)
-        .await
-        .map_err(database)?;
-        let notice = Notice {
-            id,
-            kind: nudge.kind.as_str().to_owned(),
-        };
-        home::deliver(
-            &mut transaction,
-            &who.tenant,
-            &who.user,
-            notice,
-            &nudge.text,
-            at,
-        )
-        .await?;
-        for key in &nudge.keys {
-            sqlx::query(
-                "INSERT OR IGNORE INTO nudges_sent (tenant_id, user_id, key, kind, created_at) \
-                 VALUES (?, ?, ?, ?, ?)",
-            )
-            .bind(&who.tenant)
-            .bind(&who.user)
-            .bind(key)
-            .bind(nudge.kind.as_str())
-            .bind(&now)
-            .execute(&mut *transaction)
-            .await
-            .map_err(database)?;
-        }
-        transaction.commit().await.map_err(database)
+        let mut transaction = self.pool.begin().await?;
+        home::deliver(&mut transaction, delivery).await?;
+        insert_sent_keys(&mut transaction, who, nudge.kind, &nudge.keys).await?;
+        transaction.commit().await?;
+        Ok(())
     }
 
     async fn feedback(
@@ -280,8 +252,7 @@ impl NudgeStore for SqliteNudges {
         .bind(&who.tenant)
         .bind(&who.user)
         .fetch_optional(&self.pool)
-        .await
-        .map_err(database)?;
+        .await?;
         Ok(kind.as_deref().and_then(NudgeKind::parse))
     }
 
@@ -289,8 +260,7 @@ impl NudgeStore for SqliteNudges {
         let done = sqlx::query("DELETE FROM nudges_sent WHERE created_at < ?")
             .bind(stamp(before))
             .execute(&self.pool)
-            .await
-            .map_err(database)?;
+            .await?;
         Ok(done.rows_affected())
     }
 }

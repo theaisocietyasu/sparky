@@ -1,14 +1,17 @@
 //! Reminders and notifications in the SQLite file, their text sealed at rest.
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use sqlx::sqlite::SqliteRow;
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 use uuid::Uuid;
 
-use super::{Seal, database, home, parse_stamp, stamp};
+use super::column::{read_stamp, row_limit, stamp};
+use super::home::{self, Delivery};
+use super::seal::{Seal, Sealed};
 use crate::core::traits::reminder::ReminderStore;
-use crate::core::types::conversation::message::Notice;
 use crate::core::types::reminder::{NewReminder, Notification, Outgoing, Reminder, Repeat};
 use crate::core::types::store::StoreError;
 
@@ -40,15 +43,118 @@ impl SqliteReminders {
         Self { pool, seal, limits }
     }
 
-    /// The text of a row, or a placeholder when the seal does not open it.
-    fn open(&self, row: &SqliteRow) -> Result<String, StoreError> {
-        let nonce: Vec<u8> = row.try_get("nonce").map_err(database)?;
-        let sealed: Vec<u8> = row.try_get("sealed").map_err(database)?;
-        Ok(self.seal.open(&nonce, &sealed).unwrap_or_else(|| {
+    /// The text of a row in clear.
+    fn read_text(&self, row: &SqliteRow) -> Result<String, StoreError> {
+        let sealed = Sealed::read(row)?;
+        Ok(self.open_or_placeholder(&sealed))
+    }
+
+    /// The text in clear, or a placeholder when the seal does not open it.
+    fn open_or_placeholder(&self, sealed: &Sealed) -> String {
+        self.seal.open(sealed).unwrap_or_else(|| {
             tracing::warn!("a sealed reminder does not open");
             "(a reminder that could not be read)".to_owned()
-        }))
+        })
     }
+
+    /// The reminder a row holds.
+    fn read_reminder(&self, row: &SqliteRow) -> Result<Reminder, StoreError> {
+        Ok(Reminder {
+            id: row.try_get("id")?,
+            text: self.read_text(row)?,
+            due_at: read_stamp(row, "due_at")?,
+            repeat: read_repeat(row)?,
+        })
+    }
+
+    /// The notification a row holds.
+    fn read_notification(&self, row: &SqliteRow) -> Result<Notification, StoreError> {
+        let read_at: Option<String> = row.try_get("read_at")?;
+        let helpful: Option<i64> = row.try_get("helpful")?;
+        Ok(Notification {
+            id: row.try_get("id")?,
+            text: self.read_text(row)?,
+            created_at: read_stamp(row, "created_at")?,
+            read: read_at.is_some(),
+            kind: row.try_get("kind")?,
+            helpful: helpful.map(|vote| vote != 0),
+        })
+    }
+
+    /// Whether the student already keeps as many reminders as allowed.
+    async fn is_full(&self, tenant: &str, user: &str) -> Result<bool, StoreError> {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM reminders WHERE tenant_id = ? AND user_id = ?",
+        )
+        .bind(tenant)
+        .bind(user)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(count >= row_limit(self.limits.max_per_user))
+    }
+
+    /// Says one due reminder to its student, then moves it to its next time or removes it.
+    async fn fire_one(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        row: &SqliteRow,
+        now: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
+        let tenant: String = row.try_get("tenant_id")?;
+        let user: String = row.try_get("user_id")?;
+        let sealed = Sealed::read(row)?;
+        let delivery = Delivery {
+            tenant: &tenant,
+            user: &user,
+            kind: REMINDER,
+            text: &self.open_or_placeholder(&sealed),
+            sealed,
+            at: now,
+        };
+        home::deliver(transaction, delivery).await?;
+        reschedule(transaction, row, now).await
+    }
+
+    /// Deletes the notifications older than we keep them.
+    async fn drop_old_notifications(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        now: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
+        let cutoff = now - Duration::days(i64::from(self.limits.keep_days));
+        sqlx::query("DELETE FROM notifications WHERE created_at < ?")
+            .bind(stamp(cutoff))
+            .execute(&mut **transaction)
+            .await?;
+        Ok(())
+    }
+}
+
+/// How often the reminder in a row comes back. An unknown word reads as once.
+fn read_repeat(row: &SqliteRow) -> Result<Repeat, StoreError> {
+    let repeat: String = row.try_get("repeat")?;
+    Ok(Repeat::parse(&repeat).unwrap_or(Repeat::Once))
+}
+
+/// Moves a reminder that fired to its next time, or removes it when it was the last one.
+async fn reschedule(
+    transaction: &mut Transaction<'_, Sqlite>,
+    row: &SqliteRow,
+    now: DateTime<Utc>,
+) -> Result<(), StoreError> {
+    let id: String = row.try_get("id")?;
+    let due_at = read_stamp(row, "due_at")?;
+    // the next one is counted from when it was due and not from now, otherwise a daily
+    // 9:00 slowly drifts to 9:01, 9:02...
+    let next = read_repeat(row)?.next_after(due_at, now);
+    let query = match next {
+        Some(next) => sqlx::query("UPDATE reminders SET due_at = ? WHERE id = ?")
+            .bind(stamp(next))
+            .bind(id),
+        None => sqlx::query("DELETE FROM reminders WHERE id = ?").bind(id),
+    };
+    query.execute(&mut **transaction).await?;
+    Ok(())
 }
 
 #[async_trait]
@@ -59,22 +165,10 @@ impl ReminderStore for SqliteReminders {
         user: &str,
         reminder: &NewReminder,
     ) -> Result<Option<Reminder>, StoreError> {
-        let count: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM reminders WHERE tenant_id = ? AND user_id = ?",
-        )
-        .bind(tenant)
-        .bind(user)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(database)?;
-        if usize::try_from(count).unwrap_or(usize::MAX) >= self.limits.max_per_user {
+        if self.is_full(tenant, user).await? {
             return Ok(None);
         }
-        let Some((nonce, sealed)) = self.seal.seal(&reminder.text) else {
-            return Err(StoreError::Database(
-                "the reminder could not be sealed".into(),
-            ));
-        };
+        let sealed = self.seal.seal("the reminder", &reminder.text)?;
         let id = Uuid::new_v4().simple().to_string();
         sqlx::query(
             "INSERT INTO reminders (id, tenant_id, user_id, nonce, sealed, due_at, repeat, created_at) \
@@ -83,14 +177,13 @@ impl ReminderStore for SqliteReminders {
         .bind(&id)
         .bind(tenant)
         .bind(user)
-        .bind(nonce)
-        .bind(sealed)
+        .bind(sealed.nonce)
+        .bind(sealed.bytes)
         .bind(stamp(reminder.due_at))
         .bind(reminder.repeat.as_str())
         .bind(stamp(Utc::now()))
         .execute(&self.pool)
-        .await
-        .map_err(database)?;
+        .await?;
         Ok(Some(Reminder {
             id,
             text: reminder.text.clone(),
@@ -107,20 +200,8 @@ impl ReminderStore for SqliteReminders {
         .bind(tenant)
         .bind(user)
         .fetch_all(&self.pool)
-        .await
-        .map_err(database)?;
-        rows.iter()
-            .map(|row| {
-                let due: String = row.try_get("due_at").map_err(database)?;
-                let repeat: String = row.try_get("repeat").map_err(database)?;
-                Ok(Reminder {
-                    id: row.try_get("id").map_err(database)?,
-                    text: self.open(row)?,
-                    due_at: parse_stamp(&due)?,
-                    repeat: Repeat::parse(&repeat).unwrap_or(Repeat::Once),
-                })
-            })
-            .collect()
+        .await?;
+        rows.iter().map(|row| self.read_reminder(row)).collect()
     }
 
     async fn cancel(&self, tenant: &str, user: &str, id: &str) -> Result<bool, StoreError> {
@@ -130,8 +211,7 @@ impl ReminderStore for SqliteReminders {
                 .bind(user)
                 .bind(id)
                 .execute(&self.pool)
-                .await
-                .map_err(database)?;
+                .await?;
         Ok(done.rows_affected() > 0)
     }
 
@@ -139,7 +219,7 @@ impl ReminderStore for SqliteReminders {
     // survives a restart: if the engine was off at 9:00, the reminder goes out when its back
     // instead of never.
     async fn fire(&self, now: DateTime<Utc>) -> Result<usize, StoreError> {
-        let mut transaction = self.pool.begin().await.map_err(database)?;
+        let mut transaction = self.pool.begin().await?;
         let due = sqlx::query(
             "SELECT id, tenant_id, user_id, nonce, sealed, due_at, repeat FROM reminders \
              WHERE due_at <= ? ORDER BY due_at LIMIT ?",
@@ -147,56 +227,12 @@ impl ReminderStore for SqliteReminders {
         .bind(stamp(now))
         .bind(FIRE_BATCH)
         .fetch_all(&mut *transaction)
-        .await
-        .map_err(database)?;
+        .await?;
         for row in &due {
-            let id: String = row.try_get("id").map_err(database)?;
-            let tenant: String = row.try_get("tenant_id").map_err(database)?;
-            let user: String = row.try_get("user_id").map_err(database)?;
-            let notice = Uuid::new_v4().simple().to_string();
-            let text = self.open(row)?;
-            let nonce: Vec<u8> = row.try_get("nonce").map_err(database)?;
-            let sealed: Vec<u8> = row.try_get("sealed").map_err(database)?;
-            sqlx::query(
-                "INSERT INTO notifications (id, tenant_id, user_id, nonce, sealed, created_at) \
-                 VALUES (?, ?, ?, ?, ?, ?)",
-            )
-            .bind(&notice)
-            .bind(&tenant)
-            .bind(&user)
-            .bind(nonce)
-            .bind(sealed)
-            .bind(stamp(now))
-            .execute(&mut *transaction)
-            .await
-            .map_err(database)?;
-            let notice = Notice {
-                id: notice,
-                kind: REMINDER.to_owned(),
-            };
-            home::deliver(&mut transaction, &tenant, &user, notice, &text, now).await?;
-            let at = parse_stamp(&row.try_get::<String, _>("due_at").map_err(database)?)?;
-            let repeat = Repeat::parse(&row.try_get::<String, _>("repeat").map_err(database)?)
-                .unwrap_or(Repeat::Once);
-            // the next one is counted from when it was due and not from now, otherwise a daily
-            // 9:00 slowly drifts to 9:01, 9:02...
-            match repeat.next_after(at, now) {
-                Some(next) => sqlx::query("UPDATE reminders SET due_at = ? WHERE id = ?")
-                    .bind(stamp(next))
-                    .bind(&id),
-                None => sqlx::query("DELETE FROM reminders WHERE id = ?").bind(&id),
-            }
-            .execute(&mut *transaction)
-            .await
-            .map_err(database)?;
+            self.fire_one(&mut transaction, row, now).await?;
         }
-        let cutoff = now - Duration::days(i64::from(self.limits.keep_days));
-        sqlx::query("DELETE FROM notifications WHERE created_at < ?")
-            .bind(stamp(cutoff))
-            .execute(&mut *transaction)
-            .await
-            .map_err(database)?;
-        transaction.commit().await.map_err(database)?;
+        self.drop_old_notifications(&mut transaction, now).await?;
+        transaction.commit().await?;
         Ok(due.len())
     }
 
@@ -212,25 +248,10 @@ impl ReminderStore for SqliteReminders {
         )
         .bind(tenant)
         .bind(user)
-        .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+        .bind(row_limit(limit))
         .fetch_all(&self.pool)
-        .await
-        .map_err(database)?;
-        rows.iter()
-            .map(|row| {
-                let created: String = row.try_get("created_at").map_err(database)?;
-                let read: Option<String> = row.try_get("read_at").map_err(database)?;
-                let helpful: Option<i64> = row.try_get("helpful").map_err(database)?;
-                Ok(Notification {
-                    id: row.try_get("id").map_err(database)?,
-                    text: self.open(row)?,
-                    created_at: parse_stamp(&created)?,
-                    read: read.is_some(),
-                    kind: row.try_get("kind").map_err(database)?,
-                    helpful: helpful.map(|vote| vote != 0),
-                })
-            })
-            .collect()
+        .await?;
+        rows.iter().map(|row| self.read_notification(row)).collect()
     }
 
     async fn mark_all_read(&self, tenant: &str, user: &str) -> Result<(), StoreError> {
@@ -242,8 +263,7 @@ impl ReminderStore for SqliteReminders {
         .bind(tenant)
         .bind(user)
         .execute(&self.pool)
-        .await
-        .map_err(database)?;
+        .await?;
         Ok(())
     }
 
@@ -255,16 +275,15 @@ impl ReminderStore for SqliteReminders {
             "SELECT id, user_id, nonce, sealed FROM notifications \
              WHERE sent_at IS NULL ORDER BY created_at LIMIT ?",
         )
-        .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+        .bind(row_limit(limit))
         .fetch_all(&self.pool)
-        .await
-        .map_err(database)?;
+        .await?;
         rows.iter()
             .map(|row| {
                 Ok(Outgoing {
-                    id: row.try_get("id").map_err(database)?,
-                    user_id: row.try_get("user_id").map_err(database)?,
-                    text: self.open(row)?,
+                    id: row.try_get("id")?,
+                    user_id: row.try_get("user_id")?,
+                    text: self.read_text(row)?,
                 })
             })
             .collect()
@@ -277,15 +296,14 @@ impl ReminderStore for SqliteReminders {
                 .bind(&at)
                 .bind(id)
                 .execute(&self.pool)
-                .await
-                .map_err(database)?;
+                .await?;
         }
         Ok(())
     }
 }
 
 /// Fires due reminders every tick until the process ends.
-pub async fn run_reminders(store: std::sync::Arc<SqliteReminders>, every: std::time::Duration) {
+pub async fn run_reminders(store: Arc<SqliteReminders>, every: std::time::Duration) {
     let mut tick = tokio::time::interval(every);
     loop {
         tick.tick().await;

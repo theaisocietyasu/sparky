@@ -11,7 +11,7 @@ use chrono::Utc;
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
-use super::{database, stamp};
+use super::column::stamp;
 use crate::core::traits::safety::confirmation::ConfirmationStore;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::safety::policy::PendingAction;
@@ -57,8 +57,7 @@ impl ConfirmationStore for SqliteConfirmations {
         .bind(stamp(now))
         .bind(stamp(now + ttl))
         .execute(&self.pool)
-        .await
-        .map_err(database)?;
+        .await?;
         Ok(())
     }
 
@@ -85,12 +84,11 @@ impl ConfirmationStore for SqliteConfirmations {
         .bind(&ctx.user_id)
         .bind(&now)
         .fetch_optional(&self.pool)
-        .await
-        .map_err(database)?;
+        .await?;
         let Some(row) = row else {
             return Ok(None);
         };
-        let action: String = row.try_get("action").map_err(database)?;
+        let action: String = row.try_get("action")?;
         serde_json::from_str(&action)
             .map(Some)
             .map_err(|error| StoreError::Database(format!("pending action: {error}")))

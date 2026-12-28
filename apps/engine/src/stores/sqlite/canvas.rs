@@ -3,9 +3,11 @@
 use async_trait::async_trait;
 use chrono::Utc;
 use secrecy::SecretString;
-use sqlx::{Row, SqlitePool};
+use sqlx::SqlitePool;
 
-use super::{Seal, database, stamp};
+use super::Seal;
+use super::column::stamp;
+use super::seal::Sealed;
 use crate::core::traits::tools::canvas::CanvasFeeds;
 use crate::core::types::store::StoreError;
 
@@ -25,23 +27,18 @@ impl SqliteCanvasFeeds {
 #[async_trait]
 impl CanvasFeeds for SqliteCanvasFeeds {
     async fn save(&self, user: &str, link: &str) -> Result<(), StoreError> {
-        let Some((nonce, sealed)) = self.seal.seal(link) else {
-            return Err(StoreError::Database(
-                "the feed link could not be sealed".into(),
-            ));
-        };
+        let sealed = self.seal.seal("the feed link", link)?;
         sqlx::query(
             "INSERT INTO canvas_feeds (user_id, nonce, sealed, created_at) VALUES (?, ?, ?, ?) \
              ON CONFLICT (user_id) DO UPDATE SET nonce = excluded.nonce, \
              sealed = excluded.sealed, created_at = excluded.created_at",
         )
         .bind(user)
-        .bind(nonce)
-        .bind(sealed)
+        .bind(sealed.nonce)
+        .bind(sealed.bytes)
         .bind(stamp(Utc::now()))
         .execute(&self.pool)
-        .await
-        .map_err(database)?;
+        .await?;
         Ok(())
     }
 
@@ -49,14 +46,11 @@ impl CanvasFeeds for SqliteCanvasFeeds {
         let row = sqlx::query("SELECT nonce, sealed FROM canvas_feeds WHERE user_id = ?")
             .bind(user)
             .fetch_optional(&self.pool)
-            .await
-            .map_err(database)?;
+            .await?;
         let Some(row) = row else {
             return Ok(None);
         };
-        let nonce: Vec<u8> = row.try_get("nonce").map_err(database)?;
-        let sealed: Vec<u8> = row.try_get("sealed").map_err(database)?;
-        let Some(link) = self.seal.open(&nonce, &sealed) else {
+        let Some(link) = self.seal.open(&Sealed::read(&row)?) else {
             tracing::warn!(
                 user,
                 "a sealed Canvas feed link does not open; treated as not linked"
@@ -70,8 +64,7 @@ impl CanvasFeeds for SqliteCanvasFeeds {
         let done = sqlx::query("DELETE FROM canvas_feeds WHERE user_id = ?")
             .bind(user)
             .execute(&self.pool)
-            .await
-            .map_err(database)?;
+            .await?;
         Ok(done.rows_affected() > 0)
     }
 }
