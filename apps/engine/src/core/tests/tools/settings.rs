@@ -12,7 +12,7 @@ use crate::core::types::agent::context::RequestContext;
 use crate::core::types::nudge::{NudgeKind, NudgePrefs, Person};
 use crate::core::types::tools::canvas::feed_in;
 use crate::core::types::tools::{RiskClass, ToolError};
-use crate::runtime::tools::settings::{self, SettingsStores};
+use crate::runtime::tools::account::settings::{self, SettingsStores};
 use crate::stores::sqlite::{Seal, SqliteStore, StoreOptions};
 
 const LINK: &str = "https://canvas.asu.edu/feeds/calendars/user_AbC123.ics";

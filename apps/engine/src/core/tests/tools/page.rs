@@ -6,7 +6,9 @@ use serde_json::json;
 
 use crate::core::config::ReadPage;
 use crate::core::tests::support::ctx;
-use crate::runtime::tools::page::{html_text, html_title, is_public, tools};
+use crate::runtime::tools::knowledge::page::address::is_public;
+use crate::runtime::tools::knowledge::page::html::{html_text, html_title};
+use crate::runtime::tools::knowledge::page::tools;
 
 fn ip(text: &str) -> IpAddr {
     text.parse().unwrap_or(IpAddr::from([0, 0, 0, 0]))

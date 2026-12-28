@@ -11,7 +11,7 @@ use crate::core::traits::tools::sandbox::Sandbox;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::tools::sandbox::{SandboxError, SandboxOutput, SandboxRequest};
 use crate::core::types::tools::{RiskClass, SANDBOX, ToolDefinition, ToolError, ToolOutput};
-use crate::runtime::tools::structured;
+use crate::runtime::tools::output::structured;
 
 /// What the tool tells the model about itself.
 #[derive(Debug, Clone)]

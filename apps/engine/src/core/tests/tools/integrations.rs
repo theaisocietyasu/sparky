@@ -1,6 +1,6 @@
 //! The no-auth tools: paper search and Wikipedia, tested on canned JSON bodies.
 
-use crate::runtime::tools::{papers, wiki};
+use crate::runtime::tools::knowledge::{papers, wiki};
 
 #[test]
 fn papers_render_title_authors_and_year() {

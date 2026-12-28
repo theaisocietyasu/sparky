@@ -5,6 +5,8 @@ mod blocks;
 pub mod capability;
 mod fit;
 
+use chrono::{FixedOffset, Utc};
+
 use crate::core::types::agent::assemble::Templates;
 
 /// The configurable wording assembly writes around the sections.
@@ -48,8 +50,8 @@ pub struct PromptText {
     pub onboarded_at: usize,
     /// How to offer tap-to-answer choices, for a private turn from a client that renders them.
     pub widget_rules: String,
-    /// Hours from UTC the date is rendered in.
-    pub utc_offset_hours: i32,
+    /// The clock the date is rendered in.
+    pub offset: FixedOffset,
 }
 
 impl Default for PromptText {
@@ -80,30 +82,16 @@ impl From<&crate::core::config::Prompt> for PromptText {
             onboarding_rules: config.onboarding_rules.clone(),
             onboarded_at: config.onboarded_at,
             widget_rules: config.widget_rules.clone(),
-            utc_offset_hours: config.utc_offset_hours,
+            offset: config.offset(),
         }
     }
 }
 
 impl PromptText {
-    // the server runs in utc but the students are in arizona. at 6pm in tempe its already
-    // tomorrow in utc, and "whats due today" would be wrong every evening.
-    /// Today's date in the configured offset, as the date line renders it.
+    /// Today's date by the clock of the students, as the date line renders it.
     pub fn today(&self) -> String {
-        const FORMAT: &str = "%A %-d %B %Y";
-        let now = chrono::Utc::now();
-        let offset = self
-            .utc_offset_hours
-            .checked_mul(3600)
-            .and_then(chrono::FixedOffset::east_opt);
-        if let Some(offset) = offset {
-            return now.with_timezone(&offset).format(FORMAT).to_string();
-        }
-        tracing::warn!(
-            utc_offset_hours = self.utc_offset_hours,
-            "utc offset out of range; the date is rendered in UTC"
-        );
-        now.format(FORMAT).to_string()
+        let today = Utc::now().with_timezone(&self.offset);
+        today.format("%A %-d %B %Y").to_string()
     }
 
     /// Borrowed view for one assembly pass.

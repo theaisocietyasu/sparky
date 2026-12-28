@@ -5,10 +5,12 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use chrono::{Offset, Utc};
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
+use crate::core::tests::support::arizona;
 use crate::core::traits::memory::MemoryStore;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::memory::{MemoryKind, NewMemory};
@@ -30,7 +32,7 @@ async fn memories() -> Arc<dyn MemoryStore> {
     let limits = MemoryLimits {
         max_per_user: 50,
         task_soon_days: 7,
-        utc_offset_hours: 0,
+        offset: Utc.fix(),
     };
     let memory: Arc<dyn MemoryStore> = Arc::new(store.memory(Seal::new(&[7; 32]), limits));
     for (user, text) in [("111", "first"), ("111", "second"), ("222", "theirs")] {
@@ -59,7 +61,7 @@ fn router(store: Arc<dyn MemoryStore>, per_min: u32) -> axum::Router {
         .with_state(MemoryState {
             store,
             request_budget: Duration::from_secs(5),
-            utc_offset_hours: -7,
+            offset: arizona(),
             rate_limit: RateLimiter::new(per_min),
             default_tenant: "guild".into(),
             service_token: SecretString::from(TOKEN),

@@ -2,15 +2,13 @@
 
 use serde_json::json;
 
-use crate::core::tests::support::ctx;
+use crate::core::tests::support::{arizona, ctx};
 use crate::core::traits::tools::Tool;
-use crate::runtime::tools::calculate::{CalculateTool, evaluate, format_number};
+use crate::runtime::tools::calculate::CalculateTool;
+use crate::runtime::tools::calculate::expression::{evaluate, format_number};
 
 fn tool() -> CalculateTool {
-    let Some(offset) = chrono::FixedOffset::east_opt(-7 * 3600) else {
-        unreachable!("a valid offset")
-    };
-    CalculateTool::new(offset)
+    CalculateTool::new(arizona())
 }
 
 #[test]

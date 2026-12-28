@@ -14,6 +14,8 @@ mod seal;
 
 use std::time::Duration;
 
+use chrono::{Offset, Utc};
+
 use crate::core::types::agent::context::RequestContext;
 use crate::stores::sqlite::{MemoryLimits, Seal, SqliteStore, StoreOptions};
 
@@ -40,7 +42,7 @@ fn limits() -> MemoryLimits {
     MemoryLimits {
         max_per_user: 3,
         task_soon_days: 7,
-        utc_offset_hours: 0,
+        offset: Utc.fix(),
     }
 }
 

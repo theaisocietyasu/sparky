@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration as StdDuration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, FixedOffset, TimeZone, Utc};
+use chrono::{DateTime, Duration, Offset, TimeZone, Utc};
 
 use crate::core::traits::nudge::{Background, NudgeStore};
 use crate::core::traits::reminder::ReminderStore;
@@ -99,7 +99,7 @@ fn settings(cap: usize) -> Settings {
             quiet_end: 0,
             off: Vec::new(),
         },
-        offset: FixedOffset::east_opt(0).unwrap_or_else(|| unreachable!("a valid offset")),
+        offset: Utc.fix(),
         event_hour: 0,
         study_hour: 0,
         calendar_weekday: 1,

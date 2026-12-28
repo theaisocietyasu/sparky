@@ -7,7 +7,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use chrono::FixedOffset;
+use chrono::{DateTime, FixedOffset, Utc};
 use secrecy::SecretString;
 
 use crate::core::traits::memory::MemoryStore;
@@ -27,8 +27,8 @@ pub struct MemoryState {
     pub store: Arc<dyn MemoryStore>,
     /// Wall-clock budget for one call.
     pub request_budget: Duration,
-    /// Hours from UTC the dates are written in.
-    pub utc_offset_hours: i32,
+    /// The clock the dates are written in.
+    pub offset: FixedOffset,
     /// Per-user request limit, shared with the chat routes.
     pub rate_limit: RateLimiter,
     /// Tenant used when the client sends none.
@@ -63,10 +63,10 @@ impl MemoryState {
 
     /// One memory as the list shows it.
     fn listed(&self, number: usize, memory: &Memory) -> ListedMemory {
-        let offset = FixedOffset::east_opt(self.utc_offset_hours * 3600);
-        let day = |time: chrono::DateTime<chrono::Utc>| match offset {
-            Some(offset) => time.with_timezone(&offset).format("%Y-%m-%d").to_string(),
-            None => time.format("%Y-%m-%d").to_string(),
+        let day = |time: DateTime<Utc>| {
+            time.with_timezone(&self.offset)
+                .format("%Y-%m-%d")
+                .to_string()
         };
         ListedMemory {
             number,

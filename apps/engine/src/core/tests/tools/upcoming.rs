@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, FixedOffset, Utc};
+use chrono::{DateTime, Offset, Utc};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -17,12 +17,9 @@ use crate::core::types::memory::{Memory, MemoryKind, NewMemory};
 use crate::core::types::store::StoreError;
 use crate::core::types::tools::upcoming::UpcomingItem;
 use crate::core::types::tools::{RiskClass, ToolError};
-use crate::runtime::tools::memory::MemoryTasks;
-use crate::runtime::tools::upcoming::{UpcomingTool, Window};
-
-fn utc() -> FixedOffset {
-    FixedOffset::east_opt(0).unwrap_or_else(|| unreachable!("a valid offset"))
-}
+use crate::runtime::tools::account::memory::MemoryTasks;
+use crate::runtime::tools::account::upcoming::UpcomingTool;
+use crate::runtime::tools::window::DayWindow;
 
 fn item(title: &str, hours: i64) -> UpcomingItem {
     UpcomingItem {
@@ -71,12 +68,12 @@ fn fake(label: &'static str, answer: Result<Vec<UpcomingItem>, String>) -> Arc<d
 }
 
 fn tool(sources: Vec<Arc<dyn UpcomingSource>>) -> UpcomingTool {
-    let window = Window {
+    let window = DayWindow {
         default_days: 7,
         max_days: 30,
         max_items: 3,
     };
-    UpcomingTool::new(sources, window, utc())
+    UpcomingTool::new(sources, window, Utc.fix())
 }
 
 fn dm(budget: Duration) -> RequestContext {

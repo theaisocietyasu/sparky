@@ -163,7 +163,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
         tracing::info!(restored, "admin changes applied");
     }
 
-    background::start(&config, &agent, &stores, upcoming)?;
+    background::start(&config, &agent, &stores, upcoming);
     let router = http_router(&config, agent, stores, sandbox, home)?;
 
     let listener = tokio::net::TcpListener::bind(&config.app.http_addr).await?;

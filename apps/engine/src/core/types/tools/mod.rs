@@ -82,6 +82,17 @@ pub struct ToolOutput {
     pub sources: Vec<Citation>,
 }
 
+impl ToolOutput {
+    /// A result that is text and nothing else.
+    pub fn text(content: impl Into<String>) -> Self {
+        Self {
+            content: content.into(),
+            data: None,
+            sources: Vec::new(),
+        }
+    }
+}
+
 /// Tool failures. Reported to the model as text.
 #[derive(Debug, thiserror::Error)]
 pub enum ToolError {
@@ -97,6 +108,13 @@ pub enum ToolError {
     /// The request was cancelled.
     #[error("tool cancelled")]
     Cancelled,
+}
+
+impl ToolError {
+    /// The failure of the tool itself, from whatever broke underneath.
+    pub fn failed(error: impl std::fmt::Display) -> Self {
+        Self::Failed(error.to_string())
+    }
 }
 
 /// One tool the agent actually ran, in call order.

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use chrono::{Duration, Utc};
+use chrono::{Duration, Offset, Utc};
 use serde_json::json;
 
 use crate::core::config::MemorySettings;
@@ -12,10 +12,10 @@ use crate::core::traits::tools::Tool;
 use crate::core::traits::trace::TraceSink;
 use crate::core::types::memory::MemoryKind;
 use crate::core::types::trace::TraceEvent;
-use crate::runtime::tools::memory::{ForgetMemoryTool, MemoryRules, RememberTool};
+use crate::runtime::tools::account::memory::{ForgetMemoryTool, MemoryRules, RememberTool};
 
 fn rules() -> MemoryRules {
-    MemoryRules::new(&MemorySettings::default(), 0)
+    MemoryRules::new(&MemorySettings::default(), Utc.fix())
 }
 
 fn tools() -> (

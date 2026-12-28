@@ -2,9 +2,10 @@
 
 use std::collections::HashSet;
 
-use chrono::{DateTime, Duration, FixedOffset, TimeZone, Utc};
+use chrono::{DateTime, Duration, TimeZone, Utc};
 use uuid::Uuid;
 
+use crate::core::tests::support::arizona;
 use crate::core::types::memory::{Memory, MemoryKind};
 use crate::core::types::nudge::NudgeKind;
 use crate::core::types::tools::upcoming::UpcomingItem;
@@ -12,13 +13,9 @@ use crate::runtime::nudge::rules::deadlines::CANVAS_TOOL;
 use crate::runtime::nudge::rules::keys::item_key;
 use crate::runtime::nudge::rules::{self, Action, Facts, Rules, day_key, when};
 
-fn phoenix() -> FixedOffset {
-    FixedOffset::west_opt(7 * 3600).unwrap_or_else(|| unreachable!("a valid offset"))
-}
-
 /// A local time in Phoenix on a given day of November 2026.
 fn at(day: u32, hour: u32) -> DateTime<Utc> {
-    match phoenix().with_ymd_and_hms(2026, 11, day, hour, 0, 0) {
+    match arizona().with_ymd_and_hms(2026, 11, day, hour, 0, 0) {
         chrono::LocalResult::Single(t) => t.with_timezone(&Utc),
         _ => unreachable!("a valid time"),
     }
@@ -57,7 +54,7 @@ fn facts<'a>(
 ) -> Facts<'a> {
     Facts {
         now,
-        offset: phoenix(),
+        offset: arizona(),
         items,
         memories,
         sent,
@@ -93,16 +90,16 @@ fn due_times_read_the_way_a_student_says_them() {
         when(
             &item("a", at(5, 23) + Duration::minutes(59)),
             now,
-            phoenix()
+            arizona()
         ),
         "today at 11:59 PM"
     );
     assert_eq!(
-        when(&item("a", at(6, 17)), now, phoenix()),
+        when(&item("a", at(6, 17)), now, arizona()),
         "tomorrow at 5 PM"
     );
     assert_eq!(
-        when(&item("a", at(9, 12)), now, phoenix()),
+        when(&item("a", at(9, 12)), now, arizona()),
         "Mon Nov 9 at 12 PM"
     );
 }
@@ -234,7 +231,7 @@ fn the_brief_goes_out_on_weekday_mornings_with_something_to_say() {
     );
     let sent: HashSet<String> = [day_key(
         "brief",
-        at(5, 8).with_timezone(&phoenix()).date_naive(),
+        at(5, 8).with_timezone(&arizona()).date_naive(),
     )]
     .into();
     assert_eq!(
@@ -366,7 +363,7 @@ fn a_new_student_gets_one_tip_a_day_each_once() {
     assert_eq!(texts(&said), vec!["first".to_owned()]);
     sent.insert(day_key(
         "tipday",
-        at(5, 12).with_timezone(&phoenix()).date_naive(),
+        at(5, 12).with_timezone(&arizona()).date_naive(),
     ));
     sent.insert("tip:0".into());
     let mut same_day = facts(at(5, 13), &[], &[], &sent);

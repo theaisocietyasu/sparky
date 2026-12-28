@@ -19,8 +19,8 @@ pub struct MemoryLimits {
     pub max_per_user: usize,
     /// A task due within this many days is recalled first.
     pub task_soon_days: i64,
-    /// Hours from UTC of the day a task is due on.
-    pub utc_offset_hours: i32,
+    /// The clock of the day a task is due on.
+    pub offset: FixedOffset,
 }
 
 /// One row to insert, as the import and remember write it.
@@ -51,9 +51,8 @@ pub struct SqliteMemory {
     limits: MemoryLimits,
 }
 
-/// The end of day due at offset hours from UTC.
-fn end_of(due: NaiveDate, offset_hours: i32) -> Option<DateTime<Utc>> {
-    let offset = FixedOffset::east_opt(offset_hours * 3600)?;
+/// The end of day due, by the local clock.
+fn end_of(due: NaiveDate, offset: FixedOffset) -> Option<DateTime<Utc>> {
     let end = due.and_time(NaiveTime::from_hms_opt(23, 59, 59)?);
     offset
         .from_local_datetime(&end)
@@ -211,7 +210,7 @@ impl MemoryStore for SqliteMemory {
     ) -> Result<Memory, StoreError> {
         let expires_at = match (memory.kind, memory.due) {
             (MemoryKind::Task, Some(due)) => Some(
-                end_of(due, self.limits.utc_offset_hours)
+                end_of(due, self.limits.offset)
                     .ok_or_else(|| StoreError::Database(format!("due date {due}")))?,
             ),
             _ => None,

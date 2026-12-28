@@ -4,7 +4,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::FixedOffset;
 
 use super::Stores;
 use crate::core::config::{Config, Nudges};
@@ -52,11 +51,10 @@ pub(super) fn start(
     agent: &Agent,
     stores: &Stores,
     sources: Vec<Arc<dyn UpcomingSource>>,
-) -> anyhow::Result<()> {
+) {
     let Some(store) = stores.nudges.clone() else {
-        return Ok(());
+        return;
     };
-    let settings = settings(config)?;
     let background: Arc<dyn Background> = Arc::new(AgentBackground {
         // the background agent only gets tools that read. nobody is watching when it runs, so it
         // shouldnt be able to change anything.
@@ -69,26 +67,23 @@ pub(super) fn start(
         sources,
         Some(Arc::clone(&stores.memory)),
         Some(background),
-        settings,
+        settings(config),
     );
     tokio::spawn(run_nudges(
         Arc::new(nudger),
         Duration::from_secs(config.nudges.tick_secs),
     ));
-    Ok(())
 }
 
 /// The settings of the loop, from the configuration.
-fn settings(config: &Config) -> anyhow::Result<Settings> {
+fn settings(config: &Config) -> Settings {
     let nudges = &config.nudges;
-    let offset = FixedOffset::east_opt(config.prompt.utc_offset_hours * 3600)
-        .ok_or_else(|| anyhow::anyhow!("prompt.utc_offset_hours is out of range"))?;
-    Ok(Settings {
+    Settings {
         rules: rules(nudges),
         active_days: i64::from(nudges.active_days),
         daily_cap: nudges.daily_cap,
         defaults: defaults(config),
-        offset,
+        offset: config.prompt.offset(),
         event_hour: nudges.event_hour,
         study_hour: nudges.study_hour,
         calendar_weekday: nudges.calendar_weekday,
@@ -102,7 +97,7 @@ fn settings(config: &Config) -> anyhow::Result<Settings> {
         opportunity_weekday: nudges.opportunity_weekday,
         opportunity_hour: nudges.opportunity_hour,
         opportunity_prompt: nudges.opportunity_prompt.clone(),
-    })
+    }
 }
 
 /// The settings of the rules, from the configuration.

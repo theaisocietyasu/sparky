@@ -3,8 +3,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::FixedOffset;
-
 use secrecy::ExposeSecret;
 
 use crate::core::config::{Config, WASM_RUNTIME};
@@ -22,18 +20,20 @@ use crate::core::traits::trace::TraceSink;
 use crate::core::types::nudge::NudgePrefs;
 use crate::core::types::tools::sandbox::Limits as SandboxLimits;
 use crate::runtime::harness::tools::ToolSet;
-use crate::runtime::tools::account::canvas;
+use crate::runtime::tools::account::memory::{self, MemoryRules};
+use crate::runtime::tools::account::reminders::{self, RemindRules};
+use crate::runtime::tools::account::settings::{self, SettingsStores};
+use crate::runtime::tools::account::upcoming::UpcomingTool;
+use crate::runtime::tools::account::{canvas, chats};
 use crate::runtime::tools::knowledge::search::Search;
+use crate::runtime::tools::knowledge::{page, papers, wiki};
 use crate::runtime::tools::mcp::{self, McpLimits, PlatformServer};
-use crate::runtime::tools::memory::{self, MemoryRules, MemoryTasks};
-use crate::runtime::tools::remind::{self, RemindRules};
 use crate::runtime::tools::sandbox::{
     ContainerSandbox, SandboxTool, WasmLimits, WasmSandbox, Wording as SandboxWording,
     reap_sessions,
 };
-use crate::runtime::tools::settings::{self, SettingsStores};
-use crate::runtime::tools::upcoming::{UpcomingTool, Window as UpcomingWindow};
-use crate::runtime::tools::{Built, calculate, chats, page, papers, wiki};
+use crate::runtime::tools::window::DayWindow;
+use crate::runtime::tools::{Built, calculate};
 
 /// Builds the tools and upcoming sources of one integration, or says why it could not.
 type Build<'a> = Box<dyn FnOnce() -> Result<Built, String> + 'a>;
@@ -160,7 +160,7 @@ pub(crate) async fn build_tools(
         tools = register(tools, built.tools, &disabled, integration);
     }
     sources.retain(|source| !disabled(source.tool()));
-    if let Some(tool) = upcoming(config, sources.clone())? {
+    if let Some(tool) = upcoming(config, sources.clone()) {
         tools = register(tools, vec![tool], &disabled, "upcoming");
     }
     tracing::info!(tools = ?tools, "tool set");
@@ -168,23 +168,22 @@ pub(crate) async fn build_tools(
 }
 
 /// The upcoming tool over the sources, when it is on and has at least one source.
-fn upcoming(
-    config: &Config,
-    sources: Vec<Arc<dyn UpcomingSource>>,
-) -> anyhow::Result<Option<Arc<dyn Tool>>> {
+fn upcoming(config: &Config, sources: Vec<Arc<dyn UpcomingSource>>) -> Option<Arc<dyn Tool>> {
     if !config.upcoming.enabled || sources.is_empty() {
-        return Ok(None);
+        return None;
     }
-    let offset = FixedOffset::east_opt(config.prompt.utc_offset_hours * 3600)
-        .ok_or_else(|| anyhow::anyhow!("prompt.utc_offset_hours is out of range"))?;
-    let window = UpcomingWindow {
+    let window = DayWindow {
         default_days: config.upcoming.default_days,
         max_days: config.upcoming.max_days,
         max_items: config.upcoming.max_items,
     };
     let labels: Vec<&str> = sources.iter().map(|source| source.label()).collect();
     tracing::info!(sources = %labels.join(", "), "upcoming sources");
-    Ok(Some(Arc::new(UpcomingTool::new(sources, window, offset))))
+    Some(Arc::new(UpcomingTool::new(
+        sources,
+        window,
+        config.prompt.offset(),
+    )))
 }
 
 /// Every integration that adds tools, in registration order.
@@ -206,11 +205,8 @@ fn integrations(config: &Config, personal: Personal) -> Vec<Integration<'_>> {
                 let Some((store, trace)) = memory else {
                     return Ok(Built::default());
                 };
-                let rules = MemoryRules::new(&config.memory, config.prompt.utc_offset_hours);
-                Ok(Built {
-                    tools: memory::tools(&store, &trace, rules),
-                    upcoming: vec![Arc::new(MemoryTasks::new(store))],
-                })
+                let rules = MemoryRules::new(&config.memory, config.prompt.offset());
+                Ok(memory::tools(&store, &trace, rules))
             }),
         ),
         (
@@ -220,21 +216,19 @@ fn integrations(config: &Config, personal: Personal) -> Vec<Integration<'_>> {
                 let Some(store) = reminders else {
                     return Ok(Built::default());
                 };
-                let offset = FixedOffset::east_opt(config.prompt.utc_offset_hours * 3600)
-                    .ok_or("prompt.utc_offset_hours is out of range")?;
                 let rules = RemindRules {
                     max_chars: config.reminders.max_chars,
                     max_days_ahead: config.reminders.max_days_ahead,
-                    offset,
+                    offset: config.prompt.offset(),
                 };
-                Ok(remind::tools(&store, rules))
+                Ok(reminders::tools(&store, rules))
             }),
         ),
         (
             "canvas",
             config.canvas.enabled && canvas_feeds.is_some(),
             Box::new(move || match canvas_feeds {
-                Some(feeds) => canvas::tools(&config.canvas, feeds, config.prompt.utc_offset_hours),
+                Some(feeds) => canvas::tools(&config.canvas, feeds, config.prompt.offset()),
                 None => Ok(Built::default()),
             }),
         ),
@@ -255,7 +249,7 @@ fn integrations(config: &Config, personal: Personal) -> Vec<Integration<'_>> {
         (
             "calculate",
             config.calculate.enabled,
-            Box::new(move || calculate::tools(config.prompt.utc_offset_hours).map(Built::from)),
+            Box::new(move || Ok(Built::from(calculate::tools(config.prompt.offset())))),
         ),
         (
             "read_page",

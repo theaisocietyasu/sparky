@@ -203,7 +203,7 @@ pub(super) fn memory_state(
     MemoryState {
         store,
         request_budget: Duration::from_secs(config.memory.request_timeout_secs),
-        utc_offset_hours: config.prompt.utc_offset_hours,
+        offset: config.prompt.offset(),
         rate_limit,
         default_tenant: config.discord.guild_id.to_string(),
         service_token: config.engine.service_token.clone(),

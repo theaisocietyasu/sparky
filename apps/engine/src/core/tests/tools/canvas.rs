@@ -4,27 +4,26 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{FixedOffset, TimeZone, Utc};
+use chrono::{TimeZone, Utc};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
 
+use crate::core::tests::support::arizona;
 use crate::core::traits::tools::Tool;
 use crate::core::traits::tools::canvas::{CanvasCalendar, CanvasFeeds};
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::conversation::Visibility;
 use crate::core::types::store::StoreError;
-use crate::core::types::tools::canvas::{CanvasError, feed_link, parse_ics};
+use crate::core::types::tools::canvas::{CanvasError, feed_link};
 use crate::core::types::tools::{RiskClass, ToolError};
-use crate::runtime::tools::account::canvas::{CanvasTool, Window};
+use crate::runtime::tools::account::canvas::CanvasTool;
+use crate::runtime::tools::account::canvas::ics::parse_ics;
+use crate::runtime::tools::window::DayWindow;
 
 const LINK: &str = "https://canvas.asu.edu/feeds/calendars/user_AbC123.ics";
 
 fn hosts() -> Vec<String> {
     vec!["canvas.asu.edu".into()]
-}
-
-fn arizona() -> FixedOffset {
-    FixedOffset::west_opt(7 * 3600).unwrap_or_else(|| unreachable!("a valid offset"))
 }
 
 #[test]
@@ -173,8 +172,8 @@ fn event(summary: &str, days: i64) -> String {
     )
 }
 
-fn window() -> Window {
-    Window {
+fn window() -> DayWindow {
+    DayWindow {
         default_days: 14,
         max_days: 60,
         max_items: 2,

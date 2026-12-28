@@ -1,15 +1,17 @@
 //! The remind rules: local times, relative times, and what they refuse.
 
-use chrono::{Duration, FixedOffset, TimeZone, Utc};
+use chrono::{Duration, TimeZone, Utc};
 
+use crate::core::tests::support::arizona;
 use crate::core::types::reminder::Repeat;
-use crate::runtime::tools::remind::{RemindArgs, RemindRules};
+use crate::runtime::tools::account::reminders::RemindRules;
+use crate::runtime::tools::account::reminders::rules::RemindArgs;
 
 fn rules() -> RemindRules {
     RemindRules {
         max_chars: 40,
         max_days_ahead: 30,
-        offset: FixedOffset::west_opt(7 * 3600).unwrap_or_else(|| unreachable!("in range")),
+        offset: arizona(),
     }
 }
 
@@ -41,7 +43,10 @@ fn a_local_time_is_read_at_the_offset() {
             .unwrap_or_else(|| unreachable!("valid"))
     );
     assert_eq!(kept.repeat, Repeat::Once);
-    assert_eq!(rules().shown(kept.due_at), "Friday 6 November, 9:00 AM");
+    assert_eq!(
+        rules().render_time(kept.due_at),
+        "Friday 6 November, 9:00 AM"
+    );
 }
 
 #[test]

@@ -13,6 +13,7 @@ use crate::core::traits::conversation::ConversationStore;
 use crate::core::traits::tools::Tool;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::tools::{RiskClass, ToolDefinition, ToolError, ToolOutput};
+use crate::runtime::tools::args::require_text;
 
 /// Name of the chat search tool.
 pub const SEARCH_CHATS: &str = "search_chats";
@@ -55,44 +56,33 @@ impl Tool for ChatSearchTool {
     }
 
     async fn call(&self, ctx: &RequestContext, args: Value) -> Result<ToolOutput, ToolError> {
-        let query = args
-            .get("query")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|query| !query.is_empty())
-            .ok_or_else(|| ToolError::InvalidArguments("query is required".into()))?;
+        let query = require_text(&args, "query")?;
         let hits = self
             .store
             .search(ctx, query, self.max_hits)
             .await
-            .map_err(|error| ToolError::Failed(error.to_string()))?;
+            .map_err(ToolError::failed)?;
         if hits.is_empty() {
-            return Ok(ToolOutput {
-                content: format!("No earlier chat mentions {query}."),
-                data: None,
-                sources: Vec::new(),
-            });
+            return Ok(ToolOutput::text(format!(
+                "No earlier chat mentions {query}."
+            )));
         }
-        let mut out = String::new();
+        let mut text = String::new();
         for hit in &hits {
             let who = if hit.role == "user" {
                 "They said"
             } else {
                 "You said"
             };
+            // The time starts with the day, YYYY-MM-DD.
             let day = hit.at.get(..10).unwrap_or(&hit.at);
-            let _ = writeln!(out, "{day}, {who}: {}", hit.snippet.trim());
+            let _ = writeln!(text, "{day}, {who}: {}", hit.snippet.trim());
         }
-        Ok(ToolOutput {
-            content: out.trim_end().to_owned(),
-            data: None,
-            sources: Vec::new(),
-        })
+        Ok(ToolOutput::text(text.trim_end()))
     }
 }
 
 /// The chat search tool over store.
 pub fn tools(store: Arc<dyn ConversationStore>, max_hits: usize) -> Vec<Arc<dyn Tool>> {
-    let tool: Arc<dyn Tool> = Arc::new(ChatSearchTool::new(store, max_hits));
-    vec![tool]
+    vec![Arc::new(ChatSearchTool::new(store, max_hits))]
 }

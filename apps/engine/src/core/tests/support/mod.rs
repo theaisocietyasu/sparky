@@ -13,6 +13,8 @@ mod trace;
 use std::sync::Arc;
 use std::time::Duration;
 
+use chrono::FixedOffset;
+
 use crate::core::traits::conversation::ConversationStore;
 use crate::core::traits::memory::MemoryStore;
 use crate::core::traits::safety::confirmation::ConfirmationStore;
@@ -98,6 +100,11 @@ pub fn agent_holding(
 
 pub fn ctx() -> RequestContext {
     RequestContext::new("g", "u", Duration::from_secs(5))
+}
+
+/// The clock on campus, 7 hours behind UTC all year.
+pub fn arizona() -> FixedOffset {
+    FixedOffset::west_opt(7 * 3600).unwrap_or_else(|| unreachable!("a valid offset"))
 }
 
 /// An agent that recalls memory.

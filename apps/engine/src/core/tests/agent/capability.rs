@@ -1,9 +1,20 @@
 //! The capabilities section: what the model is told it can do, and how each entry is kinded.
 
+use std::sync::Arc;
+
+use chrono::{Offset, Utc};
+
+use crate::core::config::MemorySettings;
+use crate::core::tests::support::{MemorySink, Recalling};
+use crate::core::traits::memory::MemoryStore;
+use crate::core::traits::trace::TraceSink;
+use crate::core::types::conversation::Visibility;
 use crate::core::types::tools::{RiskClass, ToolDefinition};
 use crate::runtime::harness::agent::prompt::capability::{
     Capability, Kind, from_definitions, kind_of, render,
 };
+use crate::runtime::harness::tools::ToolSet;
+use crate::runtime::tools::account::memory::{self, MemoryRules};
 
 fn definition(name: &str, risk: RiskClass) -> ToolDefinition {
     ToolDefinition {
@@ -15,6 +26,18 @@ fn definition(name: &str, risk: RiskClass) -> ToolDefinition {
         sequential: false,
         timeout_secs: None,
     }
+}
+
+/// A set holding remember and forget_memory.
+fn memory_tools() -> ToolSet {
+    let store: Arc<dyn MemoryStore> = Arc::new(Recalling::default());
+    let trace: Arc<dyn TraceSink> = Arc::new(MemorySink::new());
+    let rules = MemoryRules::new(&MemorySettings::default(), Utc.fix());
+    let mut set = ToolSet::new();
+    for tool in memory::tools(&store, &trace, rules).tools {
+        set = set.with(tool);
+    }
+    set
 }
 
 #[test]
@@ -109,51 +132,14 @@ fn the_section_reaches_the_prompt_and_is_capped_by_its_budget() {
 
 #[test]
 fn a_public_turn_is_offered_no_private_tool() {
-    use std::sync::Arc;
-
-    use crate::core::config::MemorySettings;
-    use crate::core::tests::support::{MemorySink, Recalling};
-    use crate::core::traits::memory::MemoryStore;
-    use crate::core::traits::trace::TraceSink;
-    use crate::core::types::conversation::Visibility;
-    use crate::runtime::harness::tools::ToolSet;
-    use crate::runtime::tools::memory::{MemoryRules, tools};
-
-    let store: Arc<dyn MemoryStore> = Arc::new(Recalling::default());
-    let trace: Arc<dyn TraceSink> = Arc::new(MemorySink::new());
-    let mut set = ToolSet::new();
-    for tool in tools(
-        &store,
-        &trace,
-        MemoryRules::new(&MemorySettings::default(), 0),
-    ) {
-        set = set.with(tool);
-    }
+    let set = memory_tools();
     assert_eq!(set.definitions_for(Visibility::Public), Vec::new());
     assert_eq!(set.definitions_for(Visibility::Private).len(), 2);
 }
 
 #[test]
 fn an_unknown_tool_name_points_at_the_tools_it_was_close_to() {
-    use std::sync::Arc;
-
-    use crate::core::config::MemorySettings;
-    use crate::core::tests::support::{MemorySink, Recalling};
-    use crate::core::traits::memory::MemoryStore;
-    use crate::core::traits::trace::TraceSink;
-    use crate::runtime::harness::tools::ToolSet;
-    use crate::runtime::tools::memory::{MemoryRules, tools};
-
-    let store: Arc<dyn MemoryStore> = Arc::new(Recalling::default());
-    let trace: Arc<dyn TraceSink> = Arc::new(MemorySink::new());
-    let mut set = ToolSet::new();
-    for tool in tools(
-        &store,
-        &trace,
-        MemoryRules::new(&MemorySettings::default(), 0),
-    ) {
-        set = set.with(tool);
-    }
+    let set = memory_tools();
     let near = set.unknown("forget");
     assert!(
         near.contains("forget_memory") && !near.contains("remember"),

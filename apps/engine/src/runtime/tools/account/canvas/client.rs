@@ -9,7 +9,7 @@ use secrecy::{ExposeSecret, SecretString};
 
 use crate::core::traits::tools::canvas::CanvasCalendar;
 use crate::core::types::tools::canvas::CanvasError;
-use crate::runtime::tools::http;
+use crate::runtime::tools::http::{self, BodyError, read_capped};
 
 /// Reads calendar feeds over HTTPS.
 pub struct FeedClient {
@@ -27,7 +27,7 @@ impl FeedClient {
             .user_agent(user_agent)
             .redirect(Policy::none())
             .build()
-            .map_err(|error| CanvasError::Unreachable(http::failure(&error).to_owned()))?;
+            .map_err(|error| unreachable_error(&error))?;
         Ok(Self { http, max_bytes })
     }
 }
@@ -35,32 +35,28 @@ impl FeedClient {
 #[async_trait]
 impl CanvasCalendar for FeedClient {
     async fn fetch(&self, link: &SecretString) -> Result<String, CanvasError> {
-        let mut response = self
+        let response = self
             .http
             .get(link.expose_secret())
             .send()
             .await
-            .map_err(|error| CanvasError::Unreachable(http::failure(&error).to_owned()))?;
+            .map_err(|error| unreachable_error(&error))?;
         let status = response.status();
         if !status.is_success() {
             return Err(CanvasError::Refused(status.as_u16()));
         }
-        if response.content_length().is_some_and(|length| {
-            usize::try_from(length).map_or(true, |length| length > self.max_bytes)
-        }) {
-            return Err(CanvasError::TooLarge(self.max_bytes));
-        }
-        let mut body: Vec<u8> = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|error| CanvasError::Unreachable(http::failure(&error).to_owned()))?
-        {
-            if body.len() + chunk.len() > self.max_bytes {
-                return Err(CanvasError::TooLarge(self.max_bytes));
-            }
-            body.extend_from_slice(&chunk);
-        }
+        let body =
+            read_capped(response, self.max_bytes as u64)
+                .await
+                .map_err(|error| match error {
+                    BodyError::TooLarge => CanvasError::TooLarge(self.max_bytes),
+                    BodyError::Read(error) => unreachable_error(&error),
+                })?;
         Ok(String::from_utf8_lossy(&body).into_owned())
     }
+}
+
+/// A feed that could not be reached, without the link: the link is a secret.
+fn unreachable_error(error: &reqwest::Error) -> CanvasError {
+    CanvasError::Unreachable(http::failure(error).to_owned())
 }

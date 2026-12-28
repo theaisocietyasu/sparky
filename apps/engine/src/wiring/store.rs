@@ -38,7 +38,7 @@ pub(super) async fn stores(config: &Config, platform: Platform) -> anyhow::Resul
     let limits = MemoryLimits {
         max_per_user: config.memory.max_per_user,
         task_soon_days: config.memory.task_soon_days,
-        utc_offset_hours: config.prompt.utc_offset_hours,
+        offset: config.prompt.offset(),
     };
     let mut stores = Stores {
         queries: platform.queries,

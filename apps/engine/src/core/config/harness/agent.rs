@@ -1,5 +1,6 @@
 //! Settings that shape the agent loop and the prompt it assembles.
 
+use chrono::{FixedOffset, Offset, Utc};
 use serde::Deserialize;
 
 use crate::core::config::ConfigError;
@@ -304,6 +305,17 @@ pub struct Prompt {
     pub attachments_only_input: String,
     /// Hours from UTC the date is rendered in.
     pub utc_offset_hours: i32,
+}
+
+impl Prompt {
+    // the server runs in utc but the students are in arizona. at 6pm in tempe its already
+    // tomorrow in utc, and "whats due today" would be wrong every evening. the hours are checked
+    // when the config loads, so the utc fallback is only there for the type.
+    /// The clock of the students.
+    pub fn offset(&self) -> FixedOffset {
+        let seconds = self.utc_offset_hours.saturating_mul(3600);
+        FixedOffset::east_opt(seconds).unwrap_or_else(|| Utc.fix())
+    }
 }
 
 impl Default for Prompt {
