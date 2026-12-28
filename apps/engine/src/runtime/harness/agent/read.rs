@@ -58,6 +58,9 @@ pub fn preview(text: &str, preview: usize) -> String {
     text.trim().chars().take(preview).collect()
 }
 
+// tiny search engine inside one file. every line gets a score = how many words of the question
+// appear around it, best ones first. no embeddings needed, the file is one document and the
+// question usually uses its words.
 /// Up to eight passages of text holding the most terms, within limit characters, best first.
 pub fn passages(text: &str, terms: &[String], limit: usize) -> String {
     let lines: Vec<&str> = text.lines().collect();
@@ -76,6 +79,8 @@ pub fn passages(text: &str, terms: &[String], limit: usize) -> String {
     let mut used = 0;
     let mut out = String::new();
     for (_, i) in ranked {
+        // neighbours of a good line also score well, so without this we'd show the same paragraph
+        // five times.
         if kept.iter().any(|&j| i.abs_diff(j) < 5) {
             continue;
         }

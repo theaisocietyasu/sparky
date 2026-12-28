@@ -1,5 +1,12 @@
 //! Context assembly: fixed order, per-section budgets. History trims first; the rest is kept.
 
+// the context window is a suitcase. everything wants in: rules, tools, memories, old messages,
+// tool results, the question. this file decides what gets packed and what stays home.
+//
+// the rule: some things always go in (system prompt, the question), some have their own max size
+// (memory, reply), and history gets whats left. every size here is a guess from the number of
+// characters, a real tokenizer would be exact but slower and different for every model.
+
 use crate::core::types::agent::assemble::{Assembled, Budget, Sections};
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::conversation::Visibility;
@@ -7,6 +14,9 @@ use crate::core::types::conversation::message::{Message, Role};
 use crate::core::types::memory::MemoryKind;
 use crate::core::types::model::tokens::estimate;
 
+// sparky asks a new student a few things about themselves. when does it stop asking? not after
+// the first message, that was too early, it learned one thing and gave up. it stops once it knows
+// enough facts.
 /// Whether fewer fact and preference memories than onboarded_at describe the student.
 fn getting_to_know(s: &Sections<'_>) -> bool {
     let known = s
@@ -111,6 +121,9 @@ pub fn assemble(ctx: &RequestContext, s: &Sections<'_>, budget: Budget) -> Assem
     };
     // History is fitted before this turn's tool results, so a long result is cut rather than
     // the conversation so far. The boot check makes sure both have room.
+    // history gets its space before the tool results do. it used to be the other way around and
+    // one long search result could push the whole conversation out, so sparky answered with no
+    // idea what we were talking about.
     let history_room = budget
         .history
         .min(budget.total.saturating_sub(used + reply_cost + input_only));
@@ -145,6 +158,8 @@ pub fn assemble(ctx: &RequestContext, s: &Sections<'_>, budget: Budget) -> Assem
     }
 }
 
+// start from the newest and go back until its full, because the last thing said matters most. the
+// summary of the older part goes in first if there is one.
 /// Prior turns within budget, keeping the newest, and what they cost.
 fn history_within(history: &[Message], budget: usize, cpt: usize) -> (Vec<Message>, usize) {
     let (summary, rest) = match history.split_first() {
@@ -162,6 +177,8 @@ fn history_within(history: &[Message], budget: usize, cpt: usize) -> (Vec<Messag
         kept.push(m);
         spent += cost;
     }
+    // kept is in reverse right now, so last() is the oldest one we kept. a tool result without
+    // the call that asked for it is an error for the model, so drop it.
     while kept.last().is_some_and(|m| m.role == Role::Tool) {
         if let Some(dropped) = kept.pop() {
             spent -= dropped.estimated_tokens(cpt);
@@ -187,6 +204,10 @@ fn fit_turn(turn: &[Message], room: usize, cpt: usize, cut_line: &str) -> Vec<Me
     let mut results: Vec<usize> = (0..out.len())
         .filter(|&i| out.get(i).is_some_and(|m| m.role == Role::Tool))
         .collect();
+    // sharing space fairly: say we have 900 tokens and results of 100, 500 and 800. a flat 300
+    // each wastes 200 on the small one. so go smallest first, let it keep what it needs, and
+    // split what it didnt use between the others.
+    // 100 fits -> 800 left for two -> 400 and 400
     results.sort_by_key(|&i| out.get(i).map_or(0, |m| m.estimated_tokens(cpt)));
     let mut waiting = results.len();
     for i in results {
@@ -203,6 +224,8 @@ fn fit_turn(turn: &[Message], room: usize, cpt: usize, cut_line: &str) -> Vec<Me
     out
 }
 
+// always say that we cut something and how much. if we dont, the model thinks it saw everything
+// and will tell you "there are only 12 clubs".
 /// The head of content that fits tokens, followed by the cut line naming what was left out.
 fn cut(content: &str, tokens: usize, cpt: usize, cut_line: &str) -> String {
     let line = |dropped: usize| cut_line.trim().replace("{chars}", &dropped.to_string());
@@ -233,6 +256,8 @@ fn memory_block(s: &Sections<'_>, budget: usize, cpt: usize) -> Option<(String, 
             (MemoryKind::Task, Some(due)) => format!("due {}", due.format("%Y-%m-%d")),
             _ => m.created_at.format("%Y-%m-%d").to_string(),
         };
+        // the [id] in front is there so the model can say "forget a1b2" and we know which memory
+        // it means.
         let line = format!(
             "- [{}] {}: {} ({when})\n",
             m.short_id(),
@@ -250,6 +275,8 @@ fn memory_block(s: &Sections<'_>, budget: usize, cpt: usize) -> Option<(String, 
     Some((block, spent, count))
 }
 
+// on discord you can reply to an old message with just "what about friday?". that means nothing
+// without the message it points to, so we bring that one along.
 /// The message of ours the caller replied to, quoted under its header and cut to budget.
 fn reply_block(
     ctx: &RequestContext,

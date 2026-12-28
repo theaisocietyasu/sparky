@@ -15,6 +15,8 @@ pub const WEB_CHANNEL: &str = "web";
 /// Namespace of home conversation ids.
 const HOME: Uuid = Uuid::from_u128(0x5a1c_e7d0_4f1b_4e2a_9c3d_8b7e_6f50_a1b2);
 
+// v5 uuids are calculated from the name and not random. so the same student always gets the same
+// home id and we dont have to store or look it up anywhere.
 /// The id of the one home conversation of a student. Sparky's own messages land there.
 pub fn home_id(tenant: &str, user: &str) -> Uuid {
     Uuid::new_v5(&HOME, format!("{tenant}\n{user}").as_bytes())

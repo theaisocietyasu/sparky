@@ -1,5 +1,8 @@
 //! Consistent copies of the SQLite file into a folder, newest kept.
 
+// why not just cp the file? because somebody could be writing at that moment and you'd copy half
+// a change. VACUUM INTO makes a clean copy while everything keeps running.
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 

@@ -1,5 +1,9 @@
 //! Logging and OpenTelemetry export over OTLP/HTTP protobuf to Phoenix.
 
+// two outputs from the same events: log lines for reading right now, and spans to phoenix, where
+// one question is shown as a tree (this turn -> this model call -> these tools) with the time for
+// each. when something is slow, the tree shows you where.
+
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -124,6 +128,8 @@ pub fn init(cfg: &Telemetry, service: &str, env: &str, log_level: &str) -> anyho
     } else {
         tracing_subscriber::fmt::layer().json().boxed()
     };
+    // the http libraries make spans too, hundreds of them per question, and ours would drown in
+    // there.
     // Export only the spans of this crate.
     let prefix = cfg
         .span_target_prefix

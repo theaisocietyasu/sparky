@@ -1,5 +1,8 @@
 //! The /canvas command: a private form takes the Calendar Feed link; unlink removes it.
 
+// why a form and not "just send me the link"? a slash command with the link in it could end up in
+// the channel. a form is only between you and the bot.
+
 use serenity::all::{
     ActionRowComponent, CommandInteraction, Context, CreateActionRow, CreateInputText,
     CreateInteractionResponse, CreateModal, InputTextStyle, ModalInteraction, ResolvedValue,

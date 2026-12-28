@@ -1,5 +1,13 @@
 """eval run, eval compare, eval baseline."""
 
+# three commands, and together they work like a ratchet:
+#
+# eval run       -> ask everything, score it, save last.json
+# eval baseline  -> "this is good now", save those pass rates and commit them
+# eval compare   -> fail if any suite dropped below what we committed
+#
+# so quality can only go up, or we have to say on purpose that it went down.
+
 from __future__ import annotations
 
 import json
@@ -35,6 +43,8 @@ def _wanted(suite: list[str] | None) -> set[str]:
     return set(suite or SUITES)
 
 
+# per suite and not one big number. why? one number hides things. 90% overall can mean everything
+# is okay, or that refusal went to zero while the rest got better.
 def _report(results: list[CaseResult], engine_url: str, case_count: int) -> EvalReport:
     suites = []
     for name in SUITES:
@@ -59,6 +69,8 @@ def _print(report: EvalReport) -> None:
             rprint(f"  [red]FAIL[/red] {r.suite} · {r.case_id}: {r.score.detail}")
 
 
+# a crashed case has to count as failed in every suite it belongs to. if we just skipped it, a
+# crash would make the pass rate look better.
 def _failed(case: EvalCase, wanted: set[str], error: str) -> list[CaseResult]:
     """A failed result in every wanted suite of a case the engine answered with an error."""
     return [
@@ -103,6 +115,8 @@ def run_cmd(
             if name not in wanted:
                 continue
             score = SUITES[name](case, turns)
+            # None = "this suite has nothing to say about this case", which is not the same as
+            # failed. so it doesnt go in the total.
             if score is None:
                 continue
             results.append(
@@ -141,6 +155,8 @@ def compare_cmd(
         raise typer.Exit(1)
     baseline = json.loads(path.read_text())
     report = EvalReport.model_validate_json(src.read_text())
+    # go over both sets of names, not just the ones we have now. if someone deletes a suite, its
+    # pass rate is not "fine", its gone.
     regressions = []
     now = {s.suite: s for s in report.suites}
     # A suite in the baseline and missing from the report is a regression.

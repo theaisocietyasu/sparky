@@ -6,6 +6,9 @@ step run in parallel, so each step counts its longest tool call. Prints percenti
 Usage: python3 trace_overhead.py TRACES_DIR OUT_JSON
 """
 
+# a turn takes 4 seconds. how much of that is us and how much is waiting for the model? total -
+# model time - tool time = the engine itself. this is the part our own code is responsible for.
+
 import json
 import sys
 from pathlib import Path
@@ -27,6 +30,8 @@ def main():
         steps = {}
         for e in ev:
             if e.get("kind") == "tool_call":
+                # max and not sum. three searches in one step run at the same time, so 200 + 300 +
+                # 250 ms costs us 300, not 750.
                 steps[e["step"]] = max(steps.get(e["step"], 0), e["duration_ms"])
         total = done[-1]["duration_ms"]
         rows.append({"total_ms": total, "model_ms": model, "tool_ms": sum(steps.values()),

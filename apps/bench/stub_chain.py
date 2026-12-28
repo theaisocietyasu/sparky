@@ -6,6 +6,9 @@ Prints the latency of that chain, N times, as JSON.
 Usage: python3 stub_chain.py MODEL_URL PLATFORM_URL N OUT_JSON
 """
 
+# to know what the engine adds, we need to know what the same work costs without it. so do the
+# exact same three http calls by hand. (turn through the engine) - (this) = what we added.
+
 import json
 import sys
 import time

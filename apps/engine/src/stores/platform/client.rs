@@ -1,5 +1,8 @@
 //! The HTTP client every platform adapter shares, holding the machine token.
 
+// every call to platform goes through here, so the token, the timeout and the error handling live
+// in one place. the token belongs to sparky the service, not to a student.
+
 use std::time::Duration;
 
 use reqwest::{Method, StatusCode};
@@ -147,6 +150,8 @@ impl PlatformClient {
         }
         match serde_json::from_str(&text) {
             Ok(value) => Ok((status, value)),
+            // a 502 comes with an html page and not with json. thats fine, the status already
+            // tells us what we need, dont complain about the body on top.
             Err(_) if !status.is_success() => Ok((status, Value::Null)),
             Err(e) => Err(PlatformError::Body(e.to_string())),
         }

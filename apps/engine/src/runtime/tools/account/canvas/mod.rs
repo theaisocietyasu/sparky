@@ -1,5 +1,9 @@
 //! Canvas tool: the caller's upcoming due dates and events from their calendar feed, in a direct message only.
 
+// why the calendar feed and not the real canvas api? the api needs a token that can do everything
+// the student can. the feed is a read only link with due dates in it. less power, but we also
+// cant break or leak anything important with it.
+
 pub mod client;
 
 use std::fmt::Write as _;
@@ -169,6 +173,7 @@ impl UpcomingSource for CanvasTool {
 }
 
 impl CanvasTool {
+    // read fresh each time and thrown away after. we keep the link, never whats behind it.
     /// The caller's feed items from from until until, soonest first.
     async fn items(
         &self,

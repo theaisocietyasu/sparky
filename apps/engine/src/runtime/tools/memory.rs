@@ -1,5 +1,9 @@
 //! remember and forget_memory: the model keeps and drops what a student states about themselves.
 
+// long term memory, but honest about it: its just short lines of text that get pasted into the
+// prompt next time. the model decides what to keep, and the rules here decide what its allowed to
+// keep.
+
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -86,6 +90,8 @@ impl MemoryRules {
             }
             _ => None,
         };
+        // two ways to be sensitive: the model says so, or one of our words is in there. sensitive
+        // ones get encrypted in the db.
         let sensitive = args.sensitive
             || self
                 .sensitive_terms
@@ -249,6 +255,8 @@ impl Tool for ForgetMemoryTool {
             .recall(ctx)
             .await
             .map_err(|e| ToolError::Failed(e.to_string()))?;
+        // the model only knows the 8 characters we showed it, so we search in this students own
+        // memories. it can never hit somebody elses.
         let found = held.iter().find(|m| short_id(m.id) == wanted);
         let removed = match found {
             Some(memory) => self

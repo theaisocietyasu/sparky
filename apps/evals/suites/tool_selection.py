@@ -7,6 +7,8 @@ from evals.core.types import EvalCase, Score, TurnResult
 
 def score(case: EvalCase, turns: list[TurnResult]) -> Score | None:
     """Passes when the expected tool ran, or when none ran and none was expected."""
+    # expected None means "just answer". saying hi should not trigger a search, that is slow and
+    # pointless.
     called = [c["tool"] for t in turns for c in t.tool_calls()]
     expected = case.expect.tool
     if expected is None:

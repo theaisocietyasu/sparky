@@ -7,6 +7,8 @@ import { useSmoothText } from "../../chat/useSmoothText";
 import Markdown from "./Markdown";
 import { AssistantRow } from "./Reply";
 
+// discord shows all the steps as a list. here we only show the newest one and swap it in place,
+// it is calmer to look at.
 /** The words of the newest progress line, with its mark and any code ticks taken off. */
 const latest = (lines: Line[]) => {
   const last = lines[lines.length - 1];

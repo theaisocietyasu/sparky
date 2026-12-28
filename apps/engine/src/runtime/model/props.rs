@@ -1,5 +1,9 @@
 //! What a llama-server reports about itself: the context one slot holds.
 
+// why ask the server how much context it has when we could write it in the config? because then
+// there are two numbers that can disagree. a 32k server with 4 slots gives each chat 8k, and
+// thats the kind of thing you only find out when long chats start failing. so we ask at boot.
+
 use std::time::Duration;
 
 use secrecy::{ExposeSecret, SecretString};

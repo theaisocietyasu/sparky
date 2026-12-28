@@ -1,3 +1,10 @@
+// the browser never talks to the engine directly. it calls the site, and the site passes it on:
+//
+// browser -> sparky site /api/engine/... -> engine
+//
+// but why the extra hop? cookies. the engine lives on another domain, and browsers dont like cookies
+// from other domains (third party). through the site its all one origin, so sign in just works.
+
 /** Path prefix the site serves the engine under. */
 export const PREFIX = "/api/engine";
 
@@ -23,6 +30,7 @@ export const target = (url: URL, engine: string): string | null => {
   } else {
     return null;
   }
+  // no "..", so nobody can climb out of the path we meant to open.
   if (path.split("/").some((part) => part === ".." || part === ".")) return null;
   const rest = query.toString();
   return `${engine.replace(/\/$/, "")}${path}${rest ? `?${rest}` : ""}`;
@@ -46,13 +54,19 @@ export const forward = async (
       method: request.method,
       headers,
       body: hasBody ? request.body : undefined,
+      // sign in is a chain of redirects, and the BROWSER has to follow them because it has to end
+      // up on discords page. if we followed them here, we would log in our own server and not the
+      // student.
       redirect: "manual",
       ...(hasBody ? { duplex: "half" } : {}),
     } as RequestInit);
   } catch {
     return new Response("the engine is not reachable", { status: 502 });
   }
+  // some headers describe that one connection and not the content. fetch already unzipped the
+  // body, so if we kept "content-encoding: gzip" the browser would try to unzip it a second time.
   const out = new Headers(upstream.headers);
   for (const name of HOP) out.delete(name);
+  // body goes through as a stream, we dont wait for it. so progress still shows up live.
   return new Response(upstream.body, { status: upstream.status, statusText: upstream.statusText, headers: out });
 };

@@ -1,5 +1,13 @@
 //! A concurrency limit in front of a model provider.
 
+// llama-server has a fixed number of slots, basically how many chats it can work on at once. if
+// we send more than that they pile up inside the server where we cant see them. so we queue here
+// instead, in front of it.
+//
+// a semaphore is just a box of tickets. take one to go in, give it back when youre done. no
+// ticket after a while? then say "im busy" honestly instead of making the student stare at
+// nothing.
+
 use std::sync::Arc;
 use std::time::Duration;
 

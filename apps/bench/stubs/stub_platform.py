@@ -3,6 +3,9 @@
 Usage: python3 stub_platform.py PORT CORPUS_JSONL
 """
 
+# a fake Platform, so the benchmark needs no server, no token and no internet. same routes as the
+# real one, but the search runs over the frozen wikipedia pages.
+
 import json
 import math
 import re
@@ -44,6 +47,8 @@ SPEC = {
 TOP_K = 4
 MIN_SCORE = 4.0
 WORD = re.compile(r"[a-z0-9]+")
+# words that are in every passage tell us nothing. "asu" is in all of them, so matching on it
+# helps nobody.
 STOP = set("the a an of and or in on at to for is are was were be by with as from that this it its what when where "
            "who which how does do did can i my me you your asu arizona state university".split())
 
@@ -52,6 +57,12 @@ def words(text):
     return [w for w in WORD.findall(text.lower()) if w not in STOP]
 
 
+# bm25 is the classic keyword search, and the idea is simple. a passage scores higher when:
+# 1. it has your words (tf), but the 10th time a word shows up counts way less than the 1st
+# 2. those words are rare (idf). "mullett" narrows it down, "campus" doesnt
+# 3. its short. one hit in 50 words means more than one hit in 5000
+#
+# k1 is how fast point 1 flattens out, b is how much point 3 matters. no embeddings, no gpu.
 class Bm25:
     """Okapi BM25, k1 1.5, b 0.75, over passages of about 700 characters cut at paragraph breaks."""
 

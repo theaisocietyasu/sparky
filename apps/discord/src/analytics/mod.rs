@@ -1,5 +1,8 @@
 //! Product events: one span each, exported to Phoenix through the telemetry provider.
 
+// no extra analytics service. we already send traces to phoenix, so an event like "someone
+// pressed helpful" is just a very short span.
+
 use opentelemetry::trace::{Span as _, Tracer as _};
 use opentelemetry::{KeyValue, Value, global};
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;

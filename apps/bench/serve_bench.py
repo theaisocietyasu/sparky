@@ -7,6 +7,17 @@ Usage: python3 serve_bench.py BASE_URL OUT_JSON CONCURRENCY REQUESTS [PROMPT_CHA
 Standard library only.
 """
 
+# here we measure only the model server, no sparky in the middle. two numbers matter and they are
+# different things:
+#
+# ttft (time to first token) -> how long you stare at nothing. this is the server READING the
+# prompt (prefill).
+# decode tokens/s            -> how fast the words come after that. this is the server WRITING,
+# one token at a time.
+#
+# a long prompt makes the first one worse, more users at once makes both worse. so if we only
+# measured total time we would never know which one to fix.
+
 import http.client
 import json
 import random
@@ -23,6 +34,9 @@ HERE = Path(__file__).parent
 def one(base, prompt, gen):
     u = urllib.parse.urlparse(base)
     conn = http.client.HTTPConnection(u.hostname, u.port, timeout=600)
+    # ignore_eos = dont stop when youre done, keep going to max_tokens. why? if one request writes
+    # 40 tokens and another 256, comparing their times means nothing. now everyone does the same
+    # amount of work.
     body = json.dumps({"model": "bench", "stream": True, "max_tokens": gen, "ignore_eos": True,
                        "temperature": 0.6, "stream_options": {"include_usage": True},
                        "chat_template_kwargs": {"enable_thinking": False},
@@ -45,6 +59,8 @@ def one(base, prompt, gen):
         for ch in d.get("choices", []):
             if ch.get("delta", {}).get("content"):
                 pieces += 1
+                # the first piece with real text. some chunks before it only carry the role, those
+                # dont count.
                 if first is None:
                     first = time.monotonic()
     end = time.monotonic()
@@ -52,9 +68,11 @@ def one(base, prompt, gen):
     out_tok = (usage or {}).get("completion_tokens", pieces)
     return {"ttft_ms": (first - t0) * 1000, "total_ms": (end - t0) * 1000,
             "prompt_tokens": (usage or {}).get("prompt_tokens"), "completion_tokens": out_tok,
+            # minus 1 because the first token belongs to ttft, we start the clock when it lands.
             "decode_tps": (out_tok - 1) / (end - first) if first and end > first else None}
 
 
+# p50 = the normal request, p95 = the bad one. averages hide the bad one.
 def pct(xs, p):
     xs = sorted(xs)
     return xs[min(len(xs) - 1, int(round(p / 100 * (len(xs) - 1))))]
@@ -65,6 +83,8 @@ def main():
     chars = int(sys.argv[5]) if len(sys.argv) > 5 else 8000
     gen = int(sys.argv[6]) if len(sys.argv) > 6 else 256
     text = "".join(json.loads(x)["text"] for x in (HERE / "corpus/pages.jsonl").read_text().splitlines())
+    # fixed seed so every run gets the same prompts. but every prompt in a run is a different cut,
+    # otherwise the server caches the first one and all the others look magically fast.
     rnd = random.Random(0)
     prompts = []
     for _ in range(n):
@@ -73,6 +93,8 @@ def main():
     results, errors, lock = [], [], threading.Lock()
     todo = list(enumerate(prompts))
 
+    # CONCURRENCY workers all pull from one list until its empty. so there are always that many
+    # requests in flight, like that many students waiting at the same time.
     def worker():
         while True:
             with lock:

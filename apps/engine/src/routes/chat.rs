@@ -1,5 +1,8 @@
 //! POST /chat: one message, one answer with citations. /chat/stream: same turn, step events too.
 
+// the front door. everything before run_turn is "who are you and are you allowed to", everything
+// in it is "set up one turn and hand it to the agent".
+
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
@@ -123,6 +126,8 @@ pub struct WebLists {
     pub title_chars: usize,
 }
 
+// the request says who it is from, but this one came from a browser, so we throw that away and
+// take it from the session.
 /// Rewrites a turn to run as the signed-in student in their private web chat.
 fn as_web(req: &mut ChatRequest, session: Session) {
     req.user_id = session.user_id;
@@ -239,6 +244,9 @@ pub async fn chat(
     }
 }
 
+// sse = one normal http response that we just never close, and we keep writing events into it.
+// the turn runs in its own task. so if you close the tab in the middle the turn still finishes
+// and gets saved, and the answer is there when you come back.
 /// The same turn as chat, reported live: progress events, then one answer event, then done.
 pub async fn stream(
     State(state): State<ChatState>,
@@ -319,6 +327,8 @@ async fn run_turn(
         }
         req.message.clone_from(&state.attachments_only_input);
     }
+    // the http layer cant count these for us: for a stream it thinks the request is over once the
+    // headers are out.
     // Held for the whole turn, detached streaming turns included, so together they stay bounded.
     let Ok(Ok(_turn)) =
         tokio::time::timeout(state.turn_wait, Arc::clone(&state.turns).acquire_owned()).await
@@ -346,6 +356,8 @@ async fn run_turn(
             state.max_files,
             state.max_file_bytes,
         ));
+    // which conversation are we in? either the client says it, or we continue the last one in
+    // this channel, or its a new one. in all three cases we check that its really theirs.
     let mut ctx = open(
         &state,
         ctx,

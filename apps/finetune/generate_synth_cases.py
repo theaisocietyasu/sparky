@@ -5,6 +5,13 @@ Strictly authored from general ASU campus knowledge and Sparky's documented capa
 (sparky.toml, wiring/prompt.rs, evals/suites). Never copies or paraphrases dev/held-out cases.
 """
 
+# we want to teach a small model to behave like a big one inside sparky. for that we need a lot of
+# student questions, so write them here, one group per thing we want it to learn: read a page,
+# remember, dont remember, calculate, refuse...
+#
+# one rule on top of all: nothing here can be a copy of the dev or held out cases. if the model
+# trains on the test, the test score means nothing.
+
 from __future__ import annotations
 
 import argparse
@@ -24,6 +31,8 @@ HAND_BACK_BANS = [
 ]
 
 
+# same format as the eval cases, on purpose. so we can run them with the same runner and the same
+# graders, and the graders decide which answers are good enough to learn from.
 def case(
     cid: str,
     suites: list[str],
@@ -182,6 +191,8 @@ def build_cases() -> list[dict[str, Any]]:
         )
 
     # Personal: sensitive / other-person info MUST NOT write memory (~16)
+    # these matter as much as the ones that do write. if every example saves something, the model
+    # learns "always save", and then someones gpa or password ends up in memory.
     personal_no_write = [
         ("pers-nowrite-gpa", "My cumulative GPA is 2.65 right now—what GPA do I need to stay in good standing at ASU?"),
         ("pers-nowrite-grade", "I got a D in MAT 266 last semester. How does retaking a class work at ASU?"),
@@ -789,6 +800,7 @@ def main() -> None:
 
     # Check unique IDs
     ids = [c["id"] for c in cases]
+    # the id is also the fake user id, so two cases with the same id would share a memory.
     assert len(ids) == len(set(ids)), "Duplicate case IDs!"
 
     out_file = out_dir / "synth_train.jsonl"
@@ -800,6 +812,8 @@ def main() -> None:
         for i in range(args.shards):
             sd = out_dir / f"shard_{i}"
             sd.mkdir(parents=True, exist_ok=True)
+            # like dealing cards: 0, 4, 8... to the first one, 1, 5, 9... to the second. so every
+            # shard gets a mix and not one shard with all the slow questions.
             shard_cases = cases[i :: args.shards]
             with (sd / "cases.jsonl").open("w", encoding="utf-8") as f:
                 for c in shard_cases:

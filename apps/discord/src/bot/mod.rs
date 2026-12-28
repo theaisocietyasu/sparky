@@ -110,6 +110,8 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
         notifying: OnceLock::new(),
         last_ask: Mutex::new(HashMap::new()),
     };
+    // without this switch the bot sees that somebody wrote something, but the text is empty.
+    // looks exactly like a bug, so check that first.
     // MESSAGE_CONTENT is privileged and must be enabled on the application at discord.com/developers.
     let intents = GatewayIntents::non_privileged() | GatewayIntents::MESSAGE_CONTENT;
     let mut client = Client::builder(cfg.discord.token.expose_secret(), intents)
@@ -171,6 +173,8 @@ impl Handler {
         route::serves(&self.channels, channel, parent)
     }
 
+    // the engine has its own rate limit too. this one is just so that hitting enter five times
+    // doesnt start five answers.
     /// Counts one question from user and says whether it may run.
     async fn within_cooldown(&self, user: UserId) -> bool {
         if self.cooldown.is_zero() {
@@ -223,6 +227,9 @@ fn option_str(cmd: &CommandInteraction, name: &str) -> Option<String> {
 
 #[async_trait]
 impl EventHandler for Handler {
+    // discord calls ready again after every reconnect, not only on the first start. thats why
+    // everything in here has to be fine with running twice, and why the notifier hides behind a
+    // OnceLock. otherwise after three reconnects you get every reminder three times.
     async fn ready(&self, ctx: Context, ready: Ready) {
         if self.me.set(ready.user.id).is_err() {
             tracing::debug!("gateway ready again after a reconnect");

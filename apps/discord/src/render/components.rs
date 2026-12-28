@@ -1,5 +1,9 @@
 //! Buttons the bot puts on its own messages, and the custom_id that identifies them.
 
+// a discord button carries one small string (max 100 characters) and nothing else, and it comes
+// back when somebody presses it. so everything we need to know later has to fit in there: what to
+// do, the token, whose button it is.
+
 use serenity::all::{ButtonStyle, CreateActionRow, CreateButton};
 use uuid::Uuid;
 

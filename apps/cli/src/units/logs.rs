@@ -81,6 +81,9 @@ fn log_name(unit: &str) -> String {
     format!("{}.log", stem.trim_matches('-'))
 }
 
+// a queue with a maximum size: a new line comes in at the back, the oldest one falls out at the
+// front. so a chatty process can run for days and the memory stays the same. the full log is in
+// the file.
 /// Keeps the newest cap lines of one unit.
 #[derive(Debug)]
 pub struct LogBuffer {

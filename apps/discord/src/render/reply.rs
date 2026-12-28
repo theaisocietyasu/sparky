@@ -7,6 +7,9 @@ use crate::core::types::{EngineError, MemoryList};
 /// The Discord hard limit on message content. bot.max_message_chars may go below it, never above.
 pub const MAX_MESSAGE: usize = 2_000;
 
+// cut at the last line break before the limit, otherwise at the last space, otherwise just cut.
+// and if the break is way at the front we ignore it, or we'd send a tiny message followed by a
+// huge one.
 /// Splits text into messages of at most limit bytes on line, then space, boundaries.
 pub fn chunk(text: &str, limit: usize) -> Vec<String> {
     let mut out = Vec::new();
@@ -38,6 +41,8 @@ pub fn chunk(text: &str, limit: usize) -> Vec<String> {
 /// What to say when Sparky cannot be reached or the request could not be served.
 pub const UNAVAILABLE: &str = "Sparky is unavailable right now. Please try again shortly.";
 
+// a student should never read "502 bad gateway". but busy, expired and broken are three different
+// things for them, so they get three different sentences.
 /// What to say when the engine call fails: busy on 503, closed approval on 409, lost chat on 404.
 pub fn failure(e: &EngineError) -> String {
     match e {

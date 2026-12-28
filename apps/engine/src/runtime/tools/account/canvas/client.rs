@@ -20,6 +20,8 @@ pub struct FeedClient {
 impl FeedClient {
     /// Builds the client with a request budget, a body cap and the User-Agent it sends.
     pub fn new(timeout: Duration, max_bytes: usize, user_agent: &str) -> Result<Self, CanvasError> {
+        // the user agent is not decoration. canvas sits behind cloudfront which answers 403 to
+        // requests without one, and for a while that looked exactly like "your link expired".
         let http = Client::builder()
             .timeout(timeout)
             .user_agent(user_agent)

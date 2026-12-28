@@ -1,6 +1,10 @@
 //! read_page: the text of one public web page. Private and local addresses are refused.
 //! A page with text is suggested to the platform in the background, which may save it.
 
+// the model gives us a url and our server opens it. think about that for a second: the server
+// sits inside our network, so "open http://localhost:8000/admin" would work fine from there. this
+// attack has a name, ssrf, and most of this file is about not falling for it.
+
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -97,6 +101,8 @@ impl Tool for ReadPageTool {
 }
 
 impl ReadPageTool {
+    // if a student needed this page somebody else will too, so we tell platform about it and it
+    // can save it. runs on the side, the answer doesnt wait for it.
     /// Sends url to the platform without waiting; a failure is logged only.
     fn suggest(&self, url: &reqwest::Url) {
         let Some(discovery) = self.discovery.clone() else {
@@ -111,6 +117,8 @@ impl ReadPageTool {
         });
     }
 
+    // why follow the redirects by hand? because a nice public page can redirect to 127.0.0.1. so
+    // every hop gets checked again like it was the first one.
     /// Fetches url, following redirects, with every hop checked to be public.
     async fn fetch(
         &self,
@@ -122,6 +130,8 @@ impl ReadPageTool {
             let client = reqwest::Client::builder()
                 .timeout(self.cfg.timeout)
                 .redirect(reqwest::redirect::Policy::none())
+                // we checked this exact ip, so connect to this exact ip. if the client looked the
+                // name up a second time it could get a different answer than the one we checked.
                 .resolve(&host, addr)
                 .build()
                 .map_err(|e| ToolError::Failed(e.to_string()))?;
@@ -216,6 +226,9 @@ async fn public_addr(url: &reqwest::Url) -> Result<SocketAddr, ToolError> {
         .ok_or_else(|| ToolError::Failed(format!("{host} does not resolve")))
 }
 
+// all the ranges that are not the real internet: home networks, localhost, 100.64 (carrier nat),
+// 169.254 (thats where clouds keep their credentials endpoint). if its not on this list its
+// public.
 /// Whether ip is a public internet address.
 pub(crate) fn is_public(ip: IpAddr) -> bool {
     match ip {
@@ -271,6 +284,8 @@ pub(crate) fn html_title(html: &str) -> Option<String> {
     (!title.is_empty()).then_some(title)
 }
 
+// not a real html parser, just enough to turn a page into text. skip script and style completely,
+// block tags become a newline, the rest a space. the model doesnt care about anything else.
 /// The visible text of an HTML page: no scripts, styles or tags, entities decoded, spaces collapsed.
 pub(crate) fn html_text(html: &str) -> String {
     let mut out = String::with_capacity(html.len() / 4);
@@ -338,6 +353,8 @@ fn entities(text: &str) -> String {
         .replace("&apos;", "'")
         .replace("&mdash;", "-")
         .replace("&ndash;", "-")
+        // &amp; has to be last. do it first and "&amp;lt;" turns into "&lt;" and then into "<",
+        // decoded twice.
         .replace("&amp;", "&")
 }
 

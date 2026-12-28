@@ -31,6 +31,9 @@ pub struct Limits {
     pub concurrency: usize,
 }
 
+// browsers dont let one website read answers from another one, unless that one says its ok. this
+// is us saying its ok. with cookies involved the rules are stricter: no "*" allowed, everything
+// has to be named.
 /// Cross-origin policy. A single * in origins allows any; an empty list adds no CORS headers.
 /// With credentials, the listed origins may send cookies and only the headers the page uses pass.
 pub fn cors(origins: &[String], credentials: bool) -> Option<CorsLayer> {

@@ -4,6 +4,8 @@ import type { Mood } from "./Sparky";
 const EVENT = "sparky:cue";
 const HOP_MS = 900;
 
+// any part of the page can say "something good happened" and every sparky on screen hops. a
+// window event is enough, no need to pass a callback through ten components.
 /** Tells every listening Sparky that something good just happened, so it hops once. */
 export const cue = () => window.dispatchEvent(new Event(EVENT));
 

@@ -1,5 +1,9 @@
 //! WasmSandbox: runs commands as WebAssembly in a child of the engine, one kept folder per student.
 
+// the container sandbox needs docker, and our pod doesnt have docker. so here is the second way:
+// compile bash and python to webassembly and run them inside the engine binary. wasm code cant
+// touch anything we dont hand to it, so the sandbox is kind of free.
+
 pub mod runner;
 
 use std::collections::HashMap;
@@ -116,6 +120,8 @@ impl WasmSandbox {
         Ok((name, path))
     }
 
+    // docker gives us a size limit for free, a normal folder doesnt. so we count before every
+    // run.
     /// Refuses a folder past the size cap.
     async fn within_cap(&self, path: &Path) -> Result<(), SandboxError> {
         let path = path.to_path_buf();
@@ -159,6 +165,8 @@ impl WasmSandbox {
         Ok(())
     }
 
+    // the first run compiles python to machine code, which takes about a minute. do it once at
+    // boot in the background, so no student has to wait for it.
     /// Runs python once in a scratch folder so the first student does not wait for compilation.
     async fn warm(&self) {
         let scratch = self.limits.folders.work.join(".warm");
@@ -180,6 +188,8 @@ impl WasmSandbox {
         }
     }
 
+    // why a child process if wasm is already safe? because we cant stop wasm code in the middle
+    // of a loop, but we can always kill a process.
     /// Runs command in the child over folder, killed when budget runs out.
     async fn child(
         &self,

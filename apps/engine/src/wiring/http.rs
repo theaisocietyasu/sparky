@@ -1,5 +1,8 @@
 //! The HTTP surface: the state each group of routes reads, and the router over them.
 
+// every group of routes gets its own small state with only what it needs. so the memory routes
+// cant accidentally touch the sandbox.
+
 use std::sync::Arc;
 use std::time::Duration;
 

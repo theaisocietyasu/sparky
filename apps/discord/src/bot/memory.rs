@@ -186,6 +186,8 @@ impl Handler {
         finish(ctx, cmd, vec![text]).await;
     }
 
+    // everybody in the channel can see and press a button, thats why the id of the owner is baked
+    // into it.
     /// Answers the forget everything prompt. Only the user who asked may press it.
     pub(super) async fn forget_pressed(
         &self,

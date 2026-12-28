@@ -19,6 +19,8 @@ const useUnread = (seen: number) => {
     const load = () =>
       notices()
         .then((n) => {
+          // not null = not the first check. on the first one we dont know what is new, so dont
+          // hop just because the page opened.
           if (last.current !== null && n.unread > last.current) cue();
           last.current = n.unread;
           setUnread(n.unread);

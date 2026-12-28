@@ -1,5 +1,8 @@
 //! Per-user request limiting for the routes that start an agent run.
 
+// count per user, reset every minute. not the fanciest algorithm (you can squeeze in double
+// around the reset), but its 20 lines and stops one person from hogging the gpu.
+
 use std::sync::Arc;
 use std::time::Duration;
 

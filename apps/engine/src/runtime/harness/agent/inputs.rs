@@ -16,6 +16,9 @@ fn cost(turns: &[Stored], chars_per_token: usize) -> usize {
         .sum()
 }
 
+// walk backwards from the newest turn and keep adding until the budget is full. then move forward
+// to the next user message, because history that opens with an answer to a question nobody can
+// see is confusing.
 /// Where the kept turns start: the newest turns within keep tokens, moved up to a user turn.
 fn tail_start(turns: &[Stored], keep: usize, chars_per_token: usize) -> usize {
     let mut spent = 0;
@@ -50,6 +53,14 @@ impl Agent {
         Ok(self.compacted(ctx, loaded).await)
     }
 
+    // what do we do when the chat gets too long? easy way is to drop the oldest turns, but then
+    // sparky forgets what the whole thing was about. so we squeeze the old part into one short
+    // summary and keep the recent part word for word.
+    //
+    // [1 2 3 4 5 6 7 8] -> [summary of 1-5] [6 7 8]
+    //
+    // the summary is stored too, so we pay for that model call once and not on every message
+    // after.
     /// Replaces older turns with one summary once history is over budget; returns prompt history.
     async fn compacted(&self, ctx: &RequestContext, turns: Vec<Stored>) -> Vec<Message> {
         let Some(compactor) = &self.deps.compactor else {
@@ -101,6 +112,9 @@ impl Agent {
         let deps = &self.deps;
         let history = self.history(ctx).await?;
         // Memories are personal and reach the prompt only in a private turn.
+        // in a public channel anyone can read the answer. if we load memories there sparky could
+        // say "since youre failing chem..." in front of everyone. so public turns dont even fetch
+        // them, nothing to leak.
         let memory = if ctx.visibility == Visibility::Private {
             match &deps.memory {
                 Some(store) => match store.recall(ctx).await {

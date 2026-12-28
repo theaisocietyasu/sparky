@@ -9,6 +9,8 @@ pub(crate) fn can_write(permissions: Permissions) -> bool {
     permissions.intersects(Permissions::MANAGE_GUILD | Permissions::ADMINISTRATOR)
 }
 
+// someone could make a role that is literally called MANAGE_GUILD. so we throw that name out of
+// the list first and only add it ourselves, if the real permission bit is there.
 /// Guild role plus capability when Discord permissions grant it; a role name alone grants nothing.
 pub(crate) fn authorized_roles(
     names: impl IntoIterator<Item = String>,
@@ -22,6 +24,8 @@ pub(crate) fn authorized_roles(
     roles
 }
 
+// a members permissions = everything @everyone can do + everything each of their roles can do.
+// or-ing the bits together is exactly that. the owner can do everything without any role.
 /// Permissions of a member: all bits for the owner, else union of everyone role and roles held.
 pub(crate) fn member_permissions(
     everyone: RoleId,

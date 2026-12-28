@@ -1,3 +1,6 @@
+// the demo videos are pages driven by a clock. every value on screen is a function of t, so t =
+// 3.2 always looks exactly the same. thats why we can record them again and get the same video.
+
 import type { ReactNode } from "react";
 
 /** Stage size the videos are recorded at. */
@@ -9,6 +12,8 @@ export type Shot = { t: number; x: number; y: number; s: number };
 /** Cubic ease in and out over 0 to 1. */
 export const ease = (u: number) => (u < 0.5 ? 4 * u * u * u : 1 - (-2 * u + 2) ** 3 / 2);
 
+// two stops, and we are somewhere between them. u = how far (0 to 1), ease bends it so the camera
+// starts and stops softly.
 /** The stop at time t, eased between the two stops around it. */
 export const at = (stops: Shot[], t: number): Shot => {
   const next = stops.findIndex((s) => s.t > t);

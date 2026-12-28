@@ -1,5 +1,9 @@
 //! Discord sign-in over the OAuth2 API: one code exchange, then the account and its guilds.
 
+// oauth in short: discord asks the student "is it ok if sparky knows who you are", sends us back
+// a one time code, and we trade that code plus our secret for a token. we use the token twice
+// (who are you, which servers are you in) and then forget it.
+
 use std::time::Duration;
 
 use async_trait::async_trait;

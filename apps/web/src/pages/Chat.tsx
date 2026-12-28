@@ -48,6 +48,8 @@ const SUGGESTIONS: { text: string; icon: LucideIcon }[] = [
 /** A greeting for the hour of the day. */
 const greeting = (hour: number) => (hour < 5 ? "Up late" : hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening");
 
+// a tap on approve or cancel shows up in the chat like a normal question. but its not one we can
+// just send again, so those two never get a retry button.
 const HELD = new Set(["Approve", "Cancel"]);
 
 const message = (e: unknown) => {
@@ -61,6 +63,9 @@ const message = (e: unknown) => {
   return "Sparky is not reachable right now.";
 };
 
+// the draft was already typed out on screen, then the final answer comes. usually its the same
+// text, so find where they stop being equal and keep typing from there, instead of starting from
+// zero.
 /** How much of the answer the draft already showed, so the answer types on from there. */
 const shared = (a: string, b: string) => {
   let i = 0;
@@ -68,6 +73,9 @@ const shared = (a: string, b: string) => {
   return i;
 };
 
+// the store is a flat list: user, sparky, user, sparky, sparky. the page wants pairs. so walk
+// over it and put each answer on the question before it. a message sparky sent on its own (a
+// reminder, a check-in) has no question, so it stands alone.
 /** Pairs stored messages into exchanges. An answer with no question before it stands alone. */
 const exchanges = (id: string, stored: ChatTurn[], from = 0): Turn[] => {
   const out: Turn[] = [];
@@ -122,6 +130,9 @@ const Chat = () => {
   const [fileError, setFileError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [liveId, setLiveId] = useState(0);
+  // a lot of refs here, why? because a turn takes seconds, and the callbacks that run at the end
+  // would still see the old state from when they started. a ref always gives the value of right
+  // now.
   const conversation = useRef<string | null>(null);
   const counter = useRef(0);
   const latest = useRef(0);
@@ -177,6 +188,9 @@ const Chat = () => {
   // Loads the chat the page is on; a chat this page just started is already on screen.
   useEffect(() => {
     if (target === undefined) return;
+    // when you ask something in a new chat, the engine makes the chat and we move to its url.
+    // that changes target, but everything is already on screen. loading it again would make it
+    // blink.
     if (target === conversation.current) return;
     abort.current?.abort();
     conversation.current = target;
@@ -206,10 +220,14 @@ const Chat = () => {
   useEffect(() => {
     if (!home || !atHome) return;
     const check = () => {
+      // dont poll from a tab nobody looks at, and dont poll while an answer is streaming, or the
+      // same message could show up twice.
       if (document.visibilityState !== "visible" || busyNow.current) return;
       chatTurns(home)
         .then((stored) => {
           if (conversation.current !== home || busyNow.current) return;
+          // only messages sparky sent by itself, and only newer than the last one we saw.
+          // position only goes up, so its an easy "newer than".
           const fresh = stored.filter((m) => m.notice && (m.position ?? 0) > latest.current);
           latest.current = Math.max(latest.current, newest(stored));
           if (fresh.length === 0) return;
@@ -243,6 +261,8 @@ const Chat = () => {
     drafted.current = shown;
   }, []);
 
+  // the end of every turn, good or bad: put the answer (or the error) on the exchange with this
+  // id.
   const settle = (id: number, answer: Answer | null, error: string | null, reveal?: number) => {
     if (answer && answer.conversation_id !== conversation.current) {
       // A new topic asked in home comes back in a thread of its own; Back returns to home.
@@ -254,6 +274,8 @@ const Chat = () => {
     setTurns((all) => all.map((t) => (t.id === id ? { ...t, answer, error, reveal } : t)));
   };
 
+  // show the question right away, before the engine answers anything. it feels instant even
+  // though nothing happened yet.
   const send = async (raw: string, attached: File[] = []) => {
     const question = raw.trim();
     if ((!question && attached.length === 0) || busy) return;
@@ -285,6 +307,8 @@ const Chat = () => {
     }
   };
 
+  // the student pressed approve or cancel. take the buttons away first, so nobody can approve the
+  // same thing twice.
   const answerHeld = async (turn: Turn, approve: boolean) => {
     const held = turn.answer?.confirmation;
     if (!held || !turn.answer) return;

@@ -76,6 +76,7 @@ impl SqliteMemory {
         let content = if sensitive {
             let nonce: Option<Vec<u8>> = row.try_get("nonce").map_err(database)?;
             let opened = nonce.and_then(|n| self.seal.open(&n, &bytes));
+            // the key changed or the row is broken. lose this one memory, not the whole answer.
             let Some(text) = opened else {
                 tracing::warn!(memory_id = %id, "a sealed memory does not open; left out of recall");
                 return Ok(None);
@@ -115,6 +116,7 @@ impl SqliteMemory {
         if over <= 0 {
             return Ok(());
         }
+        // why facts first? a lost fact comes up again on its own, a lost deadline hurts.
         // Facts go first, then preferences, then tasks; oldest first within each.
         sqlx::query(
             "DELETE FROM memories WHERE id IN (SELECT id FROM memories \

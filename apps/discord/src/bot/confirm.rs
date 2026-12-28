@@ -1,5 +1,8 @@
 //! The approval buttons on a turn message.
 
+// the yes and no buttons. the bot doesnt decide anything here, it passes on who pressed and the
+// token, and the engine checks if that person is allowed to answer.
+
 use serenity::all::{ComponentInteraction, Context, CreateInteractionResponseFollowup};
 use tracing::Instrument;
 use tracing::field::Empty;

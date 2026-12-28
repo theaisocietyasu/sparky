@@ -1,5 +1,8 @@
 //! Deletes what the store no longer keeps: expired memories, settled confirmations, idle conversations.
 
+// things we said we'd forget should really be gone. a due date thats over, an approval nobody can
+// press anymore, and old chats if that is switched on.
+
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};

@@ -1,5 +1,8 @@
 //! The home conversation of each student: the reminders and nudges Sparky sends land there as its messages.
 
+// every student has one home chat where sparky writes first. reminders and nudges land there as
+// normal messages, so when you answer "done!" the model can see what you are talking about.
+
 use chrono::{DateTime, Utc};
 use sqlx::{Sqlite, Transaction};
 

@@ -1,5 +1,9 @@
 //! Mapping between core types and Rig types: messages, tools, responses, errors, finish reasons.
 
+// rig has its own message types and we have ours. this file is the border between them. nothing
+// outside of runtime/model ever sees a rig type, so if we swap the library one day only this
+// folder changes.
+
 use ::rig_core::completion::{
     AssistantContent, CompletionError, FinishReason as RigFinish, ToolDefinition as RigTool,
 };
@@ -190,6 +194,8 @@ pub(super) fn map_error(e: CompletionError) -> ModelError {
     }
 }
 
+// some servers forget to say why they stopped, or say "stop" while handing us tool calls. so we
+// trust what we actually got over what it claims.
 /// Why a completion stopped: what the provider reported, or else what the response shows.
 pub(crate) fn finish_reason(
     reported: Option<&RigFinish>,

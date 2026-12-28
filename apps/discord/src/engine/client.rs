@@ -162,6 +162,8 @@ impl EngineClient {
             return;
         }
 
+        // the network cuts the stream wherever it wants, in the middle of an event or even in the
+        // middle of an emoji. so collect the bytes and only take out what is complete.
         let mut pending = Vec::new();
         let mut body = response.bytes_stream();
         let mut answered = false;
@@ -211,6 +213,8 @@ async fn read<R: DeserializeOwned>(response: reqwest::Response) -> Result<R, Eng
     serde_json::from_str(&body).map_err(|e| EngineError::Transport(format!("bad body: {e}")))
 }
 
+// this header connects our trace with the one of the engine. so in phoenix you see one tree, from
+// the discord message down to the tool call, and not two that have nothing to do with each other.
 /// W3C traceparent for the current span, if tracing is exporting.
 pub fn current_traceparent() -> Option<String> {
     let cx = tracing::Span::current().context();

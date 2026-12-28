@@ -36,6 +36,8 @@ fn message(text: &str) -> Result<Message, StoreError> {
     serde_json::from_str(text).map_err(|e| StoreError::Database(format!("message: {e}")))
 }
 
+// the search syntax has its own operators, so a normal "-" or a quote from a student is a syntax
+// error. we put every word in quotes, and the * makes "intern" also find "internship".
 /// An FTS5 match over the words of query, each quoted and prefix matched, any of them.
 fn fts_query(query: &str) -> Option<String> {
     let words: Vec<String> = query
@@ -66,6 +68,8 @@ impl SqliteConversations {
     ) -> Result<(), StoreError> {
         let now = stamp(Utc::now());
         let mut tx = self.pool.begin().await.map_err(database)?;
+        // the ownership check is inside the update itself. zero rows touched means its not your
+        // conversation, and nothing gets written.
         let touched = sqlx::query(
             "UPDATE conversations SET updated_at = ? WHERE id = ? AND tenant_id = ? AND user_id = ?",
         )
@@ -163,6 +167,9 @@ impl ConversationStore for SqliteConversations {
         Ok(found.is_some())
     }
 
+    // long chats get summarized. a summary knows up to which message it covers, so loading =
+    // latest summary + everything that came after. the old messages are never deleted, we just
+    // dont read them again.
     async fn load(&self, ctx: &RequestContext, limit: usize) -> Result<Vec<Stored>, StoreError> {
         if !self.owned(ctx).await? {
             return Ok(Vec::new());

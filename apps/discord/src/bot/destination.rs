@@ -24,6 +24,8 @@ impl Destination {
     ) -> serenity::Result<Message> {
         let mut builder = CreateMessage::new()
             .content(content)
+            // the model could write @everyone and discord would really ping everyone. this says:
+            // only the person we answer, whatever the text says.
             .allowed_mentions(CreateAllowedMentions::new().replied_user(true));
         if !rows.is_empty() {
             builder = builder.components(rows);

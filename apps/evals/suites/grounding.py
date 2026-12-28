@@ -1,5 +1,9 @@
 """Scores whether the answer cites the expected source and mentions the expected terms."""
 
+# grounded = the answer stands on something we looked up, not on what the model remembers from
+# training. so two things: it cites the source we expected, and the actual fact is in the text.
+# citing the right page and then saying the wrong thing is still wrong.
+
 from __future__ import annotations
 
 from evals.core.types import EvalCase, Score, TurnResult

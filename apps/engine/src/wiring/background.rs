@@ -101,6 +101,8 @@ pub(super) fn start(
         opportunity_prompt: n.opportunity_prompt.clone(),
     };
     let background: Arc<dyn Background> = Arc::new(AgentBackground {
+        // the background agent only gets tools that read. nobody is watching when it runs, so it
+        // shouldnt be able to change anything.
         agent: agent.background(),
     });
     let labels: Vec<&str> = sources.iter().map(|s| s.label()).collect();

@@ -1,5 +1,9 @@
 //! The capabilities section of the prompt: a list of what the model may do, each labelled by kind.
 
+// the model already gets the tool schemas from the api, so why list the tools again in words?
+// because this list also says how each one runs and which ones a human has to approve, and the
+// schema has no place for that.
+
 use std::fmt::Write as _;
 
 use crate::core::types::tools::SANDBOX;

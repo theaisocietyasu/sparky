@@ -15,6 +15,9 @@ export const addFiles = (held: File[], more: File[]): { files: File[]; error: st
   return { files, error: null };
 };
 
+// json cant hold raw bytes, so base64. it makes files about a third bigger, and thats one reason
+// the limits above are small. readAsDataURL gives "data:application/pdf;base64,JVBERi..." and we
+// only want whats after the comma.
 /** A file as the engine takes it inline: its bytes in base64. */
 export const toUpload = (file: File): Promise<Upload> =>
   new Promise((resolve, reject) => {

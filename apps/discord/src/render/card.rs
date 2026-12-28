@@ -1,5 +1,9 @@
 //! The one message a turn lives in: steps while it runs, then the answer and its footers.
 
+// all of discords limits meet in this file: 2000 characters per message, no real layout, and
+// edits that replace everything. so the whole message gets rebuilt from the list of steps every
+// time.
+
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
@@ -104,6 +108,8 @@ impl Steps {
     }
 }
 
+// remembers "something changed" and "when did we last paint", and says how long to wait. doesnt
+// know anything about discord or async, so its easy to test.
 /// Paces edits of the running card: at most one per interval.
 #[derive(Debug, Clone)]
 pub struct Pacer {
@@ -142,6 +148,8 @@ impl Pacer {
     }
 }
 
+// too long? hide the oldest step and try again, one by one, until it fits. what just happened is
+// more interesting than how it started.
 /// The message while the turn runs: steps, then answer so far. frame advances spinner per edit.
 pub fn thinking(steps: &[String], draft: Option<&str>, limit: usize, frame: usize) -> String {
     let limit = clamp(limit);
@@ -206,6 +214,8 @@ pub fn failed(steps: &[String], line: &str, limit: usize) -> String {
     fit(compose(&[&count_line(steps.len()), line]), limit)
 }
 
+// after you press approve, the bot might have been restarted and forgot all the steps. but they
+// are still in the message itself, so we read them back out of there. the message is our storage.
 /// The steps a rendered card shows: how many were folded into a count, and the bullets.
 pub fn steps_of(card: &str) -> (usize, Vec<String>) {
     let mut folded = 0;

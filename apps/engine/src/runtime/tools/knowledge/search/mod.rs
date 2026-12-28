@@ -1,5 +1,9 @@
 //! search: the Platform search tool, stored pages first, then a live source, then the web.
 
+// the real searching happens on platform, this only turns its answer into text for the model. one
+// tool for everything on purpose: with five different search tools the model spends its time
+// picking and often picks wrong.
+
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -60,6 +64,8 @@ pub fn render_stored(pages: &[StoredPage], note: Option<&str>, now: DateTime<Utc
             .url
             .as_deref()
             .map_or_default(|url| format!(" - {url}"));
+        // say how old the copy is. library hours from yesterday are fine, from last semester not
+        // so much, and only the model can judge that for the question.
         let fetched = page
             .fetched_at
             .map_or_default(|at| format!(" (stored copy, fetched {})", age(at, now)));
@@ -130,6 +136,9 @@ impl Tool for Search {
         };
         let answer = self.queries.search(ctx, &args).await.map_err(|e| match e {
             QueryError::Rejected(reason) => ToolError::InvalidArguments(reason),
+            // the error tells the model what to do next, not only what broke. otherwise it just
+            // reports "the website is unreachable" to the student, while its only our copy that
+            // failed.
             QueryError::Unavailable(reason) => ToolError::Failed(format!(
                 "that source could not be read right now ({reason}). Search again without the source, \
                  or open the page with read_page; do not tell the student it is unreachable"

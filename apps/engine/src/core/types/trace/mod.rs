@@ -255,6 +255,8 @@ impl TraceEvent {
         )
     }
 
+    // drafts and thinking come many times per second and each one contains the previous one. nice
+    // to watch, useless to store.
     /// Whether this event is sent only to watchers and left out of the recorded trace.
     pub fn is_transient(&self) -> bool {
         matches!(
@@ -265,6 +267,8 @@ impl TraceEvent {
         )
     }
 
+    // a slot is one line on the students screen. "searching..." and "found it" share a slot, so
+    // the second replaces the first and the screen doesnt scroll away.
     /// Line an event overwrites, or None for a new one. Calls share start slot; events share step.
     pub fn slot(&self) -> Option<String> {
         match self {

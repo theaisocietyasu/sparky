@@ -135,6 +135,9 @@ impl ReminderStore for SqliteReminders {
         Ok(done.rows_affected() > 0)
     }
 
+    // there is no timer per reminder. every 30 seconds we ask "whats due by now". simple, and it
+    // survives a restart: if the engine was off at 9:00, the reminder goes out when its back
+    // instead of never.
     async fn fire(&self, now: DateTime<Utc>) -> Result<usize, StoreError> {
         let mut tx = self.pool.begin().await.map_err(database)?;
         let due = sqlx::query(
@@ -175,6 +178,8 @@ impl ReminderStore for SqliteReminders {
             let at = parse_stamp(&row.try_get::<String, _>("due_at").map_err(database)?)?;
             let repeat = Repeat::parse(&row.try_get::<String, _>("repeat").map_err(database)?)
                 .unwrap_or(Repeat::Once);
+            // the next one is counted from when it was due and not from now, otherwise a daily
+            // 9:00 slowly drifts to 9:01, 9:02...
             match repeat.next_after(at, now) {
                 Some(next) => sqlx::query("UPDATE reminders SET due_at = ? WHERE id = ?")
                     .bind(stamp(next))
@@ -242,6 +247,9 @@ impl ReminderStore for SqliteReminders {
         Ok(())
     }
 
+    // the engine cant send discord messages, only the bot can. so the bot comes by, takes what is
+    // waiting, sends it, and tells us which ones went out. if it dies in the middle they are
+    // simply still waiting.
     async fn outgoing(&self, limit: usize) -> Result<Vec<Outgoing>, StoreError> {
         let rows = sqlx::query(
             "SELECT id, user_id, nonce, sealed FROM notifications \

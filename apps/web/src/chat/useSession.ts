@@ -16,6 +16,8 @@ export const useSession = () => {
 
   useEffect(() => {
     if (!engineUrl()) return;
+    // if the page goes away before the answer comes back, live is false and we dont touch the
+    // state of something that is gone.
     let live = true;
     fetchMe()
       .then((me) => live && setState(me ? { kind: "signed_in", me } : { kind: "signed_out" }))

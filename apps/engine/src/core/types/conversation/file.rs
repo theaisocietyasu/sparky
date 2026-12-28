@@ -27,6 +27,8 @@ impl FileAttachment {
         files
             .into_iter()
             .filter(|f| match &f.data {
+                // base64 makes 4 letters out of 3 bytes, so times 3/4 is the real size without
+                // decoding it.
                 Some(data) => (data.len() as u64 / 4).saturating_mul(3) <= max_bytes,
                 None => !f.url.is_empty() && f.size <= max_bytes,
             })
@@ -34,6 +36,8 @@ impl FileAttachment {
             .collect()
     }
 
+    // a file name comes from outside and ends up in a path. "../../etc/passwd" should just become
+    // a boring file called etc_passwd or so.
     /// The name as a workspace file name, sanitized and length-capped.
     pub fn safe_name(&self) -> String {
         let mut cleaned = String::new();

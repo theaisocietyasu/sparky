@@ -7,6 +7,10 @@ Usage: python3 engine_load.py ENGINE_URL OUT_JSON CONCURRENCY REQUESTS [PID]
 Needs SPARKY_ENGINE__SERVICE_TOKEN. Standard library only.
 """
 
+# serve_bench hits the model alone, this one hits the whole engine with many students at once.
+# what are we looking for? does it stay honest when its full (busy, not hanging) and does the
+# memory keep growing.
+
 import json
 import os
 import sys
@@ -19,6 +23,8 @@ from pathlib import Path
 HERE = Path(__file__).parent
 
 
+# linux already keeps this number for every process in /proc, so no library needed. VmRSS = the
+# ram its really using right now.
 def rss_kb(pid):
     for line in Path(f"/proc/{pid}/status").read_text().splitlines():
         if line.startswith("VmRSS:"):
@@ -53,6 +59,8 @@ def main():
                 if not todo:
                     return
                 i = todo.pop()
+            # a new user for every request, like real life. and nobody has history or memories, so
+            # every turn starts from the same place.
             body = json.dumps({"user_id": f"load-{tag}-{i}", "roles": [], "message": qs[i % len(qs)],
                                "channel_id": "load", "visibility": "public"}).encode()
             req = urllib.request.Request(url.rstrip("/") + "/chat", data=body, method="POST", headers={
@@ -81,6 +89,8 @@ def main():
         t.join()
     wall = time.monotonic() - t0
     stop.set()
+    # only the answered ones go in the latency numbers. a "busy" reply comes back in no time, and
+    # mixing those in would make an overloaded engine look fast.
     ok = [r["ms"] for r in rows if r["http"] == 200 and r["status"] == "answered"]
     by = {}
     for r in rows:

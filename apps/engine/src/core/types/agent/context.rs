@@ -11,6 +11,8 @@ use crate::core::types::conversation::file::FileAttachment;
 use crate::core::types::conversation::image::Attachment;
 use crate::core::types::trace::progress::Progress;
 
+// everything about "who is asking, where, and how much time is left" travels in this one struct.
+// every tool and every store gets it, so nobody ever has to ask "whos the current user" globally.
 /// Per-request state, created at the edge and threaded through every model call, tool call, event.
 #[derive(Debug, Clone)]
 pub struct RequestContext {
@@ -55,6 +57,8 @@ impl RequestContext {
             reply_to: None,
             images: Vec::new(),
             files: Vec::new(),
+            // a deadline and not a timeout: a timeout starts over in every function, a deadline
+            // is one fixed moment for all of them.
             deadline: Instant::now() + budget,
             cancel: CancellationToken::new(),
             widgets: false,

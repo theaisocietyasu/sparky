@@ -9,6 +9,9 @@ use crate::core::types::safety::policy::ConfirmationRequest;
 use crate::core::types::trace::{RunStatus, TraceEvent};
 use crate::runtime::harness::agent::run::Run;
 
+// what do we keep from a turn? only what a person would remember of it: what they asked and what
+// sparky said. tool calls and their results are thrown away, they are big, they go stale, and the
+// next question can just search again.
 /// Whether a turn of this request belongs in the stored conversation.
 pub(super) fn said(message: &Message) -> bool {
     match message.role {
@@ -28,6 +31,9 @@ impl Agent {
         confirmation: Option<ConfirmationRequest>,
     ) -> Result<Answer, AgentError> {
         let said: Vec<Message> = run.new_turns.iter().filter(|m| said(m)).cloned().collect();
+        // we save before building the answer, so even a turn that failed or got cancelled keeps
+        // the question. otherwise the student types "try again" and sparky has no idea what
+        // "again" is.
         self.persist(run.ctx, &said).await?;
         let text = if text.trim().is_empty() {
             status.explain().unwrap_or_default().to_owned()

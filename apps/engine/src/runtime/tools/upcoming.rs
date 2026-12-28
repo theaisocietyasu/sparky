@@ -1,5 +1,9 @@
 //! upcoming: the caller's tasks, Canvas due dates and calendar events in one dated list.
 
+// "whats this week?" has its answer in three places: reminders, tasks, canvas. why one tool and
+// not three calls? then the model has to remember to ask all of them. this way anything that
+// has dates implements UpcomingSource and shows up here on its own.
+
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -105,6 +109,7 @@ impl Tool for UpcomingTool {
         let from = Utc::now();
         let until = from + chrono::Duration::days(i64::from(days));
         let budget = ctx.remaining();
+        // ask everybody at the same time. total wait = the slowest one, not the sum.
         let reads = self.sources.iter().map(|source| async move {
             let read = tokio::time::timeout(budget, source.upcoming(ctx, from, until)).await;
             let read = read.unwrap_or_else(|_| Err("did not answer in time".to_owned()));
@@ -115,6 +120,8 @@ impl Tool for UpcomingTool {
         for (label, read) in join_all(reads).await {
             match read {
                 Ok(found) => items.extend(found.into_iter().map(|i| (label, i))),
+                // canvas is down? still show the rest, but say that canvas is missing. an empty
+                // list and a broken list look the same if you dont.
                 Err(why) => missing.push(format!("{label}: {why}")),
             }
         }

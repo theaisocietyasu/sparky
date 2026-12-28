@@ -1,5 +1,9 @@
 //! Session bookkeeping: live containers, running commands, least recently used eviction, the reaper.
 
+// a session is a container we leave running so the files are still there for the next command.
+// nice for the student, but every one eats memory, so somebody has to clean up: idle ones, too
+// many per student, too many overall, and leftovers from before a restart.
+
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
@@ -49,6 +53,8 @@ impl ContainerSandbox {
         }
     }
 
+    // at the limit we drop the one nobody touched for the longest time. first your own, so one
+    // busy student doesnt throw out everybody else.
     /// The caller's least recently used session, when they already hold the most they may.
     pub(crate) fn least_recently_used(&self, ctx: &RequestContext) -> Option<String> {
         let prefix = Self::owner_prefix(ctx);

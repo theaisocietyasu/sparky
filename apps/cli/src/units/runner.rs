@@ -55,6 +55,10 @@ impl Runner {
                 self.follow(service)
             }
             Kind::Process | Kind::Task => {
+                // just starts cargo, cargo starts the engine. if we only kill just, the engine
+                // keeps running with nobody watching it. setsid puts all of them in one group,
+                // and then we can stop the whole group at once (thats the minus in front of the
+                // number in kill).
                 let mut cmd = Command::new("setsid");
                 cmd.arg("just").args(&unit.args);
                 self.spawn_streaming(&unit.id, cmd, true)
@@ -219,6 +223,7 @@ impl Runner {
             .kill_on_drop(false)
             .env("CARGO_TERM_COLOR", "never")
             .env("NO_COLOR", "1");
+        // so you can edit .env and restart one unit, without closing the console.
         // Each child sees .env as it is now; a variable the shell set still wins.
         for key in &self.from_dotenv {
             cmd.env_remove(key);

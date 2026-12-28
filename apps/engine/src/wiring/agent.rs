@@ -1,5 +1,8 @@
 //! The agent and its helpers: loop limits, task models, compaction, guardrail, traces.
 
+// one model, many small jobs. the agent, the summarizer, the fact check and the home router are
+// all the same model with a different instruction and a different token limit.
+
 use std::sync::Arc;
 use std::time::Duration;
 

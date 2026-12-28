@@ -84,6 +84,8 @@ impl From<&crate::core::config::Prompt> for PromptText {
 }
 
 impl PromptText {
+    // the server runs in utc but the students are in arizona. at 6pm in tempe its already
+    // tomorrow in utc, and "whats due today" would be wrong every evening.
     /// Today's date in the configured offset, as the date line renders it.
     pub fn today(&self) -> String {
         const FORMAT: &str = "%A %-d %B %Y";

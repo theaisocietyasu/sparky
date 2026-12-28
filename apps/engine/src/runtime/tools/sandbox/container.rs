@@ -1,5 +1,9 @@
 //! ContainerSandbox: runs commands in a sealed container through the container runtime.
 
+// the model writes code and we run it. so assume the code is evil and think about what it could
+// do, then take away one thing after the other. thats what seal() is, a long list of things you
+// cant do in there.
+
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::process::Stdio;
@@ -68,6 +72,8 @@ impl ContainerSandbox {
         }
     }
 
+    // the session name comes from the model, so it could ask for somebody elses. the prefix is
+    // made from who is actually asking, so the worst case is that you find your own stuff.
     /// The prefix every session container of one caller shares.
     pub(super) fn owner_prefix(ctx: &RequestContext) -> String {
         let mut hasher = DefaultHasher::new();
@@ -137,6 +143,10 @@ impl ContainerSandbox {
         held(&self.sessions).remove(name);
     }
 
+    // no network -> cant send anything out. read only root -> cant change the system. no
+    // capabilities and a nobody user -> cant become root. pids limit -> no fork bomb. memory and
+    // cpu limit -> cant starve the engine. noexec tmp -> cant drop a binary and run it.
+    // each one alone has holes, together they are pretty boring to attack.
     /// The arguments that seal a container.
     pub fn seal(&self) -> Vec<String> {
         let l = &self.limits;

@@ -1,5 +1,8 @@
 //! MCP servers as tools, each gated by Policy through a RiskClass derived from its name.
 
+// mcp = tools that live on another server. we ask it "what can you do", get a list of names and
+// schemas, and wrap each one so the agent cant tell the difference to a built in tool.
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -70,6 +73,8 @@ pub fn required_only(value: Value) -> Value {
     Value::Object(map)
 }
 
+// tool schemas go into every single prompt. 40 tools with long descriptions are thousands of
+// tokens before the student said a word, so we trim them.
 /// Drops schema noise the model does not need: long descriptions, titles, examples, $schema.
 pub fn compact_schema(value: Value, max_description: usize) -> Value {
     match value {
@@ -107,6 +112,9 @@ pub struct McpTool {
     max_output_chars: usize,
 }
 
+// some arguments are not the models business. "discord_id" says who is asking, and if the model
+// could fill that in, a student could talk it into being somebody else. so the model never sees
+// them and the engine writes the real value.
 /// What a platform tool adds to the arguments of the model, and where it refuses to run.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Fill {
@@ -170,6 +178,8 @@ pub fn platform_name(remote: &str) -> String {
     format!("{PLATFORM_PREFIX}{}", remote.replace('.', "_"))
 }
 
+// platform tells us honestly if a tool reads or destroys something. no hint at all? then we
+// assume it writes, better one click too many.
 /// Risk of a platform tool from its MCP annotations: read-only reads, destructive deletes, else a write.
 pub fn platform_risk(read_only: Option<bool>, destructive: Option<bool>) -> RiskClass {
     if read_only == Some(true) {
@@ -462,6 +472,8 @@ impl Tool for McpTool {
     }
 }
 
+// when the server is down, the proxy in front of it answers with a pretty html error page and the
+// model reads that as if it was the result.
 /// True when text is an HTML page, such as a proxy error page, rather than a tool result.
 pub(crate) fn is_html(text: &str) -> bool {
     let head: String = text.trim_start().chars().take(15).collect();

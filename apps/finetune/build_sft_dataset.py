@@ -6,6 +6,15 @@ that passed 100% of Sparky's own graders, with tool_call arguments normalized to
 Qwen3.5's chat_template.jinja.
 """
 
+# the teacher is good, not perfect. if we train on everything it said, the small model learns the
+# mistakes too. so this file is mostly about throwing things away:
+#
+# 1. the case has to pass every grader. not most of them
+# 2. inside a good case, drop the steps we dont want copied (same search twice, empty replies)
+# 3. drop answers that say "visit the website". thats sending the student away instead of helping
+#
+# what is left, one line per model call: this is what you saw -> this is what you should say.
+
 from __future__ import annotations
 
 import argparse
@@ -53,6 +62,8 @@ def parse_args_dict(raw: Any) -> dict[str, Any] | None:
     return None
 
 
+# the api gives arguments as a json string, but qwens chat template goes over them one by one, so
+# it needs a real dict. a call we cant parse gives None, and then we dont train on that step.
 def normalize_tool_calls(tcs: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
     if not tcs:
         return []
@@ -129,6 +140,7 @@ def process_rollout(rollout_dir: Path) -> tuple[dict[str, list[dict[str, Any]]],
     for r in report["results"]:
         by_case[r["case_id"]].append(r)
 
+    # all() and not any(). one failed grader and the whole case is out.
     passed_cases = {
         cid for cid, rs in by_case.items() if rs and all(x["score"]["passed"] for x in rs)
     }
@@ -149,11 +161,15 @@ def process_rollout(rollout_dir: Path) -> tuple[dict[str, list[dict[str, Any]]],
         if msgs and msgs[0].get("role") == "system":
             sys_txt = content_to_str(msgs[0].get("content"))
 
+        # the log is just a flat list of calls, nothing says which case they belong to. but the
+        # prompt has "The user is `eval-<case id>`", so we can read it from there.
         m = USER_RE.search(sys_txt)
         if m:
             current_cid = m.group(1)
             rec["_step_type"] = "agent"
             calls_by_case[current_cid].append(rec)
+        # the grounding check is a separate small call with no user in it. it always comes right
+        # after the turn it checks, so it belongs to the last case we saw.
         elif sys_txt.startswith("You check one reply that Sparky") and current_cid is not None:
             rec["_step_type"] = "grounding_check"
             calls_by_case[current_cid].append(rec)
@@ -234,6 +250,8 @@ def process_rollout(rollout_dir: Path) -> tuple[dict[str, list[dict[str, Any]]],
                     continue
                 seen_tc_sigs.update(step_sigs)
 
+                # a model that searches, searches and searches again never answers. those steps
+                # are "right" one by one, but we dont want to teach the habit.
                 # Skip redundant late search-only spam steps (step >= 3 with only search)
                 tc_names = {tc["function"]["name"] for tc in tcs}
                 if agent_step_idx >= 3 and tc_names == {"search"}:
@@ -263,6 +281,8 @@ def process_rollout(rollout_dir: Path) -> tuple[dict[str, list[dict[str, Any]]],
 
             ctk = req.get("chat_template_kwargs") or {}
             enable_thinking = bool(ctk.get("enable_thinking", False))
+            # if thinking was off, dont teach thoughts. otherwise it learns to think out loud
+            # exactly when we told it not to.
             if not enable_thinking:
                 reasoning = ""
 
@@ -323,6 +343,8 @@ def main() -> None:
         all_seen_cases.update(kept.keys())
         all_passed_cases.update(kept.keys())
         for cid, steps in kept.items():
+            # max 2 per case. an easy question passes in every rollout, and without a cap the data
+            # would be mostly easy questions.
             if len(all_kept[cid]) < args.max_per_case:
                 all_kept[cid].append(steps)
 

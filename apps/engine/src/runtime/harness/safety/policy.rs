@@ -1,5 +1,13 @@
 //! The configurable RiskPolicy and payload hashing for confirmations.
 
+// every tool has a risk: reading something public -> reading your own account -> preparing
+// something -> posting it -> deleting it. this file turns that risk plus who is asking and where
+// into yes, no, or ask first.
+//
+// why not just tell the model in the prompt "dont delete things"? because a prompt is a
+// suggestion. text inside a web page can talk the model into anything, but it cant talk its way
+// past an if statement.
+
 use async_trait::async_trait;
 use serde_json::Value;
 use uuid::Uuid;
@@ -10,6 +18,8 @@ use crate::core::types::conversation::Visibility;
 use crate::core::types::safety::policy::{ConfirmationRequest, Decision, ProposedAction};
 use crate::core::types::tools::RiskClass;
 
+// you approve "post hello", so exactly "post hello" should run and nothing else. the hash pins
+// the approval to those arguments.
 /// Stable hash of the canonical JSON of arguments. A changed payload needs a new confirmation.
 pub fn payload_hash(arguments: &Value) -> String {
     use std::hash::{Hash, Hasher};
@@ -86,6 +96,8 @@ impl Policy for RiskPolicy {
                 reason: format!("`{}` is forbidden", action.tool),
             };
         }
+        // from here its a list of reasons to say no, checked one by one. only what makes it past
+        // all of them gets to the question if a human should confirm.
         // A private tool runs only in a private turn, whatever the other gates allow.
         if action.private && ctx.visibility != Visibility::Private {
             return Decision::Deny {

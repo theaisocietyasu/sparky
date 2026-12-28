@@ -199,6 +199,9 @@ impl NudgeStore for SqliteNudges {
             .collect())
     }
 
+    // three writes in one transaction: the notification, the message in the home chat, and the
+    // key that says "already said this". if we crash in between, either all of it happened or
+    // none of it.
     async fn send(&self, who: &Person, nudge: &Nudge) -> Result<(), StoreError> {
         let Some((nonce, sealed)) = self.seal.seal(&nudge.text) else {
             return Err(StoreError::Database("the nudge could not be sealed".into()));

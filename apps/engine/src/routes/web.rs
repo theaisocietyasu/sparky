@@ -80,6 +80,8 @@ fn append_cookie(response: &mut Response, value: &str) {
     }
 }
 
+// we send a random value to discord and also put it in a cookie. when the student comes back both
+// have to match. otherwise somebody could send you a link that signs you in to their account.
 /// Sends the student to Discord with a fresh state value held in a short-lived cookie.
 pub async fn login(State(state): State<WebState>) -> Response {
     let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
@@ -140,11 +142,14 @@ pub async fn callback(
             return state.back("failed", None);
         }
     };
+    // having a discord account is not enough, you have to be in our server.
     let Some(guild) = user.guilds.iter().find(|g| g.id == state.guild_id) else {
         tracing::info!(user = %user.id, "web sign-in refused: not a member of the guild");
         return state.back("not_member", None);
     };
     let mut roles = Vec::new();
+    // permissions are one big number where every bit is one permission. & keeps only the bits we
+    // ask for.
     if guild.permissions & (MANAGE_GUILD | ADMINISTRATOR) != 0 {
         roles.push(state.capability.clone());
     }

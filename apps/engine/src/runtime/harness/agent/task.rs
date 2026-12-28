@@ -1,5 +1,9 @@
 //! A prompted sub-agent: one prompt, one model call, no tools.
 
+// a Task is the opposite of the agent loop: one question in, one short text out. no tools, no
+// history, no thinking. good for small jobs like "summarize this" or "is this a new topic?" where
+// a whole loop is way too much.
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -111,6 +115,8 @@ impl Task {
             "sparky.step" = 0,
             "sparky.attempt" = 0,
         );
+        // the student is waiting for the real answer, so a side job never gets more time than the
+        // turn itself has.
         let budget = self.cfg.timeout.min(ctx.remaining());
         let call = self.model.generate(ctx, request).instrument(span.clone());
         let response = tokio::time::timeout(budget, call)

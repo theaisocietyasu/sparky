@@ -1,5 +1,9 @@
 //! A streaming model call relayed live: reasoning as thinking, answer as draft, guardrail checked.
 
+// we stream before we know how the step ends. thats the tricky bit. the model can write "let me
+// check that" and then call a tool, so the text we already showed was never the answer. in that
+// case we take the draft back.
+
 use tokio::sync::mpsc::unbounded_channel;
 
 use super::draft::{Draft, Release};
@@ -36,6 +40,8 @@ impl Agent {
                 result = &mut call => break result,
             }
         };
+        // the call can finish while a few last pieces are still sitting in the channel. empty it,
+        // or the draft misses its ending.
         while let Ok(delta) = rx.try_recv() {
             for release in draft.push(delta) {
                 self.show(ctx, step, &mut draft, release).await;
@@ -66,6 +72,8 @@ impl Agent {
                 text: truncate(&text, limit),
             },
             Release::Answer(text) => {
+                // why check every draft and not only the final text? because by the time the
+                // final check runs the student already read it.
                 let shown_text = if let Some(guardrail) = &self.deps.guardrail {
                     match guardrail.check(ctx, Stage::Answer, &text).await {
                         Verdict::Block { .. } => {

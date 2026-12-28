@@ -23,6 +23,9 @@ const post = (path: string, body: unknown, signal?: AbortSignal) =>
     signal,
   });
 
+// turn any bad reply into one sentence a person can read. three shapes can come back: json with
+// an error, plain text, or a whole html page from some proxy in front of us. nobody wants to see
+// raw html in a chat.
 const failure = async (res: Response) => {
   const text = await res.text().catch(() => "");
   let message = text;
@@ -61,6 +64,8 @@ const json = async <T>(res: Response): Promise<T> => {
 /** Where the sign-in starts. */
 export const loginUrl = () => `${engineUrl()}/web/login`;
 
+// 401 here is not an error, its just "not signed in". so return null and let the page show the
+// sign in button.
 /** The signed-in student, or null when there is no session. */
 export const me = async (): Promise<Me | null> => {
   const res = await fetch(`${engineUrl()}/web/me`, { credentials: "include" });
@@ -77,6 +82,12 @@ export const logout = async () => {
 /** The first message of a thread: the message it starts from and that message's text. */
 export type ThreadStart = { parent: Parent; quote: string };
 
+// one turn. we post the question, and the answer comes back on the same connection as a stream:
+// progress, progress, progress... answer.
+//
+// but why not EventSource, thats what browsers have for sse? because EventSource can only do GET,
+// and we need to send a body (the message and files). so we use fetch and read the stream
+// ourselves.
 /** Runs one turn, calling onProgress for each progress event, and returns the answer. */
 export const ask = async (
   message: string,
@@ -97,6 +108,8 @@ export const ask = async (
   const res = await post("/chat/stream", body, signal);
   if (!res.ok || !res.body) throw await failure(res);
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  // the network doesnt care about our frames. one read can hold half a frame, or three and a
+  // half. so keep a buffer, take out the complete ones, leave the tail for the next read.
   let buffer = "";
   for (;;) {
     const { value, done } = await reader.read();
@@ -111,6 +124,8 @@ export const ask = async (
         throw new EngineError(e.status ?? 502, e.error ?? "the turn failed");
       }
     }
+    // stream closed and we never got an answer, so the engine or something in between died in the
+    // middle. without this line the chat would just sit there "thinking" forever.
     if (done) throw new EngineError(502, "the stream ended without an answer");
   }
 };

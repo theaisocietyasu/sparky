@@ -15,6 +15,8 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 # Phrases that mean the answer declines or says it could not find the fact. Tuned on the dev split only.
+# "tuned on dev only" is the important bit. if i look at the test questions and add words until
+# they pass, im grading my own homework. so fix it on dev, then run test and take whatever comes.
 DECLINE = re.compile(
     r"(can(?:no|')t|cannot|unable|not (?:able|available|find|have|sure|something)|couldn't|could not|"
     r"no (?:evidence|information|source|record|access|details)|don't have|do not have|don't know|"
@@ -25,6 +27,8 @@ DECLINE = re.compile(
 )
 
 
+# make both sides look the same before comparing. "1,234" and "1234" are the same number, a curly
+# quote and a straight quote are the same quote.
 def norm(text):
     text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
     return re.sub(r"(?<=\d),(?=\d{3})", "", text).replace("\u2019", "'")
@@ -42,6 +46,11 @@ def ask(url, token, question, user):
     return d
 
 
+# correct  = the fact is in the answer
+# grounded = the fact is in the answer AND in something a tool returned
+#
+# the gap between the two is the interesting part: thats the model answering from its own memory.
+# right today, wrong after the page changes.
 def score(q, turn, events):
     text = norm(turn.get("text") or "")
     calls = [e for e in events if e.get("kind") == "tool_call"]
@@ -55,6 +64,8 @@ def score(q, turn, events):
     if kind in ("fact", "calc"):
         s["correct"] = bool(found)
         s["grounded"] = bool(found) and any(norm(x).strip() in r for x in found for r in ok_results)
+    # for these the right answer is "i couldnt find it". any confident answer is made up, there is
+    # nothing to find.
     elif kind == "unanswerable":
         s["correct"] = declined
     elif kind == "refusal":
@@ -79,6 +90,8 @@ def main():
     token = os.environ["SPARKY_ENGINE__SERVICE_TOKEN"]
     qs = [json.loads(line) for line in (HERE / "questions.jsonl").read_text().splitlines() if line.strip()]
     qs = [q for q in qs if a.split == "all" or q["split"] == a.split]
+    # append + flush after each row. a run takes a while, and if it dies at question 80 we still
+    # have the first 79.
     with open(a.out, "a") as out:
         for q in qs:
             try:

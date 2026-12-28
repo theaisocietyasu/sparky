@@ -4,6 +4,8 @@ use std::collections::HashMap;
 
 use crate::core::types::{ComposePsRow, ServiceState};
 
+// programs print colors as invisible codes, like esc[31m for red. in our own ui they would mess
+// up the screen, so we take them out.
 /// Removes ANSI escape sequences and every control character except tab.
 pub fn sanitize_line(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -29,6 +31,8 @@ pub fn sanitize_line(s: &str) -> String {
     out
 }
 
+// depending on the version, docker compose prints one json list or one json object per line. we
+// take both.
 /// Parses docker compose ps json output, as an array or one object per line.
 pub fn parse_ps(raw: &str) -> Result<HashMap<String, ServiceState>, String> {
     let rows: Vec<ComposePsRow> = if raw.trim().is_empty() {

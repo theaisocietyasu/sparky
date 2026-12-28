@@ -1,5 +1,7 @@
 //! Store composition: conversations, memories, pending actions, Canvas feed links, reminders and nudges in the SQLite file, beside the platform adapters.
 
+// opens the db and starts the three loops that live next to it: reminders, cleanup, backups.
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;

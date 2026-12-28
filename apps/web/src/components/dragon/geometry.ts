@@ -26,6 +26,14 @@ export type Geometry = {
 /** Steps each Bezier segment is flattened into. */
 const STEPS = 24;
 
+// we have a few points and want one smooth body through all of them.
+//
+// catmull-rom = a curve that goes exactly through your points. nice for us, we say where the
+// dragon should pass. but svg only speaks bezier, so convert: the control points are the
+// direction between the neighbours, divided by 6.
+//
+// at the same time we chop the curve into small straight pieces and remember how long it is up to
+// each one. so later "where is the head after 3000px of body" is a lookup.
 /** Converts a Catmull-Rom spline through the points into a cubic Bezier path and its flattened track. */
 export const smoothPath = (points: Point[]): { d: string; track: Track } => {
   const empty = { d: "", track: { lengths: new Float64Array(), xs: new Float64Array(), ys: new Float64Array(), total: 0 } };
@@ -127,6 +135,8 @@ export const lengthAtY = ({ lengths, ys, total }: Track, y: number): number => {
   return total;
 };
 
+// binary search. lengths only go up, so look at the middle, throw away half, repeat. a few steps
+// instead of walking the whole body on every scroll.
 /** Position and heading in degrees at a length along the track. */
 export const pose = ({ lengths, xs, ys, total }: Track, s: number) => {
   const at = Math.min(Math.max(s, 0), total);
@@ -144,6 +154,9 @@ export const pose = ({ lengths, xs, ys, total }: Track, s: number) => {
   return { x: xs[lo] + dx * f, y: ys[lo] + dy * f, angle: (Math.atan2(dy, dx) * 180) / Math.PI };
 };
 
+// fins go on the back and legs on the belly, but the body turns around, so left and right keep
+// flipping. running sideways -> back is up. running down -> back is the side closer to the edge
+// of the page.
 /** Which side of the body is its back at a heading: up when running across, outward when running down. */
 const backSide = (x: number, angle: number, width: number): 1 | -1 => {
   const r = (angle * Math.PI) / 180;

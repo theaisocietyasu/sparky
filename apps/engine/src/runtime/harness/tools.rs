@@ -8,6 +8,8 @@ use crate::core::types::conversation::Visibility;
 use crate::core::types::model::tokens::estimate;
 use crate::core::types::tools::ToolDefinition;
 
+// off is shared between all clones of the set. so when an admin switches a tool off, a turn that
+// is already running loses it too on its next step.
 /// The tools available to one agent, keyed by name. Clones share which tools are switched off.
 #[derive(Default, Clone)]
 pub struct ToolSet {
@@ -79,6 +81,8 @@ impl ToolSet {
         out
     }
 
+    // models get names almost right: "search_web", "platform.search", "serch". a plain "not
+    // found" makes it guess again, a list of close names makes it fix it.
     /// The error a call to an unknown tool gets back: the names the model meant, or every name offered.
     pub fn unknown(&self, name: &str) -> String {
         let offered: Vec<String> = self.definitions().into_iter().map(|d| d.name).collect();
@@ -123,6 +127,9 @@ fn bare(name: &str) -> String {
         .collect()
 }
 
+// edit distance (levenshtein): how many letters do i have to add, remove or swap to turn a into
+// b. "serch" -> "search" is 1. the full version uses a whole table but you only ever look at the
+// row above, so one row is enough.
 /// Edit distance between two short names.
 fn distance(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();

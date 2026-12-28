@@ -1,5 +1,9 @@
 //! Replies to an interaction: an immediate private line, a deferral, and its fill.
 
+// discord wants an answer to a slash command within 3 seconds or it shows "the application did
+// not respond". we are never that fast. so we say "one moment" right away (thats the defer) and
+// fill in the real text later.
+
 use serenity::all::{
     CommandInteraction, Context, CreateActionRow, CreateInteractionResponse,
     CreateInteractionResponseFollowup, CreateInteractionResponseMessage, EditInteractionResponse,

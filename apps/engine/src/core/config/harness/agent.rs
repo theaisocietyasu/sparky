@@ -156,6 +156,9 @@ impl Agent {
         }
     }
 
+    // add up everything that is always in the prompt, subtract it from the budget, and see whats
+    // left for the actual question and the tool results. if not even one tool result fits, sparky
+    // can search but cant read what it found.
     /// Tokens left for the question and this turn's tool results, or why the prompt cannot hold
     /// its parts.
     ///

@@ -1,5 +1,9 @@
 //! Liveness and readiness.
 
+// two different questions. live: is the process running at all? ready: can it actually answer, so
+// is the db there, and the model? if the model is down we are alive but not ready, and restarting
+// the engine wouldnt help anyone.
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

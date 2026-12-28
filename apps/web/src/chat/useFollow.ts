@@ -3,6 +3,12 @@ import { useCallback, useEffect, useRef } from "react";
 /** How close to the bottom, in pixels, still counts as reading the newest text. */
 const NEAR = 80;
 
+// every chat app has this problem. new text comes in -> scroll down. but what if the reader
+// scrolled up to read something? then scrolling down is super annoying. so we keep one flag,
+// pinned = "they are at the bottom, they want to follow".
+//
+// the glide: every frame move 16% of what is left. far away -> big steps, close -> tiny steps. so
+// it slows down by itself with no animation library.
 /**
  * Keeps a scroller at its newest text while the reader is there. follow glides down a share of the gap
  * each frame instead of jumping; jump goes straight there. A wheel, touch or key from the reader stops
@@ -10,6 +16,8 @@ const NEAR = 80;
  */
 export const useFollow = (still: boolean) => {
   const ref = useRef<HTMLDivElement>(null);
+  // refs and not state, because these change many times a second and the page doesnt need to
+  // render again for them.
   const pinned = useRef(true);
   const gliding = useRef(false);
   const frame = useRef(0);
@@ -44,6 +52,8 @@ export const useFollow = (still: boolean) => {
 
   const onScroll = useCallback(() => {
     const el = ref.current;
+    // our own glide also fires scroll events. if we listened to those we would think the reader
+    // scrolled up, and unpin ourselves.
     if (!el || gliding.current) return;
     pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR;
   }, []);

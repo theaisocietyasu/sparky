@@ -1,5 +1,12 @@
 //! The default guardrail: denied phrases, a length ceiling, and an empty answer check.
 
+// this is the last check before a student reads something. its only string matching, no model.
+// why so simple? because it runs on every streamed piece, so it has to be instant, and i want to
+// be able to say exactly why something got blocked.
+//
+// two different outcomes: block throws the answer away, redact only swaps the word and keeps the
+// rest.
+
 use async_trait::async_trait;
 
 use crate::core::traits::safety::guardrail::Guardrail;
@@ -22,6 +29,9 @@ pub struct Rules {
 }
 
 impl Rules {
+    // why only names with an underscore? "read_page" in an answer is clearly a leaked tool name.
+    // but there is also a tool called "search", and we cant blank a normal english word
+    // everywhere.
     /// Protects the tool names that hold an underscore; a one-word name is an ordinary word.
     pub fn protect_tools(&mut self, names: &[String]) {
         self.protect(names.iter().filter(|n| n.contains('_')).cloned());
@@ -148,6 +158,8 @@ fn redact_terms(text: &str, terms: &[String], redaction: &str) -> Option<(String
     (count > 0).then_some((out, count))
 }
 
+// the letter before and the letter after must not be part of a word, otherwise we'd cut a piece
+// out of the middle of a longer one.
 /// Whether a protected term sits at index i as a whole word, matched without ASCII case.
 fn matches_at(chars: &[char], i: usize, term: &[char]) -> bool {
     let after = i + term.len();

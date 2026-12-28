@@ -28,6 +28,8 @@ pub fn bot_role(
         .find_map(|(id, tagged)| (tagged == Some(bot)).then_some(id))
 }
 
+// discord gives every bot its own role with the same name. people type @Sparky and half the time
+// discord picks the role and not the user. so both count.
 /// Whether a message addresses the bot, by its user or by its managed role.
 pub fn addresses_bot(
     mentions_user: bool,

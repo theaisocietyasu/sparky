@@ -46,6 +46,8 @@ fn query_error(e: PlatformError) -> QueryError {
 /// Time a request must still have left for a failed search to be sent again.
 const RETRY_ROOM: std::time::Duration = std::time::Duration::from_secs(5);
 
+// which errors are worth a second try? a dropped connection or a 502 to 504 is usually gone in a
+// second. a 400 will be a 400 every time.
 /// Whether a failed call may pass when sent again: the connection broke, or a live source was down.
 fn transient(error: &PlatformError) -> bool {
     matches!(error, PlatformError::Transport(_)) || matches!(error.status(), Some(502..=504))
@@ -109,6 +111,8 @@ impl SourceQueries for PlatformQueries {
             };
             match answer {
                 Ok(value) => break value,
+                // one retry only, and only if theres still time left for the model to write an
+                // answer after it.
                 Err(error) if !retried && transient(&error) && ctx.remaining() > RETRY_ROOM => {
                     tracing::warn!(%error, "search failed for a moment; trying once more");
                     retried = true;

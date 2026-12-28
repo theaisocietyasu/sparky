@@ -1,5 +1,8 @@
 //! The child process of WasmSandbox: loads the packages and runs one bash command over a folder.
 
+// this runs in the child process: the engine starts itself again with "sandbox-run" as the first
+// argument. one binary, two jobs, nothing extra to install.
+
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};

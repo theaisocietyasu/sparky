@@ -1,5 +1,9 @@
 //! Masking and shortening of values on their way into a trace or a span attribute.
 
+// traces are for debugging, and debugging doesnt need anybodys password or grades. so secrets get
+// replaced by their key name, and private tool results only leave their length behind. thats
+// still enough to see "the tool answered and it was long".
+
 use serde_json::Value;
 
 /// Cuts text to at most max bytes on a char boundary, marking the cut.
@@ -8,6 +12,8 @@ pub(crate) fn truncate(text: &str, max: usize) -> String {
         text.to_owned()
     } else {
         let mut end = max;
+        // rust strings are bytes, and an emoji is 4 of them. cut in the middle and it panics, so
+        // walk back to the start of a character.
         while !text.is_char_boundary(end) {
             end -= 1;
         }

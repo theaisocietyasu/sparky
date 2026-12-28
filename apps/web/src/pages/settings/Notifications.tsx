@@ -36,6 +36,8 @@ const Notifications = () => {
       .catch(() => setError("Could not load your check-in settings."));
   }, []);
 
+  // switch it on screen first, then tell the server. if the server says no, put the old value
+  // back.
   const save = (next: NudgePrefs) => {
     const before = prefs;
     setPrefs(next);

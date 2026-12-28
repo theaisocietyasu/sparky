@@ -1,5 +1,9 @@
 //! Web sessions: a sealed cookie that names a signed-in student, and the checks on a request that carries it.
 
+// we dont store sessions anywhere. the whole session (who, roles, until when) is encrypted into
+// the cookie itself, and only we have the key. the browser just carries it around for us.
+// the price: we cant kick one person out early, the cookie is good until it expires.
+
 use axum::http::{HeaderMap, header};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -59,6 +63,9 @@ impl WebAuth {
         (session.expires_at > now).then_some(session)
     }
 
+    // the browser sends the cookie along even if some other website makes the request (thats
+    // csrf). but it also says honestly where the request came from and a page cant fake that
+    // header, so we only accept our own site.
     /// True when the request comes from the site: its Origin is the site, or, with no Origin, the browser marks it same-origin behind the site proxy.
     pub fn is_from_site(&self, headers: &HeaderMap) -> bool {
         match headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {

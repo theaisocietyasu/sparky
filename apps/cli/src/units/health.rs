@@ -68,6 +68,8 @@ pub async fn poll(targets: Targets, tx: UnboundedSender<Event>) {
     }
 }
 
+// three answers and not two. "down" means nobody is there, "degraded" means someone answered but
+// isnt happy, and then the body usually says why.
 async fn probe(http: &reqwest::Client, url: &str) -> Probe {
     match http.get(url).send().await {
         Ok(r) if r.status().is_success() => Probe::Up,

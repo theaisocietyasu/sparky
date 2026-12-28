@@ -1,5 +1,8 @@
 //! Downloads the files a caller attached, from the allowed hosts only and within a byte cap.
 
+// same worry as in page.rs but easier here: attachments only ever come from discord, so we can
+// keep a short list of allowed hosts instead of checking addresses.
+
 use async_trait::async_trait;
 use futures::StreamExt;
 
@@ -62,6 +65,8 @@ impl FileSource for HttpFiles {
         }
         let mut body = Vec::new();
         let mut stream = response.bytes_stream();
+        // content_length is only what the other side says. so we also count while reading, or a 5
+        // GB file that says its 1 MB fills the memory.
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|e| FileError::Fetch(e.to_string()))?;
             if (body.len() + chunk.len()) as u64 > self.max_bytes {

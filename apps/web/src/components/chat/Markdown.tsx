@@ -53,6 +53,9 @@ const CodeBlock = ({ children }: { children?: ReactNode }) => {
   );
 };
 
+// two things here are about safety and not looks. links only for normal web addresses, and images
+// never load, we show their alt text. why? an image url is a request. a page sparky read could
+// sneak in an image and the browser would call that server with whatever is in the url.
 const components: Components = {
   p: ({ children }) => <p className="my-3 first:mt-0 last:mb-0">{children}</p>,
   a: ({ href, children }) =>
@@ -88,6 +91,8 @@ const components: Components = {
 
 const plugins = [remarkGfm];
 
+// memo matters here. while one answer streams, the page renders many times a second, and without
+// memo every older answer would parse its markdown again each time.
 /**
  * Model text as GitHub flavored markdown. Raw HTML stays text and images show their alt text. While
  * streaming, each word from character fadeFrom on fades in as it arrives.

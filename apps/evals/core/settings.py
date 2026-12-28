@@ -52,6 +52,8 @@ class Settings(BaseSettings):
 
     evals: Evals = Evals()
 
+    # first one wins. so an env var in ci beats the .env on my laptop, which beats sparky.toml.
+    # same order the rust side uses, so one file configures everything.
     @classmethod
     def settings_customise_sources(
         cls,

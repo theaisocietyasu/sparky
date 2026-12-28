@@ -6,6 +6,10 @@ A call that offers no tools (the grounding check) gets OK. DELAY_MS holds each r
 Usage: python3 stub_model.py PORT [DELAY_MS]
 """
 
+# a fake model that always answers instantly with the same thing. sounds silly, but its how we
+# measure everything that is NOT the model. a real one takes seconds and swamps the few ms our
+# code takes.
+
 import json
 import sys
 import time
@@ -16,6 +20,8 @@ ANSWER = "Hayden Library is on the Tempe campus. Its hours are on the library si
 N_CTX = 8192
 
 
+# it plays exactly one normal turn: first call -> "i want to search", then once it sees a tool
+# result -> a short answer. so the engine goes through its full loop.
 def reply(req):
     msgs = req.get("messages", [])
     if not req.get("tools"):

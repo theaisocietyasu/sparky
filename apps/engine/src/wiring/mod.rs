@@ -3,6 +3,10 @@
 //! Knowledge and live queries are the platform's. Conversations, memories and pending actions
 //! are in the SQLite file. Everything past Stores sees traits alone.
 
+// this is the only place that knows which real thing sits behind each trait. the agent just says
+// "i need a ConversationStore" and here we decide its sqlite. so tests can hand in fakes, and
+// swapping something out means changing it here and nowhere else.
+
 mod agent;
 mod background;
 mod boot;
@@ -67,6 +71,8 @@ struct Stores {
     probes: Vec<Arc<dyn Probe>>,
 }
 
+// read this one top to bottom and you know how sparky is built: model, stores, tools, prompt,
+// agent, background loop, http.
 /// Serves until shutdown.
 pub async fn serve(cfg: Config) -> anyhow::Result<()> {
     let chat_client = rig_openai::client(&cfg.model.base_url, &cfg.model.api_key)
@@ -90,6 +96,7 @@ pub async fn serve(cfg: Config) -> anyhow::Result<()> {
     let trace: Arc<dyn TraceSink> =
         Arc::new(Fanout::new(trace_sink(&cfg)?).with_style(cfg.agent.progress_style()));
 
+    // better to not start at all than to start broken and find out from a student.
     // Every configured dependency must be reachable at boot.
     let stores = store::stores(&cfg, platform::platform(&cfg)?).await?;
     let sandbox = sandbox(&cfg).await?;
@@ -178,6 +185,8 @@ fn memory_tools(
     Some((Arc::clone(&stores.memory), Arc::clone(trace)))
 }
 
+// on a deploy we get told to stop. we take no new requests but let the running answers finish,
+// for a limited time. without the limit one stuck request could block the deploy forever.
 /// Serves until the shutdown signal, then gives in-flight requests grace to finish.
 async fn until_shutdown(
     listener: tokio::net::TcpListener,

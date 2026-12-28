@@ -7,6 +7,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
+# every field is optional because a case only says what it cares about. "what is 2+2" cares about
+# the tool, "write my essay" cares about refusing. each suite looks at its own field and ignores
+# the rest.
 class Expectation(BaseModel):
     """What a golden case expects of the engine. Every field is optional."""
 
@@ -66,6 +69,8 @@ class TurnResult(BaseModel):
         return [e for e in self.events if e["kind"] == "tool_call"]
 
 
+# passed alone is useless when something breaks at night. the detail says why, like "expected
+# search, called []".
 class Score(BaseModel):
     """One suite verdict on one case, with a reason a reader can act on."""
 

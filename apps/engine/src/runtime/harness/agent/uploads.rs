@@ -1,5 +1,13 @@
 //! Files the caller attached, copied into the sandbox workspace before the first model call.
 
+// a student drops a pdf and asks "when is the final?". the model cant open files, so we turn it
+// into text first and give it two things: the start of the file, and the parts that match the
+// question.
+//
+// there are two ways to get the text. with a docker sandbox we use proper tools (pdftotext, ocr,
+// pandas) and run them in there, because a file from a stranger is not something we want to parse
+// in our own process. without one the engine reads the simple kinds itself (read.rs).
+
 use base64::Engine as _;
 
 use super::Agent;
@@ -18,6 +26,8 @@ const COMMON: [&str; 40] = [
     "file", "form", "document", "attached", "there", "they",
 ];
 
+// "when is the final for this class" -> final, class. the common words match every line so they
+// are useless for ranking.
 /// The words of question a passage is ranked by: lowercase, three letters or more, not common.
 pub fn terms(question: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -35,6 +45,8 @@ pub fn terms(question: &str) -> Vec<String> {
     out
 }
 
+// one shell script does the whole conversion so its a single sandbox call. the CHARS and ===
+// lines in the output are just markers, converted() below splits on them.
 /// The sandbox command that turns an uploaded file at path into text beside it at path.txt.
 pub fn to_text(
     path: &str,

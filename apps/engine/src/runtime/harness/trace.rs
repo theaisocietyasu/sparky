@@ -1,5 +1,9 @@
 //! JSONL trace sink: one file per request, one event per line.
 
+// one file per request, one json line per thing that happened. why files and not a table? you can
+// open one, read it top to bottom, and it literally tells you the story of that turn. this is the
+// first place to look when sparky says something weird.
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -103,6 +107,8 @@ impl TraceSink for JsonlSink {
             .append(true)
             .open(&path)
             .and_then(|mut f| {
+                // a trace should never be the thing that fills the disk or breaks a turn. so
+                // everything here only warns when it fails.
                 // Past the cap, later events are dropped.
                 if self.max_file_bytes > 0 && f.metadata()?.len() >= self.max_file_bytes {
                     return Ok(());
@@ -247,6 +253,8 @@ impl TraceSink for NullSink {
     fn emit(&self, _ctx: &RequestContext, _event: TraceEvent) {}
 }
 
+// the same events do two jobs: they get written down for us, and they become the "searching..."
+// line the student sees live. fanout = send one event to both.
 /// Records every event through the sink beneath it and forwards progress to a watching caller.
 pub struct Fanout {
     inner: Arc<dyn TraceSink>,

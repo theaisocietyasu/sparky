@@ -35,6 +35,8 @@ impl Repeat {
         }
     }
 
+    // keep adding a day until its in the future. if the server was off for 3 days you get one
+    // reminder and not three.
     /// The first time after now this repeat lands on, starting from at, or None for once.
     pub fn next_after(self, at: DateTime<Utc>, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
         let step = match self {

@@ -1,5 +1,9 @@
 //! One loop step: assemble the prompt, call the model, check the response, run what it asked.
 
+// one step reads top to bottom like this:
+// build the prompt -> call the model -> is the reply allowed? -> no tool calls means its the
+// answer -> otherwise ask the policy about each call -> run them
+
 use super::{Agent, StepOutcome};
 use crate::core::types::agent::assemble::Sections;
 use crate::core::types::agent::context::RequestContext;
@@ -23,6 +27,9 @@ enum Guarded {
     Blocked(StepOutcome),
 }
 
+// so the model stopped asking for tools, but did it actually say anything? sometimes it comes
+// back empty, and an empty discord message is the worst answer of all. so we work out why it was
+// empty and say that instead.
 /// The outcome of a step that asked for no capabilities.
 fn answered(response: &ModelResponse, content: &str, force_answer: bool) -> StepOutcome {
     let written_call = force_answer && is_call_text(content);
@@ -50,6 +57,8 @@ fn answered(response: &ModelResponse, content: &str, force_answer: bool) -> Step
     StepOutcome::Stop(status, text.to_owned(), None)
 }
 
+// we took the tools away and told it to answer, and sometimes it still writes the tool call, just
+// as plain json text. thats not an answer, dont show it to a student.
 /// Whether text is a tool call written out as JSON rather than an answer.
 fn is_call_text(text: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(text.trim())
@@ -130,11 +139,15 @@ impl Agent {
             .unwrap_or_default();
         let cpt = self.cfg.budget.chars_per_token;
         // Tool schemas ride along with every request and come out of the same budget.
+        // easy to forget: the tool schemas are sent with every single call and they eat the same
+        // context window as the chat. so we subtract them first and give the prompt whats left.
         let tool_tokens = self.deps.tools.estimated_tokens(cpt);
         let mut budget = self.cfg.budget;
         budget.total = budget.total.saturating_sub(tool_tokens);
         // The memory rules go only where the memory tools are offered.
         let mut templates = self.prompt.templates();
+        // why blank these? if we explain rules for a tool the model cant see, it will try to call
+        // it anyway.
         if self.deps.tools.get(REMEMBER).is_none() {
             templates.memory_rules = "";
             templates.onboarding_rules = "";

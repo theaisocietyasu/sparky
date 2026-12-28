@@ -18,6 +18,9 @@ export type StepKind =
 /** One progress line split into its kind and its words. */
 export type Step = { kind: StepKind; text: string };
 
+// the engine sends progress as normal text with an emoji in front, because discord just prints
+// it. here we want our own look, so read the emoji, turn it into a kind, and throw it away. an
+// emoji we dont know is just a plain step, nothing breaks.
 const MARKS: Record<string, StepKind> = {
   "\u{1f914}": "thinking",
   "\u{1f4ad}": "thought",

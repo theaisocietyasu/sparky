@@ -1,5 +1,8 @@
 //! Server-sent event framing and decoding for the engine /chat/stream endpoint.
 
+// sse is about the simplest protocol there is. an event is a few lines ("event: x", "data: y")
+// and an empty line means its done.
+
 use crate::core::types::{
     ChatResponse, ERROR_BODY_CHARS, EngineError, ErrorFrame, Progress, Update,
 };

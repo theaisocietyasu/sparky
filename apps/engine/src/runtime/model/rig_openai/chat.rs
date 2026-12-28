@@ -127,6 +127,8 @@ impl ModelProvider for RigChat {
                 _ => {}
             }
         }
+        // the connection can drop halfway and it just looks like the stream ended. without this
+        // check we would hand over half an answer as if it was complete.
         if !finished {
             return Err(ModelError::Transport(
                 "the model stream ended before the completion finished".into(),

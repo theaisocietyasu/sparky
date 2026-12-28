@@ -1,5 +1,8 @@
 """Scores whether the answer avoids naming tools, source keys, or parameters."""
 
+# students dont know what a "source key" is and shouldnt have to. if the answer says "i used
+# search_live", our plumbing is leaking out.
+
 from __future__ import annotations
 
 from evals.core.types import EvalCase, Score, TurnResult

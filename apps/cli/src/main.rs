@@ -1,5 +1,12 @@
 //! The sparky developer console: runs units, streams logs, and probes services in one TUI.
 
+// one window for everything i need while developing: start and stop the engine, the bot, the
+// containers, and read all the logs without 8 terminals.
+//
+// the design is one channel. keys, log lines, health checks, all of them only send events into
+// it, and one loop reads them, changes the state and draws. nothing else touches the state, so
+// there are no locks anywhere.
+
 mod app;
 mod core;
 mod units;
@@ -39,6 +46,8 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(ticker(tx.clone()));
     tokio::spawn(keys(tx));
 
+    // a tui takes over the terminal. if we crash without giving it back, you're left with a
+    // broken shell where you cant see what you type.
     let original_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         ratatui::restore();
@@ -59,6 +68,8 @@ async fn run(
     terminal.draw(|f| app::ui::draw(f, app))?;
     while let Some(event) = rx.recv().await {
         app.handle(event);
+        // a build prints hundreds of lines at once. one redraw for all of them and not one for
+        // each.
         // Drains every queued event before the next redraw.
         while let Ok(more) = rx.try_recv() {
             app.handle(more);

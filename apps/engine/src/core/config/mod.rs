@@ -1,5 +1,9 @@
 //! Configuration. Every external service and harness knob is configured here, nowhere else.
 
+// settings come from two places: sparky.toml for everything you can show to people, and env
+// variables for secrets and for what is different per machine. env wins. everything ends up in
+// one typed struct, so a typo in a number crashes at boot and not at 3am.
+
 pub mod admin;
 pub mod harness;
 pub mod http;
@@ -181,6 +185,8 @@ pub enum ConfigError {
     Invalid(String),
 }
 
+// if we rename a setting and somebody still has the old one, it would be ignored silently and
+// sparky runs with the default. so we stop and say what the new name is.
 /// Settings that moved to another section. A variable named here fails boot.
 const RENAMED: [(&str, &str); 3] = [
     ("SPARKY_AGENT__TRACE_DIR", "SPARKY_TRACE__DIR"),
@@ -213,6 +219,8 @@ impl Config {
         Ok(cfg)
     }
 
+    // types catch "abc" where a number should be. this catches numbers that are fine alone but
+    // make no sense together.
     /// Rejects combinations that would leave the engine unable to answer.
     pub fn validate(&self) -> Result<(), ConfigError> {
         let invalid = |m: String| Err(ConfigError::Invalid(m));

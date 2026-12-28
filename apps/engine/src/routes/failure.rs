@@ -31,6 +31,8 @@ impl Failure {
         }
     }
 
+    // the details go to our log, the student gets one short sentence and the request id. with
+    // that id we can find the rest.
     /// The failure an agent error maps to, logged with the request it ended.
     pub(crate) fn from_agent(request_id: Uuid, error: AgentError) -> Self {
         match error {

@@ -10,6 +10,8 @@ use crate::core::types::conversation::message::{Message, Role};
 use crate::core::types::model::ModelError;
 use crate::runtime::harness::agent::task::Task;
 
+// look at how much of this is about what to keep. a summary like "they talked about classes" is
+// useless later, the course number and the date are the whole point.
 /// Default instructions for the chat agent.
 pub const INSTRUCTIONS: &str = "You compact a conversation. Rewrite the turns below as one \
 short paragraph a later reader can act on. Keep what the user asked for, what was decided, \

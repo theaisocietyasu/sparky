@@ -1,6 +1,14 @@
 /** One named server-sent event frame. */
 export type Frame = { name: string; data: string };
 
+// an sse frame is just text lines, and an empty line means "this frame is over":
+//
+// event: progress
+// data: {"text":"searching"}
+// (empty line)
+//
+// so cut at every empty line. whatever is after the last one is not finished yet, give it back as
+// rest.
 /** Splits every complete frame off buffer and returns them with the partial tail left over. */
 export const drainFrames = (buffer: string): { frames: Frame[]; rest: string } => {
   const frames: Frame[] = [];

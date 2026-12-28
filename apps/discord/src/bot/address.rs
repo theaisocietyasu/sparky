@@ -1,5 +1,8 @@
 //! Messages addressed to the bot: a mention in a channel, a reply in a thread, or a direct message.
 
+// the bot sees every message in the server, and 99% of them are not for it. so this file is
+// mostly a long list of reasons to do nothing.
+
 use std::collections::HashMap;
 
 use serenity::all::{Context, Message, Permissions, RoleId, UserId};
@@ -47,6 +50,8 @@ fn message_span(trigger: Trigger, req: &ChatRequest, author: UserId) -> tracing:
 }
 
 impl Handler {
+    // goes from cheap to expensive: is it a bot, is it our server, does it mention us, cooldown,
+    // and only then the calls to discord for the roles.
     /// Answers a message addressed to the bot. Everything else is ignored.
     pub(super) async fn addressed(&self, ctx: &Context, msg: &Message) {
         let Some(me) = self.admits(msg) else {
@@ -250,6 +255,8 @@ impl Handler {
         }
     }
 
+    // why calculate the roles from the server and not trust what we have cached? somebody who
+    // lost admin 10 minutes ago shouldnt still be able to post things as sparky.
     /// Role names the author holds plus the capability their guild roles or ownership grant.
     async fn message_roles(
         &self,

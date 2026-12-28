@@ -1,5 +1,14 @@
 //! The agent loop: model call, policy, tools, repeated until done, error, cancel, or a limit.
 
+// okay so this is the heart of sparky. an agent is basically just a loop: we show the model the
+// conversation and a list of tools, it either answers or asks for a tool, we run the tool, paste
+// the result back, and ask again.
+//
+// model -> tool calls? -> run them -> model -> ... -> answer
+//
+// so why is the file this long if its just a loop? because the loop is the easy part. most of the
+// code here is about when to stop, since a model left alone will happily search forever.
+
 pub mod call;
 mod conclude;
 mod execute;
@@ -46,6 +55,9 @@ use crate::core::types::safety::redact::truncate;
 pub use crate::runtime::harness::agent::prompt::PromptText;
 use crate::runtime::harness::agent::prompt::capability;
 
+// why is everything an Arc<dyn Trait> and not the real struct? so the loop never knows if its
+// talking to llama-server and sqlite or to a fake in a test. and most are Option because sparky
+// still has to work with that piece missing, like no memory or no sandbox.
 /// The dependencies the loop drives. Every one is a trait with a test double.
 #[derive(Clone)]
 pub struct AgentDeps {
@@ -104,6 +116,8 @@ pub struct Agent {
     cfg: AgentConfig,
     system_prompt: Arc<str>,
     /// Instructions an operator set in place of system_prompt, shared by every clone.
+    // an admin can rewrite the instructions while sparky is running. every clone of the agent
+    // shares this one lock, so changing it once changes it everywhere, no restart.
     instructions: Arc<std::sync::RwLock<Option<Arc<str>>>>,
     /// Wording written around the prompt sections.
     prompt: Arc<PromptText>,
@@ -135,6 +149,9 @@ impl Agent {
         }
     }
 
+    // nudges run the same agent while nobody is watching. so what if it decides to post something
+    // at 3pm on its own? it cant, we hand it only the read tools, and nothing it says gets saved
+    // as a chat.
     /// A copy for background runs: read-only tools, nothing kept, nothing waiting on approval.
     pub fn background(&self) -> Self {
         let mut deps = (*self.deps).clone();
@@ -269,6 +286,9 @@ impl Agent {
         result
     }
 
+    // the user pressed approve, so where do we pick up from? we dont replay the whole turn. we
+    // run the one held call, add its result as if the model just asked for it, and drop back into
+    // the same loop so it can finish the sentence.
     async fn resume_inner(
         &self,
         ctx: &RequestContext,
@@ -317,6 +337,7 @@ impl Agent {
         self.loop_until_done(&mut run, &inputs).await
     }
 
+    // one pass of this loop = one model call plus whatever tools it asked for.
     /// Steps until the loop stops, then keeps the turns and builds the answer.
     async fn loop_until_done(
         &self,
@@ -330,6 +351,9 @@ impl Agent {
             self.wrap_up(run);
             run.steps += 1;
 
+            // notice the two different timeouts below. running out of gathering time is fine, we
+            // still kept some time aside, so we go around once more and answer with what we have.
+            // running out of all the time is the real deadline.
             let (status, text, confirmation) = match self.step(run, inputs).await {
                 Ok(StepOutcome::Continue) => continue,
                 Ok(StepOutcome::Stop(status, text, confirmation)) => (status, text, confirmation),
@@ -355,6 +379,10 @@ impl Agent {
                     return Err(error.into());
                 }
             };
+            // the model thinks its done here. before we believe it there are two chances to send
+            // it back: a tool failed and it never tried the sandbox, or it answered from its own
+            // head when it should have looked it up. each happens at most once a turn, otherwise
+            // we just built an infinite loop.
             if self.send_to_sandbox(run, &status, confirmation.as_ref()) {
                 continue;
             }
@@ -399,11 +427,17 @@ impl Agent {
         true
     }
 
+    // why keep time aside at all? a tool heavy question once ran 24 web searches right up to the
+    // deadline and then said it took too long. all that reading and zero answer. so now some time
+    // always belongs to the answer. the quarter is for short deadlines, where the full reserve
+    // would leave nothing to search with.
     /// The time a request keeps for its final answer: the configured reserve, at most a quarter of what is left.
     fn reserve_for(&self, ctx: &RequestContext) -> Duration {
         self.cfg.answer_reserve.min(ctx.remaining() / 4)
     }
 
+    // if no tool has run yet theres nothing to wrap up, so we let it be. otherwise any one of the
+    // three limits is enough to say okay stop reading, start answering.
     /// Makes the next step answer once tools have run and the last step, the reserve or the call cap is reached.
     fn wrap_up(&self, run: &mut Run<'_>) {
         let gathered = run.new_turns.iter().any(|m| m.role == Role::Tool);

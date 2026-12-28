@@ -98,6 +98,8 @@ impl App {
         }
     }
 
+    // you started the engine in another terminal an hour ago and forgot. without this check the
+    // second one dies with "address in use" somewhere in the logs.
     /// Address a process unit would bind, if free. None for compose services.
     fn taken_port(&self, unit: &Unit) -> Option<String> {
         if !matches!(unit.kind, Kind::Process) || self.runner.owns(&unit.id) {
@@ -137,6 +139,8 @@ impl App {
             Command::Quit => self.should_quit = true,
             Command::Start(id) => self.start_by_id(&id),
             Command::Stop(id) => self.stop_by_id(&id),
+            // restart cant be stop and then start right away, because stopping takes a moment. so
+            // we only remember that you want it back, and start it when the exit event comes in.
             Command::Restart(id) => {
                 if let Some(i) = self.index_of(&id) {
                     if self.units[i].status.is_active() || self.runner.owns(&id) {
@@ -192,6 +196,8 @@ pub fn parse_command(text: &str) -> Command {
         "just" => Command::Just(rest),
         "help" | "h" => Command::Help,
         "clear" => Command::Clear,
+        // not one of our commands? then its probably a just recipe, so ":check" works without
+        // typing ":just check".
         _ => Command::Just(std::iter::once(head.to_owned()).chain(rest).collect()),
     }
 }

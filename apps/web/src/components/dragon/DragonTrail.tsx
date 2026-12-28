@@ -73,6 +73,8 @@ const Leg = ({ mark, scale }: { mark: Mark; scale: number }) => (
   </g>
 );
 
+// the whole body is drawn once, and a mask hides it. scrolling only moves one number (dash
+// offset) on the mask path, so the body looks like it is being drawn. we never draw it again.
 /**
  * The dragon that winds down the page. Its head follows the scroll position along the body,
  * revealing the body behind it, and fades into the logo at the end.
@@ -103,6 +105,8 @@ const DragonTrail = () => {
     };
   }, []);
 
+  // runs on scroll, so it writes straight to the svg and skips react. rendering react 60 times a
+  // second just to move a head would be a waste.
   const update = useCallback(() => {
     if (!geo || !svg.current || !mask.current || !head.current) return;
     const { track } = geo;

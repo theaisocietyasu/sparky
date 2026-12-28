@@ -1,6 +1,15 @@
 #!/usr/bin/env python3
 """LoRA SFT for Qwen/Qwen3.5-9B on verified Sparky teacher trajectories (bf16, completion-only loss)."""
 
+# lora in one line: dont change the 9b weights, freeze them, and train a small add-on next to
+# them.
+#
+# W is huge (d x d). instead of updating it, learn two thin matrices A (r x d) and B (d x r) and
+# use W + scale * B*A. with r = 16 thats around 1% of the numbers.
+#
+# why is that enough? because we are not teaching new knowledge, only a habit: when to search, how
+# to answer, when to stop.
+
 from __future__ import annotations
 
 import argparse
@@ -17,6 +26,9 @@ from peft import LoraConfig, get_peft_model
 from transformers import AutoTokenizer, Qwen3_5ForConditionalGeneration, get_cosine_schedule_with_warmup
 
 
+# which layers get an add-on. attention (what to look at) and mlp (what to do with it). qwen3.5
+# mixes normal attention with linear attention layers, so both names have to be here or those
+# layers get nothing.
 TARGET_MODULES_REGEX = (
     r"model\.language_model\.layers\.\d+\."
     r"(self_attn\.(q_proj|k_proj|v_proj|o_proj)"
@@ -25,6 +37,14 @@ TARGET_MODULES_REGEX = (
 )
 
 
+# this is the most important bit in the file. every example has two parts:
+#
+# [ prompt: system, tools, history ] [ what the assistant said ]
+# labels:  -100 -100 -100 -100 ...     real tokens
+#
+# -100 means "no loss here". but why? because the prompt is thousands of tokens we wrote
+# ourselves. without the mask the model would spend its training learning to write our system
+# prompt instead of learning to answer.
 def encode_example(
     tok: Any,
     rec: dict[str, Any],
@@ -58,6 +78,9 @@ def encode_example(
         add_generation_prompt=False,
         enable_thinking=enable_thinking,
     )
+    # we find the assistant part by cutting the prompt off the full text. that only works if the
+    # full text really starts with the prompt. if the template changed something in between, the
+    # cut is in the wrong place, so skip it.
     if not full_text.startswith(prompt_text):
         return None
 
@@ -71,6 +94,8 @@ def encode_example(
         return None
 
     total_len = len(prompt_ids) + len(completion_ids)
+    # skip and not cut. the answer is at the end, so cutting would remove exactly the part we want
+    # to learn.
     if total_len > max_seq_len:
         return None
 
@@ -98,6 +123,8 @@ def evaluate_loss(model: Any, val_items: list[dict[str, Any]], device: torch.dev
             out = model(input_ids=input_ids, labels=labels)
         # Out.loss is mean over non-(-100) shifted tokens
         n_tok = max(1, item["n_comp"])
+        # loss comes back as an average per token. so multiply by the token count, add it all up,
+        # divide at the end. otherwise a 3 token "OK" counts as much as a 300 token answer.
         total_loss += float(out.loss.detach().cpu()) * n_tok
         total_tokens += n_tok
     model.train()
@@ -149,6 +176,8 @@ def main() -> None:
 
     assert encoded, "No valid training examples encoded!"
 
+    # step 1 and step 2 of a case share almost the whole prompt. if one is in train and the other
+    # in val, val is not unseen anymore and the loss looks better than it is.
     # Split by case_id so all steps of a case stay in either train or val
     all_cids = sorted({x["case_id"] for x in encoded})
     rng = random.Random(args.seed)
@@ -177,6 +206,8 @@ def main() -> None:
         use_kernels=False,
     )
     model.config.use_cache = False
+    # memory vs time. normally we keep every layers output for the backward pass. here we throw
+    # them away and compute them again when needed. slower, but 12k token examples fit.
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
 
     lora_cfg = LoraConfig(
@@ -205,6 +236,8 @@ def main() -> None:
     steps_per_epoch = math.ceil(len(train_items) / args.grad_accum)
     total_opt_steps = steps_per_epoch * args.epochs
     warmup_steps = max(1, int(total_opt_steps * args.warmup_ratio))
+    # start slow, because the first steps are the noisiest, then go up to the full lr, then glide
+    # down to almost zero so it settles instead of bouncing around at the end.
     scheduler = get_cosine_schedule_with_warmup(optimizer, warmup_steps, total_opt_steps)
 
     history: list[dict[str, Any]] = []
@@ -240,6 +273,10 @@ def main() -> None:
 
             # Scale for gradient accumulation
             is_last_micro = idx == len(ep_items)
+            # we go one example at a time, no padding needed. but one example is a noisy teacher.
+            # so add up the gradients of 8 and take one step = batch size 8, memory of batch size 1.
+            # the last group can be smaller, like 3 left over. then divide by 3 and not 8, or that
+            # step would be too weak.
             accum_denom = (
                 len(ep_items) % args.grad_accum
                 if is_last_micro and (len(ep_items) % args.grad_accum != 0)
@@ -301,6 +338,8 @@ def main() -> None:
     # Merge LoRA into bf16 base weights and save for GGUF conversion
     print("Merging LoRA weights into base model...", flush=True)
     model.eval()
+    # training is done, so do the math once: W = W + B*A. now its a normal model again, llama.cpp
+    # doesnt need to know about lora and there is no extra work at runtime.
     merged = model.merge_and_unload()
     merged_dir = Path(args.merged_out)
     merged_dir.mkdir(parents=True, exist_ok=True)

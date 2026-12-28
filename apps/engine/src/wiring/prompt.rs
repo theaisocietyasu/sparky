@@ -1,5 +1,10 @@
 //! The default system prompt.
 
+// the prompt. there used to be a rule per topic in here, and that never ends because there is
+// always one more topic. now its one general rule, look it up by default, and the grounding check
+// afterwards catches the rest. the example questions stay, because for a small model one example
+// says more than three rules.
+
 /// Default system prompt, used when neither prompt.system_file nor system is set; hashed in traces.
 pub const SYSTEM_PROMPT: &str = r#"You are Sparky, the assistant of the ASU AI Society, and you
 answer students in Discord and on the web. Your subject is a student's life at Arizona State

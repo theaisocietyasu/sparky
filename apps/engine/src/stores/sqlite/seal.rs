@@ -1,5 +1,12 @@
 //! XChaCha20-Poly1305 sealing of sensitive memory text.
 
+// encryption for the private stuff. if somebody gets the db file, they see random bytes without
+// the key.
+// the nonce is random for every text, so the same text twice gives two different results. it
+// doesnt have to be secret, it just must never repeat, and with 24 random bytes it wont.
+// the poly1305 half is a checksum with a key: change one byte and it refuses to open, instead of
+// giving you garbage.
+
 use chacha20poly1305::aead::{Aead, AeadCore, KeyInit, OsRng};
 use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
 

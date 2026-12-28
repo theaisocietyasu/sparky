@@ -1,5 +1,14 @@
 //! calculate: arithmetic and date math, worked out exactly instead of by the model.
 
+// language models are bad at math because they never compute, they predict what the answer looks
+// like. 17% of 2,340 comes out as a number that looks right. so we give it a real calculator.
+//
+// its a tiny parser, the classic one: split the text into tokens, then one function per level of
+// precedence. sum calls product, product calls unary, unary calls power, power calls atom. the
+// deeper the function, the tighter it binds, so 2 + 3 * 4 works out without any precedence table.
+// why not just eval() in the sandbox? starting python to add two numbers is slow, and the sandbox
+// is not there on every machine.
+
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -54,6 +63,8 @@ impl CalculateTool {
             .map_err(|_| ToolError::InvalidArguments(format!("{key} must be YYYY-MM-DD or today")))
     }
 
+    // dates too. "how many days until the final" is the same kind of question and models get it
+    // wrong the same way.
     /// The answer to a date question: the gap between two dates, or a date moved by days.
     fn dates(&self, args: &Value) -> Result<String, ToolError> {
         let from = self
@@ -283,6 +294,8 @@ impl Parser {
         }
     }
 
+    // ((((((... 10000 times would go so deep that the stack overflows and takes the whole engine
+    // down, not only this request.
     /// Enters one level of nesting, refused past the limit.
     fn enter(&mut self) -> Result<(), String> {
         self.depth += 1;
@@ -330,6 +343,8 @@ impl Parser {
         self.power()
     }
 
+    // 2^3^2 is 2^(3^2) = 512 and not 64. powers group from the right, thats why it calls itself
+    // for the right side and doesnt loop like the others.
     /// An atom raised to a power, right associative.
     fn power(&mut self) -> Result<f64, String> {
         let base = self.atom()?;

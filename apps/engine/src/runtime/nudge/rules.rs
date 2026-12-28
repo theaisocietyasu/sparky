@@ -1,5 +1,11 @@
 //! The nudges that need no search: worked out from deadlines and memories alone.
 
+// all the "should we say something" logic, and not one model call in here. facts go in, actions
+// come out, no db and no clock. thats why its so easy to test: you just make up a monday morning.
+//
+// every nudge has a key, like due:<this assignment>. once a key was sent its never sent again.
+// thats the whole trick behind not repeating yourself.
+
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
@@ -134,6 +140,9 @@ pub enum Action {
     Mark(NudgeKind, Vec<String>),
 }
 
+// why write a hash by hand when rust has one? because the rust one is allowed to change between
+// versions. these keys live in the db, so if the hash changes everybody gets every old nudge
+// again.
 /// A short stable key for an item: FNV-1a over its source, title and time.
 pub fn item_key(prefix: &str, tool: &str, item: &UpcomingItem) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -180,6 +189,8 @@ fn tip_key(index: usize) -> String {
     format!("tip:{index}")
 }
 
+// same key -> same wording, different key -> probably another one. so it doesnt sound like a
+// robot, without real randomness.
 /// One of lines, picked by key so the same nudge reads the same but the next one reads differently.
 fn pick<'a>(lines: &'a [String], key: &str) -> Option<&'a str> {
     if lines.is_empty() {
@@ -270,6 +281,9 @@ pub fn due_soon(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
         .collect()
 }
 
+// the first time we read somebodys canvas, everything is "new", like 40 assignments at once. so
+// the first sync sends nothing, it only remembers what was there. from then on new really means
+// new.
 /// One nudge listing Canvas items that were not there before. The first look only remembers them.
 pub fn new_items(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
     let canvas: Vec<&UpcomingItem> = f
@@ -459,6 +473,8 @@ fn is_work(tool: &str) -> bool {
     tool != REMIND && tool != REMEMBER
 }
 
+// we cant see in canvas if you handed it in, the calendar feed only has dates. so we ask "how did
+// it go" and never claim that you missed it.
 /// A check in on one big item a few hours after it was due, in the daytime.
 pub fn after_due(f: &Facts<'_>, r: &Rules) -> Vec<Action> {
     if !(10..21).contains(&f.local().hour()) {
@@ -496,6 +512,7 @@ fn exams<'a>(f: &'a Facts<'_>, r: &Rules) -> Vec<&'a UpcomingItem> {
         .collect()
 }
 
+// during exams nobody wants to hear about a club social, so this also silences the fun stuff.
 /// Whether the coming 7 days hold an exam week.
 pub fn exam_week_on(f: &Facts<'_>, r: &Rules) -> bool {
     r.exam_week_min > 0 && exams(f, r).len() >= r.exam_week_min

@@ -1,3 +1,6 @@
+// the site shows how sparky looks in discord. so these have to match what the bot really prints,
+// otherwise the demo shows a product that doesnt exist.
+
 /**
  * The text of a Sparky reply, built the way the bot builds it.
  * Mirrors apps/discord/src/render/card.rs and TraceEvent::progress in the engine.
@@ -27,6 +30,8 @@ export type ToolCall = { tool: string; args: Args; output: string };
 /** Text as one line, with runs of whitespace collapsed. */
 const oneLine = (text: string) => text.split(/\s+/).filter(Boolean).join(" ");
 
+// Array.from splits by character and not by utf-16 unit, so an emoji at the cut doesnt get sliced
+// in half.
 /** Text held to limit characters, with an ellipsis when it was cut. */
 const clip = (text: string, limit: number) => {
   const chars = Array.from(text);

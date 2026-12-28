@@ -2,6 +2,11 @@
 //!
 //! Every query binds tenant_id and user_id from the request; only the background workers read across users.
 
+// why sqlite and not postgres? there is one engine and nobody else touches this data. so the
+// database is just a file next to it: no server to run, no network in between, and a backup is a
+// copy.
+// the only real limit is one writer at a time, and we are nowhere near that.
+
 mod admin;
 mod backup;
 mod canvas;
@@ -74,6 +79,8 @@ impl SqliteStore {
             SqliteConnectOptions::new()
                 .filename(&options.path)
                 .create_if_missing(true)
+                // wal = write ahead log. without it a write blocks all the readers, with it they
+                // keep reading the old state while somebody writes.
                 .journal_mode(SqliteJournalMode::Wal)
         };
         let connect = connect
@@ -146,6 +153,9 @@ fn database(e: sqlx::Error) -> StoreError {
     StoreError::Database(e.to_string())
 }
 
+// times are stored as text. works because this format sorts alphabetically in the same order as
+// in time, so due_at <= ? just works in sql. thats also why it always has to be written in
+// exactly this one format.
 /// A time as stored: RFC 3339 UTC with microseconds, so text order is time order.
 fn stamp(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(SecondsFormat::Micros, true)

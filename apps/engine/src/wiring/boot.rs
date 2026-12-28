@@ -1,10 +1,17 @@
 //! Boot checks that fail fast when the prompt cannot fit the model or the tools crowd it.
 
+// checks before we open the door. all of them are about one sum: does the prompt + the answer fit
+// in what the model can hold? if not, the server would cut the prompt or fail in the middle of a
+// long chat, which is really hard to notice. so do the math once at boot and refuse to start,
+// with a message that says which number to change.
+
 use crate::core::config::Config;
 use crate::core::types::model::tokens::estimate;
 use crate::runtime::harness::tools::ToolSet;
 use crate::runtime::model::props;
 
+// example: 32k context with 2 slots = 16k per slot. the prompt can be 10.5k, plus 30% because our
+// token count is only a guess = 13.6k, so about 2.7k are left for the answer.
 /// Fails boot if the biggest prompt plus reply cannot fit one slot; skipped if context unreported.
 pub(super) async fn fits_the_slot(cfg: &Config) -> anyhow::Result<()> {
     let slot = match props::slot_context(&cfg.model.base_url, &cfg.model.api_key).await {

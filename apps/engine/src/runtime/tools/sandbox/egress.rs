@@ -1,5 +1,10 @@
 //! The egress network and proxy a sandbox reaches the public internet through.
 
+// sometimes the code does need the internet, like pip install. but our own network has to stay out
+// of reach. so the container sits in a network with no way out, and the only other thing in there
+// is a proxy that refuses every private address. the sandbox cant go around it because there is
+// nothing else to talk to.
+
 use crate::core::types::tools::sandbox::SandboxError;
 use crate::runtime::tools::sandbox::container::{ContainerSandbox, LABEL};
 

@@ -1,5 +1,9 @@
 //! Plain progress: short everyday phrases for a student, with no tool names, arguments or results.
 
+// nobody cares that we called canvas_deadlines({"days": 7}). they care that sparky is checking
+// their canvas. so every tool gets a normal sentence here, and new ones fall back to their name
+// without the underscores.
+
 use serde_json::Value;
 
 use crate::core::types::safety::policy::Decision;

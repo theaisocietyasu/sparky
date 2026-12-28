@@ -9,6 +9,8 @@ import sys
 from collections import defaultdict
 
 
+# gives the rate and also the raw counts. 100% of 2 questions and 100% of 80 questions are not the
+# same thing.
 def rate(rows, key, when=lambda r: True):
     pool = [r for r in rows if when(r) and key in r]
     return (sum(1 for r in pool if r[key]) / len(pool), sum(1 for r in pool if r[key]), len(pool)) if pool else None
@@ -42,6 +44,9 @@ def main():
             per = [p for p in per if p]
             if not per:
                 continue
+            # the model samples, so two runs of the same thing give different scores. one run =
+            # luck. so run it a few times and show the median and how far it swings. if a change
+            # is smaller than that swing, we cant claim anything.
             vals = [p[0] for p in per]
             print(f"  {name}: median {statistics.median(vals):.1%} range {min(vals):.1%}-{max(vals):.1%} "
                   f"per run {[f'{p[1]}/{p[2]}' for p in per]}")

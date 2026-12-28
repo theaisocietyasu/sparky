@@ -66,6 +66,8 @@ async fn deliver(http: &Http, item: &Outgoing) -> bool {
     }
 }
 
+// two kinds of failing. dms are closed: that wont change, so drop it. anything else: probably
+// just discord having a moment, so leave it there and try again on the next round.
 /// Whether a failed send will never succeed, so it is not tried again.
 fn gave_up(error: &serenity::Error) -> bool {
     if let serenity::Error::Http(serenity::all::HttpError::UnsuccessfulRequest(reply)) = error

@@ -92,6 +92,8 @@ impl Running {
     }
 }
 
+// rust calls this no matter how the call ends, also when the student cancels in the middle. so a
+// command can never hang around as "running" forever.
 impl Drop for Running {
     fn drop(&mut self) {
         // A cancelled call ends here. It is recorded as ended with no exit status.

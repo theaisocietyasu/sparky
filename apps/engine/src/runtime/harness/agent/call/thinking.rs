@@ -1,5 +1,12 @@
 //! Whether one model call of the loop thinks.
 
+// should the model think before this call? thinking gives better plans but it is slow, and most
+// messages are "when does the library close".
+//
+// so auto mode just goes down a list and the first match wins. order matters a lot here: "answer
+// now" beats everything, then "the last tool failed" (thats when thinking really helps), then the
+// words in the question, then its length.
+
 use crate::core::types::agent::thinking::{
     ThinkingChoice, ThinkingMode, ThinkingReason, ThinkingRules, words,
 };
@@ -42,6 +49,7 @@ pub fn decide(rules: &ThinkingRules, step: &StepSignals<'_>) -> ThinkingChoice {
     }
 }
 
+// compare whole words, not letters. "plan" should not match "planet".
 /// Whether input holds any cue as whole words, ignoring case.
 fn has_cue(input: &str, cues: &[String]) -> bool {
     let asked = words(input);

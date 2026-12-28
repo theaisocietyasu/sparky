@@ -33,6 +33,8 @@ const Composer = ({
   useEffect(() => {
     const el = box.current;
     if (!el) return;
+    // grow with the text. height has to go back to auto first, because scrollHeight never gets
+    // smaller than the current height, so the box would grow and never shrink.
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
   }, [value]);
@@ -43,6 +45,8 @@ const Composer = ({
   };
 
   const keys = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    // isComposing = typing japanese or chinese, where enter picks a word. without this check,
+    // picking a word would send the message.
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       onSend();

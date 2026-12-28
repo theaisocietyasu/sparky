@@ -1,5 +1,9 @@
 //! Pending actions in the SQLite file: held once, claimed once.
 
+// sparky wants to do something real, so it stops and we put the action in here with a token on
+// the button. press it and the action comes back out. thats all a confirmation is: a function
+// call on pause.
+
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -66,6 +70,8 @@ impl ConfirmationStore for SqliteConfirmations {
     ) -> Result<Option<PendingAction>, StoreError> {
         let now = stamp(Utc::now());
         let status = if approved { "confirmed" } else { "denied" };
+        // if we read first and updated after, two fast clicks could both read "pending" and the
+        // thing gets posted twice. in one statement the database lets only one of them win.
         // One statement, so a token is answered once.
         let row = sqlx::query(
             "UPDATE pending_actions SET status = ?, resolved_at = ? \

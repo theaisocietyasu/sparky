@@ -1,5 +1,7 @@
 //! Authorizing the capabilities a step asked for, and running the ones allowed.
 
+// the model only ever proposes a call. this file is where we decide if it really happens.
+
 use std::time::{Duration, Instant};
 
 use futures::future::join_all;
@@ -24,6 +26,9 @@ pub(super) fn workspace_session(ctx: &RequestContext) -> String {
     format!("turn{}", ctx.conversation_id.simple())
 }
 
+// a tool result can be huge, like a whole club directory. if we paste all of it the prompt is
+// gone. if we cut it, "how many clubs are there" gets a wrong count. so we do neither: save the
+// full thing to a file, show the top, and tell the model how to grep the rest.
 /// The head of content, and where the whole of it now is.
 fn handle(content: &str, path: &str, session: &str, head: usize) -> String {
     let shown: String = content.chars().take(head).collect();
@@ -54,6 +59,8 @@ impl Agent {
     ) -> Result<StepOutcome, ModelError> {
         let ctx = run.ctx;
         let (fresh, repeats) = drop_repeats(run, runnable);
+        // every call it asked for was one it already made, so its going in circles. first time we
+        // take the tools away and make it answer. if it still does it after that, we stop.
         if fresh.is_empty() && repeats > 0 {
             if run.force_answer {
                 return Ok(StepOutcome::Stop(
@@ -90,6 +97,9 @@ impl Agent {
         run: &Run<'_>,
         calls: &[ToolCall],
     ) -> Vec<(Result<String, ToolError>, Vec<Citation>)> {
+        // normally we run all calls of a step together, why wait for search 1 before starting
+        // search 2? but some tools care about order (write a file, then read it), so if even one
+        // of them is like that the whole step goes one by one.
         let sequential = calls.iter().any(|call| {
             self.deps
                 .tools
@@ -148,6 +158,8 @@ impl Agent {
                 handle(&content, &path, &session, limit)
             }
             Err(error) => {
+                // could not save it to a file? fine, carry the whole text. a big prompt is better
+                // than losing the result.
                 tracing::warn!(%error, tool, "could not offload the tool result; it is carried whole");
                 content
             }
@@ -161,12 +173,17 @@ impl Agent {
         calls: &[ToolCall],
     ) -> Result<Vec<ToolCall>, HeldError> {
         let deps = &self.deps;
+        // denied calls dont stop the turn, the model just reads "denied: reason" as the result
+        // and works around it. a call that needs approval does stop it, because now we are
+        // waiting on a human and that could take minutes.
         let mut runnable = Vec::new();
         for call in calls {
             let Some(tool) = deps.tools.get(&call.name) else {
                 run.new_turns.push(Message::tool_result(
                     &call.id,
                     &call.name,
+                    // it made up a tool name. dont crash the turn, tell it the closest real names
+                    // and it usually fixes itself on the next step.
                     deps.tools.unknown(&call.name),
                 ));
                 continue;
@@ -249,6 +266,8 @@ impl Agent {
             .definition()
             .timeout_secs
             .map_or(self.cfg.tool_timeout, Duration::from_secs);
+        // a slow tool can ask for more time than the default, but never more than the turn has
+        // left.
         let limit = declared.min(room);
         let risk = tool.definition().risk;
         let span = tool_span(ctx, step, call, &arguments, risk);
@@ -333,6 +352,9 @@ fn record_result(span: &tracing::Span, risk: RiskClass, content: &Result<String,
     }
 }
 
+// same tool + same arguments = same answer, so we dont run it again. but we cant just drop it
+// silently either, every tool call has to get a result back or the chat format breaks. so it gets
+// a note instead.
 /// Calls whose name and arguments already ran in this conversation are answered with a notice.
 /// Returns the calls left to run and how many were repeats.
 fn drop_repeats(run: &mut Run<'_>, calls: Vec<ToolCall>) -> (Vec<ToolCall>, usize) {
@@ -360,6 +382,8 @@ const TRACE_RESULT_CHARS: usize = 2_000;
 /// Characters of a tool result kept on its span.
 const SPAN_RESULT_CHARS: usize = 4_000;
 
+// traces are read by moderators. a students canvas data should never be in there, so anything
+// read from a signed in account is masked whole, not just cleaned up.
 /// What a trace or span records for a tool result: masked when authenticated, else redacted and cut.
 fn traced_result(risk: RiskClass, content: &str, max: usize) -> String {
     if risk == RiskClass::ReadAuthenticated {

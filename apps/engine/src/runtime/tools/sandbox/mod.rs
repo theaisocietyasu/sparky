@@ -86,6 +86,7 @@ impl Tool for SandboxTool {
                 "required": ["command"]
             }),
             risk: self.risk,
+            // the second command usually needs the file the first one wrote.
             // Sandbox calls within one step run one at a time.
             private: false,
             sequential: true,

@@ -1,3 +1,5 @@
+// the model writes the links, and the model reads random web pages. so only http, https and
+// mailto. a "javascript:..." link is code that runs when you click it.
 /** Whether a link target is a web or mail address, so no other scheme becomes a link. */
 export const linkable = (href?: string | null): href is string => !!href && /^(https?:|mailto:)/i.test(href);
 

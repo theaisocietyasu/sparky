@@ -1,5 +1,12 @@
 //! The grounding check: an answer written without any tool goes back once when it rests on facts that need a look.
 
+// this is the "did you actually look that up?" check.
+//
+// the problem: small models answer from memory and sound very sure about it. for asu stuff like
+// hours and deadlines that is usually wrong. we could write a prompt rule per topic (always
+// search dining, always search library...) but that list never ends. so instead one short extra
+// model call reads the question and the answer and says if it needed a look.
+
 use std::sync::Arc;
 
 use super::Agent;
@@ -26,6 +33,8 @@ impl Grounding {
     }
 }
 
+// we asked for one word but models add stars, quotes and whole sentences around it. so skip
+// anything thats not a letter and just see how it starts.
 /// Whether the check answered that the reply needs a look.
 pub fn needs_look(verdict: &str) -> bool {
     verdict
@@ -54,12 +63,15 @@ impl Agent {
             || run.sent_to_search
             || *status != RunStatus::Answered
             || confirmation.is_some()
+            // if it used any tool this turn it did look something up, so we trust it.
             || !run.tool_runs.is_empty()
             || !offered
             || text.trim().is_empty()
         {
             return false;
         }
+        // set this before the check runs, not after. if the check itself fails we still dont want
+        // to end up here again.
         run.sent_to_search = true;
         let input = format!("Student: {}\n\nReply: {text}", run.input);
         let verdict = match grounding.task.run(run.ctx, &input).await {
@@ -75,6 +87,8 @@ impl Agent {
         if run
             .new_turns
             .last()
+            // take its first answer out of the turn. if we leave it there the model reads its own
+            // guess and just repeats it with more confidence.
             .is_some_and(|m| m.role == Role::Assistant && m.tool_calls.is_empty())
         {
             run.new_turns.pop();

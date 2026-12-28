@@ -223,6 +223,8 @@ pub struct FeedbackResult {
     pub turned_off: Option<NudgeKind>,
 }
 
+// thumbs down on a nudge switches that whole kind off. no settings page, no "are you sure". if
+// you didnt like it, you dont get it again.
 /// POST /web/notifications/{id}/feedback: whether a nudge was useful. Not useful switches its kind off.
 pub async fn feedback(
     State(state): State<NotificationState>,

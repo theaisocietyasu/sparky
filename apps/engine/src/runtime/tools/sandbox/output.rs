@@ -4,6 +4,8 @@ use std::collections::VecDeque;
 
 use tokio::process::Command;
 
+// keep the start and the end, cut the middle. why? the start says what ran, and the error is
+// always in the last lines.
 /// Keeps the head and the tail of text, marking what was dropped between them.
 pub(crate) fn clip(text: &str, max: usize) -> String {
     if max == 0 || text.chars().count() <= max {
@@ -46,6 +48,8 @@ pub(super) async fn bounded_input(
     }
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
+    // all three at once on purpose. a pipe holds only ~64 KB, so if nobody reads stderr while we
+    // wait on stdout, the process blocks and we both wait forever.
     let (out, err, status) = tokio::join!(
         read_bounded(stdout, cap),
         read_bounded(stderr, cap),
@@ -58,6 +62,9 @@ pub(super) async fn bounded_input(
     })
 }
 
+// `yes` prints forever. if we collected everything first and cut later, we'd be out of memory
+// before we get to cut. so we only ever hold cap bytes of start and cap bytes of end, and count
+// the rest.
 /// The head and tail of a stream, cap bytes each, joined by a line naming what was dropped.
 async fn read_bounded<R: tokio::io::AsyncRead + Unpin>(stream: Option<R>, cap: usize) -> Vec<u8> {
     use tokio::io::AsyncReadExt;

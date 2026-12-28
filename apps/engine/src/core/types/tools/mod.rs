@@ -27,6 +27,8 @@ pub const CANCEL_REMINDER: &str = "cancel_reminder";
 /// Name of the tool that runs a command in the isolated environment.
 pub const SANDBOX: &str = "run_sandbox";
 
+// ordered from harmless to never. the order is used: "ask a human from ExternalWrite on" is just
+// a >=.
 /// What a tool can do to the world. Drives Policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

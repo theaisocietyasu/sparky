@@ -38,6 +38,9 @@ pub struct Arrival {
     pub replies_to_bot: bool,
 }
 
+// in a dm everything is for sparky. in a channel you have to mention it or reply to it. in a
+// thread only a reply counts, so two people can talk to each other in there without sparky
+// jumping in.
 /// Why the bot answers this message, or None when the message is not for it.
 pub fn trigger(arrival: Arrival) -> Option<Trigger> {
     match arrival.at {
@@ -91,6 +94,8 @@ pub fn press_visibility(flags: Option<MessageFlags>) -> (Visibility, bool) {
     }
 }
 
+// where the answer goes decides two things: is it private (so can it use your canvas), and do we
+// continue the last conversation or start fresh.
 /// The channel a turn is anchored to, and how the engine treats it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {

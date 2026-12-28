@@ -1,5 +1,9 @@
 """Fetches the fixed ASU corpus the stub Platform searches: Wikipedia articles as plain text, pinned by revision id."""
 
+# why save wikipedia pages instead of searching the web live? because the web changes. if a page
+# changes between two runs, i cant tell if the model got better or the page did. so freeze the
+# pages, and note the revision id of each one so anyone can get the same text.
+
 import json
 import sys
 import time
@@ -51,6 +55,8 @@ def fetch(title: str) -> dict:
         "inprop": "url", "titles": title,
     }
     req = urllib.request.Request(API + "?" + urllib.parse.urlencode(q), headers={"User-Agent": UA})
+    # 429 = "slow down". so wait longer each time, and the 0 at the end means that was the last
+    # try.
     for wait in (5, 15, 45, 0):
         try:
             with urllib.request.urlopen(req, timeout=30) as r:

@@ -1,5 +1,9 @@
 //! /admin/*: moderators switch tools, edit the instructions with history and rollback, and deny held actions.
 
+// changing sparky while its running: switch a tool off, edit the instructions, undo. no deploy,
+// no restart. every change goes into the db first and then into the running agent, and at boot we
+// play them back.
+
 use std::sync::Arc;
 
 use axum::Json;
@@ -257,6 +261,8 @@ pub async fn history(State(state): State<AdminState>, headers: HeaderMap) -> Res
     }
 }
 
+// undo doesnt delete anything. it takes the old value and saves it as a new change, so you can
+// also undo the undo.
 /// POST /admin/rollback/{id}: records the value of an earlier change again and applies it.
 pub async fn rollback(
     State(state): State<AdminState>,

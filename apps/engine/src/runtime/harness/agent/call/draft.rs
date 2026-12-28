@@ -1,5 +1,9 @@
 //! What a streaming call has written so far, released a block at a time as it grows.
 
+// streaming sounds simple, text comes in, you show it. but every piece we show costs a discord
+// edit and a guardrail check, and half a sentence looks broken anyway. so we hold text back until
+// a sentence or a line ends, then let it out in one go.
+
 use super::thought;
 use crate::core::types::model::ModelDelta;
 
@@ -38,6 +42,9 @@ impl Draft {
         }
     }
 
+    // some servers send the thinking in its own field, some models write it inside the text as
+    // <think>...</think>. we have to handle both, or the student gets to read the model talking
+    // to itself.
     /// Adds a piece of the completion and returns what became ready to show, in order.
     pub fn push(&mut self, delta: ModelDelta) -> Vec<Release> {
         match delta {
@@ -95,6 +102,8 @@ impl Draft {
             0
         };
         let fresh = &visible[from..];
+        // no sentence end yet but its already long? cut at the last space so it doesnt look
+        // frozen.
         let cut = block_end(fresh).or_else(|| {
             (fresh.chars().count() >= self.block_chars)
                 .then(|| fresh.rfind(char::is_whitespace).unwrap_or(fresh.len()))
@@ -127,6 +136,8 @@ fn block_end(text: &str) -> Option<usize> {
     end
 }
 
+// the tag arrives in pieces too: "<", then "<thi", then "<think>". while the text so far could
+// still turn into the tag we show nothing.
 /// Whether text is the start of an inline reasoning tag still being written.
 fn is_opening_tag(text: &str) -> bool {
     text.len() < OPEN.len() && OPEN.starts_with(text)

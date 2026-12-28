@@ -1,5 +1,8 @@
 //! search_chats: what the student and Sparky said in earlier private chats.
 
+// memories are the few lines worth keeping, this is everything else. when you say "that
+// internship we talked about last month" it searches the old chats by keyword.
+
 use std::fmt::Write as _;
 use std::sync::Arc;
 

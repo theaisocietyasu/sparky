@@ -7,6 +7,8 @@ set -euo pipefail
 
 data="${SPARKY_DATA_DIR:-/workspace}"
 
+# no key -> the model servers only listen inside the pod. with a key -> open to the outside. so
+# you cant open them by accident with no password.
 if [ -n "${SPARKY_MODELS_API_KEY:-}" ]; then
     export SPARKY_MODELS_HOST=0.0.0.0
     export SPARKY_MODEL__API_KEY="$SPARKY_MODELS_API_KEY"
@@ -14,6 +16,8 @@ else
     export SPARKY_MODELS_HOST=127.0.0.1
 fi
 
+# same image, three ways to run it. a gpu costs money by the hour, the engine and the bot dont
+# need one. so we can split them: one pod only for the models, one cheap cpu pod for the rest.
 export SPARKY_RUN_APPS=true SPARKY_RUN_MODELS=true
 case "${SPARKY_POD_ROLE:-all}" in
     all) ;;
@@ -45,6 +49,8 @@ export SPARKY_RUN_PHOENIX="${SPARKY_RUN_PHOENIX:-false}"
 if [ "$SPARKY_RUN_PHOENIX" = "true" ]; then
     phoenix="$data/phoenix"
     mkdir -p "$phoenix"
+    # make them once and keep them on the volume. new keys on every restart would sign everyone
+    # out each time.
     if [ ! -f "$phoenix/keys.env" ]; then
         key() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
         (umask 077 && printf 'PHOENIX_SECRET=%s\nPHOENIX_ADMIN_SECRET=%s\n' "$(key)" "$(key)" > "$phoenix/keys.env")

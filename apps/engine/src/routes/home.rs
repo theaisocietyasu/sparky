@@ -36,6 +36,10 @@ pub async fn welcome(
     store.append(ctx, &[Message::assistant(text)]).await
 }
 
+// home is one endless chat, so without this everything would pile up in there. a tiny model call
+// decides: is this an answer to what sparky just said, or a new topic? a new topic gets its own
+// thread.
+// if that call fails we just stay in home. a message in the wrong place is better than no answer.
 /// Whether message opens a new topic, judged against what Sparky said last. A failure keeps it in home.
 pub async fn opens_topic(
     router: &Task,

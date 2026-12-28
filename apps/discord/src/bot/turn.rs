@@ -1,5 +1,8 @@
 //! One streamed turn, shown as a single message edited in place.
 
+// one message per question. first it says "working on it", then it shows the steps, then the
+// draft, and at the end it turns into the answer. so the channel gets one message and not ten.
+
 use std::time::Instant;
 
 use serenity::all::{Context, MessageId};
@@ -49,6 +52,8 @@ impl Handler {
         };
         let mut steps = Steps::default();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        // two things at once: one reads the stream from the engine, the other one paints it into
+        // discord. they talk over a channel, so a slow discord edit never slows down the reading.
         let streaming = self.engine.chat_stream(req, tx).instrument(span.clone());
         let outcome = tokio::join!(
             streaming,
@@ -121,6 +126,8 @@ impl Handler {
         let Some(first) = messages.next() else {
             return;
         };
+        // an edit can fail (somebody deleted the message). the answer is still worth showing, so
+        // then we send it as a new message.
         let edited = match card_id {
             Some(id) => dest
                 .edit(
@@ -160,6 +167,8 @@ impl Handler {
         }
     }
 
+    // discord limits how often you can edit a message. so we collect what changed and only paint
+    // every edit_every, no matter how fast the engine sends.
     /// Collects steps while the turn runs and edits the card at most once per edit_every.
     async fn watch(
         &self,

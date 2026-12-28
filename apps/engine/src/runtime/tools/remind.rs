@@ -47,6 +47,9 @@ pub struct RemindArgs {
     pub repeat: Option<Repeat>,
 }
 
+// everything the model could get wrong gets checked here with a plain sentence as the answer.
+// "that time has already passed" goes back to the model, it reads it and fixes its own call. so
+// errors here are written for the model, not for a log.
 impl RemindRules {
     /// The reminder to keep, or why it is refused.
     pub fn check(&self, args: &RemindArgs, now: DateTime<Utc>) -> Result<NewReminder, String> {
@@ -82,6 +85,8 @@ impl RemindRules {
         })
     }
 
+    // the model talks in local time ("tomorrow 9am"), the db stores utc. convert once on the way
+    // in and once on the way out, nowhere else.
     /// A local YYYY-MM-DD HH:MM in UTC.
     fn local(&self, at: &str) -> Result<DateTime<Utc>, String> {
         let naive = NaiveDateTime::parse_from_str(at, "%Y-%m-%d %H:%M")

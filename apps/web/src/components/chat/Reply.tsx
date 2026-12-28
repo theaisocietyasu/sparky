@@ -58,6 +58,8 @@ const Reply = ({
   threads?: Threads;
 }) => {
   const still = useReducedMotion() ?? false;
+  // choices, sources and buttons wait until the text is done. otherwise they jump around under
+  // the text while it grows.
   const { text, done } = useSmoothText(answer.text, { from: revealFrom ?? 0, off: revealFrom === undefined || still });
   const shown = splitChoices(text).text;
   const { choices } = splitChoices(answer.text);

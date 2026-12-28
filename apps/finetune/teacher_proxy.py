@@ -5,6 +5,16 @@ Reads the upstream API key strictly from the TEACHER_API_KEY environment variabl
 and never logs, prints, or writes any secret or Authorization header.
 """
 
+# we need to record exactly what the big model (the teacher) sees and says, to train the small one
+# on it. but why a proxy and not just logging in the engine? because this way we dont touch the
+# engine at all. it thinks its talking to a normal model server, and we sit in the middle and
+# write everything down.
+#
+# engine -> this proxy -> teacher
+#              |
+#              v
+#        proxy_calls.jsonl
+
 from __future__ import annotations
 
 import argparse
@@ -47,6 +57,8 @@ class ProxyState:
                 f.write(line)
 
 
+# streaming sends the answer in crumbs: "Hay", "den", " Lib"... here we glue them back into one
+# message, because thats what we train on.
 def reassemble_sse(chunks: list[dict[str, Any]]) -> dict[str, Any]:
     content_parts: list[str] = []
     reasoning_parts: list[str] = []
@@ -71,6 +83,8 @@ def reassemble_sse(chunks: list[dict[str, Any]]) -> dict[str, Any]:
             reasoning_parts.append(rc)
         for tc in delta.get("tool_calls") or []:
             idx = tc.get("index", 0)
+            # tool calls come in crumbs too, and two of them can be mixed together. index says
+            # which call a crumb belongs to, so keep one bucket per index and keep adding to it.
             entry = tc_map.setdefault(
                 idx,
                 {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
@@ -128,6 +142,9 @@ def make_handler(state: ProxyState):
             req_body = json.loads(raw.decode("utf-8"))
             is_stream = bool(req_body.get("stream"))
             send_raw = raw
+            # this is the neat trick (context distillation). we whisper extra tips to the teacher
+            # so it answers better, but log the prompt WITHOUT the tips. so the small model learns
+            # to give the good answer without ever needing the tips.
             # Optional teacher-only hint for context distillation; logged request stays unmodified.
             if state.system_hint and req_body.get("tools"):
                 msgs = req_body.get("messages") or []
@@ -179,6 +196,8 @@ def make_handler(state: ProxyState):
                         self.send_header("Transfer-Encoding", "chunked")
                         self.end_headers()
 
+                        # pass every line on right away and keep a copy. if we waited for the
+                        # whole answer first, the engine would think the model hangs.
                         for line in r.iter_lines():
                             out = (line + "\n").encode("utf-8")
                             self.wfile.write(f"{len(out):x}\r\n".encode("ascii"))
@@ -260,6 +279,8 @@ def make_handler(state: ProxyState):
     return Handler
 
 
+# a list of what we DO keep. so a new field, or anything secret, never lands in the log by
+# accident.
 def _sanitize_req(req_body: dict[str, Any]) -> dict[str, Any]:
     return {
         "model": req_body.get("model"),
@@ -279,6 +300,8 @@ def main() -> None:
     p.add_argument("--system-hint-file", default="")
     args = p.parse_args()
 
+    # pop and not get: take it and remove it from the environment, so nothing we start or print
+    # later can see it.
     api_key = os.environ.pop("TEACHER_API_KEY", "")
     if not api_key:
         print("TEACHER_API_KEY env var is required", file=sys.stderr)

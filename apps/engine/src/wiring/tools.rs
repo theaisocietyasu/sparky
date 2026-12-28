@@ -58,6 +58,8 @@ pub(crate) struct Personal {
     pub nudges: Option<(Arc<dyn NudgeStore>, NudgePrefs)>,
 }
 
+// every tool sparky has gets added here, and each one can be switched off by name in the config.
+// an integration also says if it has dates, and then it shows up in "upcoming" too.
 /// Every tool the model may call, with tools.disabled removed at registration.
 pub(crate) async fn build_tools(
     cfg: &Config,

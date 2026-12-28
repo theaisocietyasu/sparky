@@ -1,5 +1,9 @@
 //! What every route checks first: the service bearer token or a web session, and the per-user rate limit.
 
+// two kinds of callers. the discord bot has the service token and tells us who is talking, and we
+// believe it. the browser has a cookie, and there we never believe what it says about who it is,
+// only what we wrote in the cookie ourselves.
+
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use secrecy::{ExposeSecret, SecretString};
@@ -18,6 +22,9 @@ pub(crate) fn authorized(headers: &HeaderMap, token: &SecretString) -> bool {
         })
 }
 
+// why not just ==? because == stops at the first wrong letter. so a guess with a right start
+// takes a tiny bit longer, and with enough tries you can measure your way through the token. this
+// one always looks at all of it.
 /// Whether two secrets are equal, in time that depends only on their lengths.
 pub(crate) fn same_secret(presented: &[u8], expected: &[u8]) -> bool {
     if presented.len() != expected.len() {

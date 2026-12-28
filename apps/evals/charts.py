@@ -21,6 +21,9 @@ def esc(value):
     return escape(str(value), quote=True)
 
 
+# why write svg by hand and not matplotlib? svg is just text. so no dependency, it stays sharp at
+# any size, and we control every pixel so it matches the site. the downside is we have to do our
+# own layout, which is what this class is.
 class Canvas:
     """One SVG: a card in the theme's surface, the title and setup line, and a plot box for the chart to draw into."""
 
@@ -130,6 +133,10 @@ class Canvas:
         )
 
 
+# a scale is just a function: value in -> pixel out.
+#
+# but why log? if one model costs 0.03 and another costs 3, on a normal axis the cheap ones all
+# sit on top of each other at zero. on a log axis every step is "10x more", so they spread out.
 def log_scale(low, high, start, stop):
     return lambda v: start + (stop - start) * math.log(v / low) / math.log(high / low)
 
@@ -146,6 +153,8 @@ def decades(low, high):
     return out
 
 
+# people like 0, 5, 10 and not 0, 3.7, 7.4. so try nice steps (1, 2, 2.5, 5 and their x10s) from
+# small to big and take the first one that needs only a few lines.
 def linear_ticks(top, most=5):
     """Ticks from 0 at a round step, ending at or above top."""
     for power in range(-3, 8):

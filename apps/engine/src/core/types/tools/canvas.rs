@@ -37,6 +37,8 @@ pub struct CanvasItem {
     pub url: Option<String>,
 }
 
+// the link comes from a student and our server will open it, so its the same story as read_page:
+// right host, right path, https, or no.
 /// The feed link when it is an https Canvas user calendar feed on one of hosts, else why not.
 pub fn feed_link(raw: &str, hosts: &[String]) -> Result<String, String> {
     let link = raw.trim();
@@ -63,6 +65,8 @@ pub fn feed_link(raw: &str, hosts: &[String]) -> Result<String, String> {
     Ok(parsed.to_string())
 }
 
+// students just paste the link into the chat. we catch it here before the model or the trace ever
+// see it, because whoever has the link can read the calendar.
 /// The first Canvas feed link in a message, as written and as checked.
 pub fn feed_in(message: &str, hosts: &[String]) -> Option<(String, String)> {
     message.split_whitespace().find_map(|word| {
@@ -74,6 +78,8 @@ pub fn feed_in(message: &str, hosts: &[String]) -> Option<(String, String)> {
     })
 }
 
+// an ics file is just lines like NAME;params:value between BEGIN:VEVENT and END:VEVENT. we only
+// need three of them, so no library.
 /// Every event of an iCalendar text. A TZID time is read at offset; a floating time too.
 pub fn parse_ics(text: &str, offset: FixedOffset) -> Vec<CanvasItem> {
     let mut items = Vec::new();
@@ -154,6 +160,7 @@ fn start(params: &str, value: &str, offset: FixedOffset) -> Option<(DateTime<Utc
     Some((local.with_timezone(&Utc), false))
 }
 
+// "Homework 3 [2026Fall-T-CSE310-12345]" -> title and course.
 /// The title and the bracketed course code Canvas appends to a summary.
 fn split_course(summary: &str) -> (String, Option<String>) {
     let trimmed = summary.trim();
@@ -169,6 +176,8 @@ fn split_course(summary: &str) -> (String, Option<String>) {
     (trimmed.to_owned(), None)
 }
 
+// ics breaks long lines and starts the next one with a space. glue them back first or half the
+// title is gone.
 /// Content lines with folded continuations joined back.
 fn unfold(text: &str) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();

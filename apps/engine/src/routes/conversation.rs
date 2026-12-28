@@ -178,6 +178,8 @@ pub async fn read(
     };
     match store.owns(&ctx).await {
         Ok(true) => {}
+        // 404 also when it exists but belongs to somebody else. a 403 would tell you that you
+        // guessed a real id.
         Ok(false) => return (StatusCode::NOT_FOUND, "no conversation by that id").into_response(),
         Err(e) => return unavailable(&ctx, &e),
     }

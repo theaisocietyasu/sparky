@@ -50,6 +50,9 @@ impl Agent {
         )
     }
 
+    // thinking and answering share the same token budget. so what happens if the model thinks for
+    // so long that nothing is left? we get a beautiful thought and an empty answer. the fix is to
+    // ask the same thing again with thinking off.
     /// Calls the model, splits thought from answer. Retries without thinking if thought, no answer.
     pub(super) async fn answer_with_thinking(
         &self,
@@ -92,6 +95,8 @@ impl Agent {
         Ok((response, thought))
     }
 
+    // same rule as with tool results: the trace shows the prompt, and the prompt can hold a
+    // students private data, so we mask that part before writing it down.
     /// The prompt as a span records it: a tool turn answering an authenticated call is masked.
     fn traced_messages(&self, messages: &[Message]) -> Vec<Message> {
         let authenticated: HashSet<&str> = messages
@@ -205,12 +210,16 @@ impl Agent {
     ) -> Result<ModelResponse, ModelError> {
         let deps = &self.deps;
         let mut attempt = 0u32;
+        // one clock for all the attempts together. if every retry got its own fresh timeout,
+        // three retries would take three times as long as we promised.
         let until = Instant::now() + room;
         loop {
             let request = self.model_request(ctx, messages, answer_only, thinking.on);
             let started = Instant::now();
             let limit = self.cfg.max_span_value_chars;
             let span = self.model_span(ctx, step, attempt, &request, thinking.reason);
+            // select = whichever finishes first wins. the student cancels, the time runs out, or
+            // the model answers.
             let result = tokio::select! {
                 () = ctx.cancel.cancelled() => Err(ModelError::Cancelled),
                 outcome = tokio::time::timeout(until.saturating_duration_since(Instant::now()), self.relay(ctx, step, request).instrument(span.clone())) => {

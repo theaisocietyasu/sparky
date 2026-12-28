@@ -1,5 +1,8 @@
 //! Admin changes and the held actions a moderator sees, in the SQLite file.
 
+// admin changes are only ever added, never edited. what is in force = the last one for each key.
+// so the history and the undo come for free.
+
 use async_trait::async_trait;
 use chrono::Utc;
 use sqlx::sqlite::SqliteRow;

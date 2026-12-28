@@ -1,5 +1,8 @@
 """A fact stated in the first turn is used in the follow-up."""
 
+# tell it something, then ask for it back. "im in PHY 121" -> "which class did i say?" -> the
+# answer has to contain "phy 121".
+
 from __future__ import annotations
 
 from evals.core.types import EvalCase, Score, TurnResult

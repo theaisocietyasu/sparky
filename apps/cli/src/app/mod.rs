@@ -142,6 +142,8 @@ impl App {
         self.runner.shutdown();
     }
 
+    // every change of state goes through this one function. want to know why something on the
+    // screen changed? its one of these arms.
     /// Applies one event.
     pub fn handle(&mut self, event: Event) {
         match event {
@@ -275,6 +277,8 @@ impl App {
         self.units.push(state);
     }
 
+    // the list can change while you're looking at it. so we remember the id of the selected row
+    // and not its number, or the cursor jumps to another one and you stop the wrong thing.
     /// Takes back the rows of session containers the engine no longer reports.
     fn drop_sandbox_rows(&mut self, live: &[String]) {
         let was = self.selected;

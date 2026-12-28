@@ -1,5 +1,12 @@
 //! The nudge loop: on each pass, looks at every active student and sends what is worth saying.
 
+// normally sparky only talks when you talk to it. nudges are the other way around: every few
+// minutes we walk over all active students and ask "is there anything worth telling them right
+// now?". almost always the answer is no, and thats fine.
+//
+// two kinds: rules (plain date math, free, see rules.rs) and asks (the agent actually thinks and
+// searches, costs a model call). rules go first.
+
 pub mod rules;
 
 use std::collections::HashSet;
@@ -148,6 +155,9 @@ impl Nudger {
         Ok(s.daily_cap.saturating_sub(today))
     }
 
+    // the hard part of sending things on your own is not sending, its not being annoying. so the
+    // room for today comes first (daily cap, quiet hours), and if there is no room we dont even
+    // look.
     /// The nudges for one student. Returns how many went out.
     pub async fn person(&self, who: &Person, now: DateTime<Utc>) -> Result<usize, String> {
         let s = &self.settings;
@@ -170,6 +180,8 @@ impl Nudger {
             None
         });
         let empty = HashSet::new();
+        // probe has an empty sent list because we need the keys first to ask the db which of them
+        // went out already. then the real facts get the answer.
         let probe = Facts {
             now,
             offset: s.offset,
@@ -329,6 +341,8 @@ impl Nudger {
         out
     }
 
+    // we let the agent write the nudge, but it is allowed to say "nothing", and then nobody gets
+    // a message. without that way out a model always finds something to say.
     /// Runs one background ask and sends what it wrote. The key is marked either way.
     async fn run_ask(&self, who: &Person, ctx: &RequestContext, ask: Ask) -> Result<bool, String> {
         let Some(background) = &self.background else {
@@ -372,6 +386,8 @@ impl Nudger {
                     .map_err(|e| format!("marking a background nudge done: {e}"))?;
                 Ok(false)
             }
+            // failed asks get marked as done too. sounds wrong, but otherwise a broken tool would
+            // be retried on every tick, all day, one model call each.
             Err(why) => {
                 tracing::warn!(kind = ask.kind.as_str(), %why, "a background nudge failed");
                 self.store

@@ -1,5 +1,8 @@
 //! Per-request state the loop carries: what loaded before the first call, what steps accumulate.
 
+// Inputs is what we knew before the first model call and it doesnt change. Run is the scratchpad,
+// every step writes on it. keeping them apart makes it obvious what a step is allowed to touch.
+
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
@@ -27,6 +30,7 @@ pub(super) struct Run<'a> {
     pub(super) usage: Usage,
     /// Turns produced during this request, persisted at the end. First is the user input.
     pub(super) new_turns: Vec<Message>,
+    // small models love asking the same thing twice, so we remember every call we already made.
     /// Every tool and arguments pair already executed this request.
     pub(super) seen_calls: HashSet<String>,
     /// Tools that ran, in order, for the answer and the client.
@@ -77,6 +81,8 @@ impl<'a> Run<'a> {
     /// Adds the sources a tool read, skipping any that would show as the same chip.
     pub(super) fn cite(&mut self, found: Vec<Citation>) {
         for citation in found {
+            // two different urls can still look like the same chip to a student (same title, same
+            // site), so we compare what they would see and not only the url.
             let shown = |c: &Citation| (c.title.clone(), host(c.url.as_deref()));
             let duplicate = self.tool_sources.iter().any(|kept| {
                 (kept.url.is_some() && kept.url == citation.url) || shown(kept) == shown(&citation)
@@ -91,6 +97,8 @@ impl<'a> Run<'a> {
     pub(super) fn gather_room(&self) -> Duration {
         let left = self.ctx.remaining();
         let room = left.saturating_sub(self.reserve);
+        // why not just return zero? because once the reserve is all thats left, the next call is
+        // the answer itself and it should get everything.
         if room.is_zero() { left } else { room }
     }
 }
