@@ -11,6 +11,7 @@ mod app;
 mod core;
 mod units;
 
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crossterm::event::{Event as TermEvent, EventStream, KeyEventKind};
@@ -20,100 +21,120 @@ use tokio::sync::mpsc;
 use crate::app::App;
 use crate::core::types::Event;
 
+/// How often the screen is redrawn when nothing else happens.
+const TICK: Duration = Duration::from_millis(500);
+/// How long to wait between two looks at docker compose.
+const SERVICES_EVERY: Duration = Duration::from_secs(3);
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let cwd = std::env::current_dir()?;
-    let root = core::config::repo_root(&cwd).ok_or_else(|| {
-        anyhow::anyhow!(
-            "run from inside the SparkyAI repo (no justfile found above {})",
-            cwd.display()
-        )
-    })?;
-    if let Err(e) = dotenvy::from_path(root.join(".env"))
-        && !e.not_found()
-    {
-        return Err(anyhow::anyhow!(".env: {e}"));
-    }
-    let cfg = core::config::load()?;
-    let targets = units::health::Targets::from_config(&cfg);
+    let root = find_repo_root()?;
+    load_dotenv(&root)?;
+    let config = core::config::load()?;
+    let targets = units::health::Targets::from_config(&config);
 
-    let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
-    let mut app = App::new(cfg, root.clone(), &tx)?;
+    let (event_sender, mut events) = mpsc::unbounded_channel::<Event>();
+    let mut app = App::new(config, root.clone(), &event_sender)?;
 
-    tokio::spawn(units::health::poll(targets, tx.clone()));
-    tokio::spawn(units::sandbox::poll(app.sandbox.clone(), tx.clone()));
-    tokio::spawn(services_task(root, tx.clone()));
-    tokio::spawn(ticker(tx.clone()));
-    tokio::spawn(keys(tx));
+    tokio::spawn(units::health::poll(targets, event_sender.clone()));
+    tokio::spawn(units::sandbox::poll(
+        app.sandbox.clone(),
+        event_sender.clone(),
+    ));
+    tokio::spawn(poll_services(root, event_sender.clone()));
+    tokio::spawn(send_ticks(event_sender.clone()));
+    tokio::spawn(send_keys(event_sender));
 
-    // a tui takes over the terminal. if we crash without giving it back, you're left with a
-    // broken shell where you cant see what you type.
-    let original_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        ratatui::restore();
-        original_hook(info);
-    }));
+    restore_terminal_on_panic();
     let mut terminal = ratatui::init();
-    let outcome = run(&mut terminal, &mut app, &mut rx).await;
+    let outcome = run(&mut terminal, &mut app, &mut events).await;
     app.shutdown();
     ratatui::restore();
     outcome
 }
 
+fn find_repo_root() -> anyhow::Result<PathBuf> {
+    let cwd = std::env::current_dir()?;
+    core::config::repo_root(&cwd).ok_or_else(|| {
+        anyhow::anyhow!(
+            "run from inside the SparkyAI repo (no justfile found above {})",
+            cwd.display()
+        )
+    })
+}
+
+/// Reads .env into our own environment. A missing file is fine, a broken one is not.
+fn load_dotenv(root: &Path) -> anyhow::Result<()> {
+    match dotenvy::from_path(root.join(".env")) {
+        Err(error) if !error.not_found() => Err(anyhow::anyhow!(".env: {error}")),
+        _ => Ok(()),
+    }
+}
+
+// a tui takes over the terminal. if we crash without giving it back, you're left with a broken
+// shell where you cant see what you type.
+fn restore_terminal_on_panic() {
+    let original_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        ratatui::restore();
+        original_hook(info);
+    }));
+}
+
 async fn run(
     terminal: &mut ratatui::DefaultTerminal,
     app: &mut App,
-    rx: &mut mpsc::UnboundedReceiver<Event>,
+    events: &mut mpsc::UnboundedReceiver<Event>,
 ) -> anyhow::Result<()> {
-    terminal.draw(|f| app::ui::draw(f, app))?;
-    while let Some(event) = rx.recv().await {
+    terminal.draw(|frame| app::ui::draw(frame, app))?;
+    while let Some(event) = events.recv().await {
         app.handle(event);
         // a build prints hundreds of lines at once. one redraw for all of them and not one for
         // each.
         // Drains every queued event before the next redraw.
-        while let Ok(more) = rx.try_recv() {
+        while let Ok(more) = events.try_recv() {
             app.handle(more);
         }
         if app.should_quit {
             break;
         }
-        terminal.draw(|f| app::ui::draw(f, app))?;
+        terminal.draw(|frame| app::ui::draw(frame, app))?;
     }
     Ok(())
 }
 
-async fn ticker(tx: mpsc::UnboundedSender<Event>) {
-    let mut interval = tokio::time::interval(Duration::from_millis(500));
+async fn send_ticks(event_sender: mpsc::UnboundedSender<Event>) {
+    let mut interval = tokio::time::interval(TICK);
     loop {
         interval.tick().await;
-        if tx.send(Event::Tick).is_err() {
+        if event_sender.send(Event::Tick).is_err() {
             return;
         }
     }
 }
 
-async fn keys(tx: mpsc::UnboundedSender<Event>) {
+async fn send_keys(event_sender: mpsc::UnboundedSender<Event>) {
     let mut stream = EventStream::new();
     while let Some(event) = stream.next().await {
         let mapped = match event {
-            Ok(TermEvent::Key(k)) if k.kind == KeyEventKind::Press => Event::Key(k),
+            Ok(TermEvent::Key(key)) if key.kind == KeyEventKind::Press => Event::Key(key),
             Ok(TermEvent::Resize(_, _)) => Event::Resize,
             Ok(_) => continue,
             // Losing the keyboard shuts the console down.
-            Err(e) => Event::InputLost(e.to_string()),
+            Err(error) => Event::InputLost(error.to_string()),
         };
-        if tx.send(mapped).is_err() {
+        if event_sender.send(mapped).is_err() {
             return;
         }
     }
 }
 
-async fn services_task(root: std::path::PathBuf, tx: mpsc::UnboundedSender<Event>) {
+async fn poll_services(root: PathBuf, event_sender: mpsc::UnboundedSender<Event>) {
     loop {
         let states = units::runner::Runner::service_states(&root).await;
-        if tx.send(Event::Services(states)).is_err() {
+        if event_sender.send(Event::Services(states)).is_err() {
             return;
         }
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        tokio::time::sleep(SERVICES_EVERY).await;
     }
 }

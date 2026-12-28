@@ -12,11 +12,13 @@ use crate::core::types::{Event, Kind, LogLine, RunnerError, ServiceState, Stream
 use crate::units::output::{parse_ps, sanitize_line};
 
 const COMPOSE_FILE: &str = "deploy/compose.yml";
+/// Every profile the compose file has.
+const PROFILES: [&str; 6] = ["phoenix", "model", "crawl", "db", "metrics", "gpu-metrics"];
 
 /// Owns the children the console started.
 pub struct Runner {
     root: PathBuf,
-    tx: UnboundedSender<Event>,
+    event_sender: UnboundedSender<Event>,
     /// Process-group ids of host processes and tasks, by unit id.
     groups: HashMap<String, u32>,
     /// The docker compose logs -f children, by service name.
@@ -29,15 +31,15 @@ pub struct Runner {
 
 impl Runner {
     /// A runner working from the repo root.
-    pub fn new(root: PathBuf, tx: UnboundedSender<Event>, line_chars: usize) -> Self {
-        let from_dotenv = dotenv(&root)
+    pub fn new(root: PathBuf, event_sender: UnboundedSender<Event>, line_chars: usize) -> Self {
+        let from_dotenv = read_dotenv(&root)
             .into_iter()
-            .filter(|(key, value)| std::env::var(key).is_ok_and(|v| v == *value))
+            .filter(|(key, value)| std::env::var(key).is_ok_and(|current| current == *value))
             .map(|(key, _)| key)
             .collect();
         Self {
             root,
-            tx,
+            event_sender,
             groups: HashMap::new(),
             followers: HashMap::new(),
             line_chars,
@@ -49,9 +51,9 @@ impl Runner {
     pub fn start(&mut self, unit: &Unit) -> Result<(), RunnerError> {
         match &unit.kind {
             Kind::Service { service, profile } => {
-                let mut cmd = self.compose(profile.as_deref());
-                cmd.args(["up", "-d", service]);
-                self.spawn_streaming(&unit.id, cmd, true)?;
+                let mut command = compose(&self.root, profile.as_deref());
+                command.args(["up", "-d", service]);
+                self.spawn_streaming(&unit.id, command, true)?;
                 self.follow(service)
             }
             Kind::Process | Kind::Task => {
@@ -59,9 +61,9 @@ impl Runner {
                 // keeps running with nobody watching it. setsid puts all of them in one group,
                 // and then we can stop the whole group at once (thats the minus in front of the
                 // number in kill).
-                let mut cmd = Command::new("setsid");
-                cmd.arg("just").args(&unit.args);
-                self.spawn_streaming(&unit.id, cmd, true)
+                let mut command = Command::new("setsid");
+                command.arg("just").args(&unit.args);
+                self.spawn_streaming(&unit.id, command, true)
             }
             // The engine starts and stops its own containers; the console asks it to.
             Kind::Sandbox(_) => Ok(()),
@@ -73,18 +75,16 @@ impl Runner {
         match &unit.kind {
             Kind::Service { service, profile } => {
                 self.unfollow(service);
-                let mut cmd = self.compose(profile.as_deref());
-                cmd.args(["stop", service]);
-                self.spawn_streaming(&unit.id, cmd, false)
+                let mut command = compose(&self.root, profile.as_deref());
+                command.args(["stop", service]);
+                self.spawn_streaming(&unit.id, command, false)
             }
             Kind::Process | Kind::Task => {
                 if let Some(pgid) = self.groups.remove(&unit.id) {
                     self.note(&unit.id, format!("stopping process group {pgid}"));
-                    let mut kill = Command::new("kill");
-                    kill.args(["-TERM", "--", &format!("-{pgid}")]);
-                    kill.stdout(Stdio::null()).stderr(Stdio::null());
+                    let mut kill = Command::from(kill_group(pgid));
                     kill.spawn().map_err(|source| RunnerError::Spawn {
-                        cmd: format!("kill -TERM -- -{pgid}"),
+                        command: format!("kill -TERM -- -{pgid}"),
                         source,
                     })?;
                 }
@@ -109,9 +109,9 @@ impl Runner {
         if self.followers.contains_key(service) {
             return Ok(());
         }
-        let mut cmd = self.compose_all_profiles();
-        cmd.args(["logs", "-f", "--tail", "200", "--no-color", service]);
-        let child = self.spawn_piped(service, cmd, false)?;
+        let mut command = compose_all_profiles(&self.root);
+        command.args(["logs", "-f", "--tail", "200", "--no-color", service]);
+        let child = self.spawn_piped(service, command, false)?;
         self.followers.insert(service.to_owned(), child);
         Ok(())
     }
@@ -119,92 +119,64 @@ impl Runner {
     /// Stops following the logs of a service.
     pub fn unfollow(&mut self, service: &str) {
         if let Some(mut child) = self.followers.remove(service)
-            && let Err(e) = child.start_kill()
+            && let Err(error) = child.start_kill()
         {
-            self.note(service, format!("stop following logs: {e}"));
+            self.note(service, format!("stop following logs: {error}"));
         }
     }
 
     /// Kills every host process and follower. Compose services are left running.
     pub fn shutdown(&mut self) {
         let services: Vec<String> = self.followers.keys().cloned().collect();
-        for s in services {
-            self.unfollow(&s);
+        for service in services {
+            self.unfollow(&service);
         }
         for pgid in self.groups.values() {
             // The terminal is being restored; a failed kill has no pane to report to.
-            let _ = std::process::Command::new("kill")
-                .args(["-TERM", "--", &format!("-{pgid}")])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+            let _ = kill_group(*pgid).status();
         }
         self.groups.clear();
     }
 
     /// One docker compose ps -a --format json snapshot, keyed by service.
     pub async fn service_states(root: &Path) -> Result<HashMap<String, ServiceState>, String> {
-        let out = Command::new("docker")
-            .args(["compose", "-f", COMPOSE_FILE])
-            .args(all_profiles())
+        let output = compose_all_profiles(root)
             .args(["ps", "-a", "--format", "json"])
-            .current_dir(root)
             .output()
             .await
-            .map_err(|e| format!("docker compose ps: {e}"))?;
-        if !out.status.success() {
+            .map_err(|error| format!("docker compose ps: {error}"))?;
+        if !output.status.success() {
             return Err(format!(
                 "docker compose ps: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
+                String::from_utf8_lossy(&output.stderr).trim()
             ));
         }
-        parse_ps(&String::from_utf8_lossy(&out.stdout))
-    }
-
-    fn compose(&self, profile: Option<&str>) -> Command {
-        let mut cmd = Command::new("docker");
-        cmd.args(["compose", "-f", COMPOSE_FILE]);
-        if let Some(p) = profile {
-            cmd.args(["--profile", p]);
-        }
-        cmd.current_dir(&self.root);
-        cmd
-    }
-
-    fn compose_all_profiles(&self) -> Command {
-        let mut cmd = Command::new("docker");
-        cmd.args(["compose", "-f", COMPOSE_FILE]);
-        cmd.args(all_profiles());
-        cmd.current_dir(&self.root);
-        cmd
+        parse_ps(&String::from_utf8_lossy(&output.stdout))
     }
 
     /// Spawns a process, streams stdout and stderr as log lines, and reports the exit.
     fn spawn_streaming(
         &mut self,
         unit_id: &str,
-        cmd: Command,
+        command: Command,
         track: bool,
     ) -> Result<(), RunnerError> {
-        let mut child = self.spawn_piped(unit_id, cmd, true)?;
+        let mut child = self.spawn_piped(unit_id, command, true)?;
         if track && let Some(pid) = child.id() {
             self.groups.insert(unit_id.to_owned(), pid);
         }
-        let tx = self.tx.clone();
+        let event_sender = self.event_sender.clone();
         let id = unit_id.to_owned();
         tokio::spawn(async move {
-            // A send error means the UI has exited.
             let code = match child.wait().await {
                 Ok(status) => status.code(),
-                Err(e) => {
-                    let _ = tx.send(Event::Log {
-                        unit: id.clone(),
-                        line: LogLine::now(Stream::Meta, format!("wait failed: {e}")),
-                    });
+                Err(error) => {
+                    send_note(&event_sender, &id, format!("wait failed: {error}"));
                     None
                 }
             };
-            let _ = tx.send(Event::Exited { unit: id, code });
+            // A send error means the UI has exited.
+            let _ = event_sender.send(Event::Exited { unit: id, code });
         });
         Ok(())
     }
@@ -212,125 +184,145 @@ impl Runner {
     fn spawn_piped(
         &self,
         unit_id: &str,
-        mut cmd: Command,
+        mut command: Command,
         announce: bool,
     ) -> Result<Child, RunnerError> {
-        let line = describe(cmd.as_std());
-        cmd.current_dir(&self.root)
+        let line = command_line(command.as_std());
+        self.apply_dotenv(&mut command);
+        command
+            .current_dir(&self.root)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(false)
             .env("CARGO_TERM_COLOR", "never")
             .env("NO_COLOR", "1");
-        // so you can edit .env and restart one unit, without closing the console.
-        // Each child sees .env as it is now; a variable the shell set still wins.
-        for key in &self.from_dotenv {
-            cmd.env_remove(key);
-        }
-        for (key, value) in dotenv(&self.root) {
-            if self.from_dotenv.contains(&key) || std::env::var_os(&key).is_none() {
-                cmd.env(key, value);
-            }
-        }
-        let mut child = cmd.spawn().map_err(|source| RunnerError::Spawn {
-            cmd: line.clone(),
+        let mut child = command.spawn().map_err(|source| RunnerError::Spawn {
+            command: line.clone(),
             source,
         })?;
         if announce {
             self.note(unit_id, format!("$ {line}"));
         }
-        if let Some(out) = child.stdout.take() {
-            pump(
-                self.tx.clone(),
-                unit_id.to_owned(),
-                Stream::Out,
-                out,
-                self.line_chars,
-            );
+        if let Some(stdout) = child.stdout.take() {
+            self.stream_lines(unit_id, Stream::Out, stdout);
         }
-        if let Some(err) = child.stderr.take() {
-            pump(
-                self.tx.clone(),
-                unit_id.to_owned(),
-                Stream::Err,
-                err,
-                self.line_chars,
-            );
+        if let Some(stderr) = child.stderr.take() {
+            self.stream_lines(unit_id, Stream::Err, stderr);
         }
         Ok(child)
     }
 
-    fn note(&self, unit_id: &str, text: String) {
-        // A send error means the UI has exited.
-        let _ = self.tx.send(Event::Log {
-            unit: unit_id.to_owned(),
-            line: LogLine::now(Stream::Meta, text),
+    // so you can edit .env and restart one unit, without closing the console.
+    /// Gives a child .env as it is now. A variable the shell set still wins.
+    fn apply_dotenv(&self, command: &mut Command) {
+        for key in &self.from_dotenv {
+            command.env_remove(key);
+        }
+        for (key, value) in read_dotenv(&self.root) {
+            if self.from_dotenv.contains(&key) || std::env::var_os(&key).is_none() {
+                command.env(key, value);
+            }
+        }
+    }
+
+    /// Sends every line a child prints on one stream as a log event, on a task of its own.
+    fn stream_lines<R>(&self, unit_id: &str, stream: Stream, reader: R)
+    where
+        R: tokio::io::AsyncRead + Unpin + Send + 'static,
+    {
+        let event_sender = self.event_sender.clone();
+        let unit = unit_id.to_owned();
+        let line_chars = self.line_chars;
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(reader).lines();
+            loop {
+                let line = match lines.next_line().await {
+                    Ok(Some(text)) => {
+                        LogLine::now(stream, cut_line(sanitize_line(&text), line_chars))
+                    }
+                    Ok(None) => break,
+                    Err(error) => {
+                        send_note(&event_sender, &unit, format!("log capture ended: {error}"));
+                        break;
+                    }
+                };
+                let event = Event::Log {
+                    unit: unit.clone(),
+                    line,
+                };
+                if event_sender.send(event).is_err() {
+                    break;
+                }
+            }
         });
+    }
+
+    fn note(&self, unit_id: &str, text: String) {
+        send_note(&self.event_sender, unit_id, text);
     }
 }
 
+/// Writes a line of the console's own into a unit's log.
+fn send_note(event_sender: &UnboundedSender<Event>, unit_id: &str, text: String) {
+    // A send error means the UI has exited.
+    let _ = event_sender.send(Event::Log {
+        unit: unit_id.to_owned(),
+        line: LogLine::now(Stream::Meta, text),
+    });
+}
+
+/// Asks a whole process group to stop.
+fn kill_group(pgid: u32) -> std::process::Command {
+    let mut kill = std::process::Command::new("kill");
+    kill.args(["-TERM", "--", &format!("-{pgid}")])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    kill
+}
+
+/// docker compose on our file, with one profile switched on when the service needs it.
+fn compose(root: &Path, profile: Option<&str>) -> Command {
+    let mut command = Command::new("docker");
+    command
+        .args(["compose", "-f", COMPOSE_FILE])
+        .current_dir(root);
+    if let Some(profile) = profile {
+        command.args(["--profile", profile]);
+    }
+    command
+}
+
+/// docker compose with every profile on, so it sees every service.
+fn compose_all_profiles(root: &Path) -> Command {
+    let mut command = compose(root, None);
+    for profile in PROFILES {
+        command.args(["--profile", profile]);
+    }
+    command
+}
+
 /// The pairs .env holds at this moment, or none when it is missing or unreadable.
-fn dotenv(root: &Path) -> Vec<(String, String)> {
+fn read_dotenv(root: &Path) -> Vec<(String, String)> {
     dotenvy::from_path_iter(root.join(".env"))
         .map_or_default(|pairs| pairs.filter_map(Result::ok).collect())
 }
 
-fn all_profiles() -> [&'static str; 12] {
-    [
-        "--profile",
-        "phoenix",
-        "--profile",
-        "model",
-        "--profile",
-        "crawl",
-        "--profile",
-        "db",
-        "--profile",
-        "metrics",
-        "--profile",
-        "gpu-metrics",
-    ]
-}
-
-fn describe(cmd: &std::process::Command) -> String {
-    let mut parts = vec![cmd.get_program().to_string_lossy().into_owned()];
-    parts.extend(cmd.get_args().map(|a| a.to_string_lossy().into_owned()));
+/// The command as you would type it, for the log.
+fn command_line(command: &std::process::Command) -> String {
+    let mut parts = vec![command.get_program().to_string_lossy().into_owned()];
+    parts.extend(
+        command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned()),
+    );
     parts.join(" ")
 }
 
-fn pump<R>(tx: UnboundedSender<Event>, unit: String, stream: Stream, reader: R, line_chars: usize)
-where
-    R: tokio::io::AsyncRead + Unpin + Send + 'static,
-{
-    tokio::spawn(async move {
-        let mut lines = BufReader::new(reader).lines();
-        loop {
-            let text = match lines.next_line().await {
-                Ok(Some(text)) => text,
-                Ok(None) => break,
-                Err(e) => {
-                    // A send error means the UI has exited.
-                    let _ = tx.send(Event::Log {
-                        unit: unit.clone(),
-                        line: LogLine::now(Stream::Meta, format!("log capture ended: {e}")),
-                    });
-                    break;
-                }
-            };
-            let mut text = sanitize_line(&text);
-            if line_chars > 0 && text.chars().count() > line_chars {
-                text = text.chars().take(line_chars).collect::<String>() + " [line cut]";
-            }
-            if tx
-                .send(Event::Log {
-                    unit: unit.clone(),
-                    line: LogLine::now(stream, text),
-                })
-                .is_err()
-            {
-                break;
-            }
-        }
-    });
+/// Cuts a line longer than line_chars and says so. Zero keeps every line whole.
+fn cut_line(text: String, line_chars: usize) -> String {
+    if line_chars == 0 || text.chars().count() <= line_chars {
+        return text;
+    }
+    text.chars().take(line_chars).collect::<String>() + " [line cut]"
 }

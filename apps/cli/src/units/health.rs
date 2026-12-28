@@ -19,28 +19,31 @@ pub struct Targets {
 
 impl Targets {
     /// Targets from settings.
-    pub fn from_config(cfg: &Config) -> Self {
+    pub fn from_config(config: &Config) -> Self {
         Self {
-            engine: format!("{}/health/ready", cfg.engine.base_url.trim_end_matches('/')),
-            model: format!("{}/models", cfg.model.base_url.trim_end_matches('/')),
-            phoenix: cfg.cli.phoenix_url.trim_end_matches('/').to_owned(),
-            every: Duration::from_secs(cfg.cli.health_interval_secs.max(1)),
+            engine: format!(
+                "{}/health/ready",
+                config.engine.base_url.trim_end_matches('/')
+            ),
+            model: format!("{}/models", config.model.base_url.trim_end_matches('/')),
+            phoenix: config.cli.phoenix_url.trim_end_matches('/').to_owned(),
+            every: Duration::from_secs(config.cli.health_interval_secs.max(1)),
         }
     }
 }
 
 /// Probes forever on the configured interval, sending each result to the UI.
-pub async fn poll(targets: Targets, tx: UnboundedSender<Event>) {
+pub async fn poll(targets: Targets, event_sender: UnboundedSender<Event>) {
     let http = match reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(2))
         .timeout(Duration::from_secs(4))
         .build()
     {
         Ok(http) => http,
-        Err(e) => {
-            let failed = Probe::Degraded(format!("health client: {e}"));
+        Err(error) => {
+            let failed = Probe::Degraded(format!("health client: {error}"));
             // A send error means the UI has exited.
-            let _ = tx.send(Event::Health(Health {
+            let _ = event_sender.send(Event::Health(Health {
                 engine: failed.clone(),
                 model: failed.clone(),
                 phoenix: failed,
@@ -54,7 +57,7 @@ pub async fn poll(targets: Targets, tx: UnboundedSender<Event>) {
             probe(&http, &targets.model),
             probe(&http, &targets.phoenix)
         );
-        if tx
+        if event_sender
             .send(Event::Health(Health {
                 engine,
                 model,
@@ -72,13 +75,13 @@ pub async fn poll(targets: Targets, tx: UnboundedSender<Event>) {
 // isnt happy, and then the body usually says why.
 async fn probe(http: &reqwest::Client, url: &str) -> Probe {
     match http.get(url).send().await {
-        Ok(r) if r.status().is_success() => Probe::Up,
-        Ok(r) => {
-            let status = r.status();
-            let body = r
+        Ok(response) if response.status().is_success() => Probe::Up,
+        Ok(response) => {
+            let status = response.status();
+            let body = response
                 .text()
                 .await
-                .unwrap_or_else(|e| format!("unreadable body: {e}"));
+                .unwrap_or_else(|error| format!("unreadable body: {error}"));
             Probe::Degraded(format!(
                 "{status}: {}",
                 body.chars().take(120).collect::<String>()
@@ -103,9 +106,9 @@ pub fn address_of(url: &str) -> Option<String> {
     Some(format!("{host}:{port}"))
 }
 
-/// Whether something already accepts connections at addr.
-pub fn served(addr: &str, timeout: Duration) -> bool {
-    let Ok(resolved) = addr.to_socket_addrs() else {
+/// Whether something already accepts connections at address.
+pub fn is_served(address: &str, timeout: Duration) -> bool {
+    let Ok(resolved) = address.to_socket_addrs() else {
         return false;
     };
     resolved

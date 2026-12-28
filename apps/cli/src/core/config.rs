@@ -96,13 +96,13 @@ pub fn load() -> anyhow::Result<Config> {
     let path = match std::env::var("SPARKY_CONFIG_FILE") {
         Ok(path) => path,
         Err(std::env::VarError::NotPresent) => DEFAULT_CONFIG_FILE.to_owned(),
-        Err(e) => return Err(anyhow::anyhow!("SPARKY_CONFIG_FILE: {e}")),
+        Err(error) => return Err(anyhow::anyhow!("SPARKY_CONFIG_FILE: {error}")),
     };
     Figment::new()
         .merge(Toml::file(path))
         .merge(Env::prefixed("SPARKY_").split("__"))
         .extract()
-        .map_err(|e| anyhow::anyhow!("config: {e}"))
+        .map_err(|error| anyhow::anyhow!("config: {error}"))
 }
 
 /// Walks up from start to the directory holding the repo justfile.

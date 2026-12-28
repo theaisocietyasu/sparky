@@ -133,7 +133,7 @@ impl Status {
             Self::Starting => "starting".into(),
             Self::Running => "running".into(),
             Self::Exited(code) => format!("exit {code}"),
-            Self::Failed(why) => format!("failed: {why}"),
+            Self::Failed(reason) => format!("failed: {reason}"),
         }
     }
 }

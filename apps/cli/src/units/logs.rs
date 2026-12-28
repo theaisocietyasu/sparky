@@ -47,7 +47,7 @@ impl LogWriter {
             Entry::Occupied(open) => open.into_mut(),
             Entry::Vacant(slot) => {
                 let file = OpenOptions::new().create(true).append(true).open(&path)?;
-                let size = file.metadata().map_or(0, |m| m.len());
+                let size = file.metadata().map_or(0, |metadata| metadata.len());
                 slot.insert((BufWriter::new(file), size))
             }
         };
@@ -70,9 +70,9 @@ impl LogWriter {
 fn log_name(unit: &str) -> String {
     let stem: String = unit
         .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
-                c
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
+                character
             } else {
                 '-'
             }
@@ -134,15 +134,15 @@ impl LogBuffer {
             return None;
         }
         let needle = needle.to_lowercase();
-        let n = self.lines.len();
-        (1..=n)
+        let count = self.lines.len();
+        (1..=count)
             .map(|step| {
                 if backwards {
-                    (from + n - step % n) % n
+                    (from + count - step % count) % count
                 } else {
-                    (from + step) % n
+                    (from + step) % count
                 }
             })
-            .find(|&i| self.lines[i].text.to_lowercase().contains(&needle))
+            .find(|&index| self.lines[index].text.to_lowercase().contains(&needle))
     }
 }

@@ -7,21 +7,21 @@ use super::control::parse_command;
 use crate::core::types::{Command, Focus, Mode, Status};
 
 impl App {
-    pub(super) fn key(&mut self, key: KeyEvent) {
+    pub(super) fn on_key(&mut self, key: KeyEvent) {
         self.notice = None;
         if self.help {
             self.help = false;
             return;
         }
         match self.mode {
-            Mode::Normal => self.key_normal(key),
-            Mode::Command => self.key_line(key, true),
-            Mode::Search => self.key_line(key, false),
+            Mode::Normal => self.on_normal_key(key),
+            Mode::Command => self.on_line_key(key, true),
+            Mode::Search => self.on_line_key(key, false),
         }
     }
-    pub(super) fn key_normal(&mut self, key: KeyEvent) {
+    pub(super) fn on_normal_key(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let g = self.pending_key.take() == Some('g');
+        let after_g = self.pending_key.take() == Some('g');
         match key.code {
             KeyCode::Char('q') => self.should_quit = true,
             KeyCode::Char('?') => self.help = true,
@@ -30,7 +30,7 @@ impl App {
             KeyCode::Char('k') | KeyCode::Up => self.up(1),
             KeyCode::Char('d') if ctrl => self.down(self.log_rows / 2),
             KeyCode::Char('u') if ctrl => self.up(self.log_rows / 2),
-            KeyCode::Char('g') if g => self.top(),
+            KeyCode::Char('g') if after_g => self.top(),
             KeyCode::Char('g') => self.pending_key = Some('g'),
             KeyCode::Char('G') => self.bottom(),
             KeyCode::Enter | KeyCode::Char('s') => self.toggle_selected(),
@@ -55,7 +55,7 @@ impl App {
             _ => {}
         }
     }
-    pub(super) fn key_line(&mut self, key: KeyEvent, command: bool) {
+    pub(super) fn on_line_key(&mut self, key: KeyEvent, command: bool) {
         match key.code {
             KeyCode::Esc => self.mode = Mode::Normal,
             KeyCode::Enter => {
@@ -75,39 +75,39 @@ impl App {
             KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.input.clear();
             }
-            KeyCode::Char(c) => self.input.push(c),
+            KeyCode::Char(character) => self.input.push(character),
             _ => {}
         }
     }
-    pub(super) fn down(&mut self, n: usize) {
+    pub(super) fn down(&mut self, rows: usize) {
         match self.focus {
             Focus::Units => {
-                self.selected = (self.selected + n).min(self.units.len() - 1);
+                self.selected = (self.selected + rows).min(self.units.len() - 1);
                 self.on_select();
             }
             Focus::Logs => {
-                let rows = self.log_rows;
-                let u = self.current_mut();
-                let max_top = u.logs.len().saturating_sub(rows);
-                u.scroll = (u.scroll + n).min(max_top);
-                u.follow = u.scroll >= max_top;
+                let page = self.log_rows;
+                let state = self.current_mut();
+                let max_top = state.logs.len().saturating_sub(page);
+                state.scroll = (state.scroll + rows).min(max_top);
+                state.follow = state.scroll >= max_top;
             }
         }
     }
-    pub(super) fn up(&mut self, n: usize) {
+    pub(super) fn up(&mut self, rows: usize) {
         match self.focus {
             Focus::Units => {
-                self.selected = self.selected.saturating_sub(n);
+                self.selected = self.selected.saturating_sub(rows);
                 self.on_select();
             }
             Focus::Logs => {
-                let rows = self.log_rows;
-                let u = self.current_mut();
-                if u.follow {
-                    u.scroll = u.logs.len().saturating_sub(rows);
+                let page = self.log_rows;
+                let state = self.current_mut();
+                if state.follow {
+                    state.scroll = state.logs.len().saturating_sub(page);
                 }
-                u.scroll = u.scroll.saturating_sub(n);
-                u.follow = false;
+                state.scroll = state.scroll.saturating_sub(rows);
+                state.follow = false;
             }
         }
     }
@@ -118,9 +118,9 @@ impl App {
                 self.on_select();
             }
             Focus::Logs => {
-                let u = self.current_mut();
-                u.scroll = 0;
-                u.follow = false;
+                let state = self.current_mut();
+                state.scroll = 0;
+                state.follow = false;
             }
         }
     }
@@ -144,22 +144,22 @@ impl App {
             self.notice = Some("no search; press / first".into());
             return;
         }
-        let rows = self.log_rows;
+        let page = self.log_rows;
         let needle = self.search.clone();
         let from = self.search_hit;
-        let u = self.current_mut();
+        let state = self.current_mut();
         let start = from.unwrap_or_else(|| {
             if backwards {
                 0
             } else {
-                u.logs.len().saturating_sub(1)
+                state.logs.len().saturating_sub(1)
             }
         });
-        match u.logs.find(&needle, start, backwards) {
-            Some(i) => {
-                u.follow = false;
-                u.scroll = i.saturating_sub(rows / 2);
-                self.search_hit = Some(i);
+        match state.logs.find(&needle, start, backwards) {
+            Some(index) => {
+                state.follow = false;
+                state.scroll = index.saturating_sub(page / 2);
+                self.search_hit = Some(index);
                 self.focus = Focus::Logs;
             }
             None => self.notice = Some(format!("no match for {needle:?}")),
@@ -182,19 +182,19 @@ impl App {
             .spawn()
         {
             Ok(_) => self.notice = Some(format!("opened {url}")),
-            Err(e) => self.notice = Some(format!("xdg-open: {e}")),
+            Err(error) => self.notice = Some(format!("xdg-open: {error}")),
         }
     }
     /// Follows the container logs of a running service when it is selected.
     pub(super) fn on_select(&mut self) {
         self.search_hit = None;
-        let u = self.current();
-        if u.status == Status::Running
-            && let Some(service) = u.unit.service()
+        let state = self.current();
+        if state.status == Status::Running
+            && let Some(service) = state.unit.service()
         {
             let service = service.to_owned();
-            if let Err(e) = self.runner.follow(&service) {
-                self.notice = Some(e.to_string());
+            if let Err(error) = self.runner.follow(&service) {
+                self.notice = Some(error.to_string());
             }
         }
     }

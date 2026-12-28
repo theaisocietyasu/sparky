@@ -20,11 +20,11 @@ pub struct Endpoint {
 
 impl Endpoint {
     /// The endpoint from settings.
-    pub fn from_config(cfg: &Config) -> Self {
+    pub fn from_config(config: &Config) -> Self {
         Self {
-            base: cfg.engine.base_url.trim_end_matches('/').to_owned(),
-            token: cfg.engine.service_token.clone(),
-            every: Duration::from_secs(cfg.cli.health_interval_secs.max(1)),
+            base: config.engine.base_url.trim_end_matches('/').to_owned(),
+            token: config.engine.service_token.clone(),
+            every: Duration::from_secs(config.cli.health_interval_secs.max(1)),
         }
     }
 
@@ -36,11 +36,11 @@ impl Endpoint {
     fn container_url(&self, container: &str) -> String {
         let escaped: String = container
             .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
-                    c.to_string()
+            .map(|character| {
+                if character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.') {
+                    character.to_string()
                 } else {
-                    format!("%{:02X}", c as u32 & 0xff)
+                    format!("%{:02X}", character as u32 & 0xff)
                 }
             })
             .collect();
@@ -48,26 +48,38 @@ impl Endpoint {
     }
 }
 
-fn client() -> Result<reqwest::Client, String> {
+fn build_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(2))
         .timeout(Duration::from_secs(4))
         .build()
-        .map_err(|e| format!("sandbox client: {e}"))
+        .map_err(|error| format!("sandbox client: {error}"))
+}
+
+/// Sends one request with the service token. An error here means nobody answered.
+async fn send(
+    request: reqwest::RequestBuilder,
+    endpoint: &Endpoint,
+) -> Result<reqwest::Response, String> {
+    request
+        .bearer_auth(endpoint.token.expose_secret())
+        .send()
+        .await
+        .map_err(|error| format!("engine unreachable: {error}"))
 }
 
 /// Reads the sandbox forever on the configured interval, sending each report to the UI.
-pub async fn poll(endpoint: Endpoint, tx: UnboundedSender<Event>) {
-    let http = match client() {
+pub async fn poll(endpoint: Endpoint, event_sender: UnboundedSender<Event>) {
+    let http = match build_client() {
         Ok(http) => http,
-        Err(e) => {
-            let _ = tx.send(Event::Sandbox(Err(e)));
+        Err(error) => {
+            let _ = event_sender.send(Event::Sandbox(Err(error)));
             return;
         }
     };
     loop {
-        if tx
-            .send(Event::Sandbox(report(&http, &endpoint).await))
+        if event_sender
+            .send(Event::Sandbox(read_report(&http, &endpoint).await))
             .is_err()
         {
             return;
@@ -76,19 +88,15 @@ pub async fn poll(endpoint: Endpoint, tx: UnboundedSender<Event>) {
     }
 }
 
-async fn report(http: &reqwest::Client, endpoint: &Endpoint) -> Result<SandboxReport, String> {
-    let sent = http
-        .get(endpoint.url("/sandbox"))
-        .bearer_auth(endpoint.token.expose_secret())
-        .send()
-        .await
-        .map_err(|e| format!("engine unreachable: {e}"))?;
-    if !sent.status().is_success() {
-        return Err(format!("engine answered {}", sent.status()));
+async fn read_report(http: &reqwest::Client, endpoint: &Endpoint) -> Result<SandboxReport, String> {
+    let response = send(http.get(endpoint.url("/sandbox")), endpoint).await?;
+    if !response.status().is_success() {
+        return Err(format!("engine answered {}", response.status()));
     }
-    sent.json::<SandboxReport>()
+    response
+        .json::<SandboxReport>()
         .await
-        .map_err(|e| format!("unreadable sandbox report: {e}"))
+        .map_err(|error| format!("unreadable sandbox report: {error}"))
 }
 
 /// The commands still to write, oldest first, given the end state already written for each.
@@ -96,42 +104,33 @@ pub fn unwritten(commands: &[SandboxCommand], shown: &HashMap<u64, bool>) -> Vec
     commands
         .iter()
         .rev()
-        .filter(|c| shown.get(&c.id) != Some(&c.ended()))
+        .filter(|command| shown.get(&command.id) != Some(&command.ended()))
         .cloned()
         .collect()
 }
 
 /// Removes one session container. Its workspace goes with it.
 pub async fn kill(endpoint: Endpoint, container: String) -> Result<String, String> {
-    let http = client()?;
-    let sent = http
-        .delete(endpoint.container_url(&container))
-        .bearer_auth(endpoint.token.expose_secret())
-        .send()
-        .await
-        .map_err(|e| format!("engine unreachable: {e}"))?;
-    if sent.status().is_success() {
+    let request = build_client()?.delete(endpoint.container_url(&container));
+    let response = send(request, &endpoint).await?;
+    if response.status().is_success() {
         return Ok(format!("killed {container}"));
     }
-    Err(format!("{container} was not killed: {}", sent.status()))
+    Err(format!("{container} was not killed: {}", response.status()))
 }
 
 /// Offers the sandbox to the agent, or stops offering it.
 pub async fn switch(endpoint: Endpoint, on: bool) -> Result<String, String> {
-    let http = client()?;
-    let sent = http
+    let request = build_client()?
         .post(endpoint.url("/sandbox/enabled"))
-        .bearer_auth(endpoint.token.expose_secret())
-        .json(&serde_json::json!({ "enabled": on }))
-        .send()
-        .await
-        .map_err(|e| format!("engine unreachable: {e}"))?;
-    if sent.status().is_success() {
+        .json(&serde_json::json!({ "enabled": on }));
+    let response = send(request, &endpoint).await?;
+    if response.status().is_success() {
         return Ok(if on {
             "the agent may use the sandbox".to_owned()
         } else {
             "the agent is no longer offered the sandbox".to_owned()
         });
     }
-    Err(format!("the switch was refused: {}", sent.status()))
+    Err(format!("the switch was refused: {}", response.status()))
 }

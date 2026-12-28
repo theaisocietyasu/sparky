@@ -26,7 +26,7 @@ fn process(id: &str, args: &[&str], hint: &str, url: Option<&str>) -> Unit {
         id: id.into(),
         group: Group::Apps,
         kind: Kind::Process,
-        args: args.iter().map(|s| (*s).into()).collect(),
+        args: args.iter().map(|arg| (*arg).into()).collect(),
         hint: hint.into(),
         url: url.map(Into::into),
     }
@@ -45,7 +45,7 @@ pub fn task(args: &[String], hint: &str) -> Unit {
 }
 
 fn task_static(args: &[&str], hint: &str) -> Unit {
-    let args: Vec<String> = args.iter().map(|s| (*s).into()).collect();
+    let args: Vec<String> = args.iter().map(|arg| (*arg).into()).collect();
     task(&args, hint)
 }
 

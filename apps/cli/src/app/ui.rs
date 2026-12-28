@@ -7,10 +7,12 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph};
 
 use crate::app::{App, UnitState};
-use crate::core::types::{Focus, Group, Mode, Probe, Status, Stream};
+use crate::core::types::{Focus, Group, LogLine, Mode, Probe, Status, Stream};
 
 const ACCENT: Color = Color::Cyan;
 const DIM: Color = Color::DarkGray;
+/// Columns a unit's id and port share in the list.
+const UNIT_WIDTH: usize = 24;
 
 /// Renders one frame.
 pub fn draw(frame: &mut Frame, app: &mut App) {
@@ -23,17 +25,17 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let [side, right] =
         Layout::horizontal([Constraint::Length(34), Constraint::Min(20)]).areas(body);
 
-    status_bar(frame, app, bar);
-    sidebar(frame, app, side);
-    logs(frame, app, right);
-    bottom_line(frame, app, bottom);
+    draw_status_bar(frame, app, bar);
+    draw_units(frame, app, side);
+    draw_logs(frame, app, right);
+    draw_bottom_line(frame, app, bottom);
     if app.help {
-        help(frame, frame.area());
+        draw_help(frame, frame.area());
     }
 }
 
-fn probe_span(name: &str, p: &Probe) -> Span<'static> {
-    let (glyph, color) = match p {
+fn probe_light(name: &str, probe: &Probe) -> Span<'static> {
+    let (glyph, color) = match probe {
         Probe::Unknown => ("·", DIM),
         Probe::Up => ("●", Color::Green),
         Probe::Degraded(_) => ("◐", Color::Yellow),
@@ -42,8 +44,8 @@ fn probe_span(name: &str, p: &Probe) -> Span<'static> {
     Span::styled(format!(" {glyph} {name}"), Style::default().fg(color))
 }
 
-fn status_bar(frame: &mut Frame, app: &App, area: Rect) {
-    let mode = match app.mode {
+fn draw_status_bar(frame: &mut Frame, app: &App, area: Rect) {
+    let mode_label = match app.mode {
         Mode::Normal => " NORMAL ",
         Mode::Command => " COMMAND ",
         Mode::Search => " SEARCH ",
@@ -53,28 +55,31 @@ fn status_bar(frame: &mut Frame, app: &App, area: Rect) {
             " sparky ",
             Style::default().fg(Color::Black).bg(ACCENT).bold(),
         ),
-        Span::styled(mode, Style::default().fg(Color::Black).bg(Color::White)),
-        probe_span("engine", &app.health.engine),
-        probe_span("model", &app.health.model),
-        probe_span("phoenix", &app.health.phoenix),
+        Span::styled(
+            mode_label,
+            Style::default().fg(Color::Black).bg(Color::White),
+        ),
+        probe_light("engine", &app.health.engine),
+        probe_light("model", &app.health.model),
+        probe_light("phoenix", &app.health.phoenix),
     ];
-    if let Probe::Degraded(why) = &app.health.engine {
+    if let Probe::Degraded(reason) = &app.health.engine {
         spans.push(Span::styled(
-            format!("  {why}"),
+            format!("  {reason}"),
             Style::default().fg(Color::Yellow),
         ));
     }
-    if let Some(n) = &app.notice {
+    if let Some(notice) = &app.notice {
         spans.push(Span::styled(
-            format!("  {n}"),
+            format!("  {notice}"),
             Style::default().fg(Color::Magenta),
         ));
     }
     frame.render_widget(Line::from(spans), area);
 }
 
-fn status_style(s: &Status) -> Style {
-    match s {
+fn status_style(status: &Status) -> Style {
+    match status {
         Status::Stopped => Style::default().fg(DIM),
         Status::Starting => Style::default().fg(Color::Yellow),
         Status::Running => Style::default().fg(Color::Green),
@@ -83,7 +88,7 @@ fn status_style(s: &Status) -> Style {
     }
 }
 
-fn sidebar(frame: &mut Frame, app: &App, area: Rect) {
+fn draw_units(frame: &mut Frame, app: &App, area: Rect) {
     let mut items: Vec<ListItem> = Vec::new();
     let mut selected_row = 0;
     for group in Group::ALL {
@@ -91,7 +96,7 @@ fn sidebar(frame: &mut Frame, app: &App, area: Rect) {
             .units
             .iter()
             .enumerate()
-            .filter(|(_, u)| u.unit.group == group)
+            .filter(|(_, state)| state.unit.group == group)
             .collect();
         if members.is_empty() {
             continue;
@@ -100,23 +105,11 @@ fn sidebar(frame: &mut Frame, app: &App, area: Rect) {
             format!(" {}", group.title()),
             Style::default().fg(DIM).add_modifier(Modifier::BOLD),
         ))));
-        for (i, u) in members {
-            if i == app.selected {
+        for (index, state) in members {
+            if index == app.selected {
                 selected_row = items.len();
             }
-            let port = u
-                .unit
-                .url
-                .as_deref()
-                .and_then(|u| u.rsplit(':').next())
-                .filter(|p| p.chars().all(|c| c.is_ascii_digit()))
-                .map_or_default(|p| format!(":{p}"));
-            let name_width = 24usize.saturating_sub(port.len());
-            items.push(ListItem::new(Line::from(vec![
-                Span::styled(format!("  {} ", u.status.glyph()), status_style(&u.status)),
-                Span::raw(format!("{:<name_width$}", truncate(&u.unit.id, name_width))),
-                Span::styled(port, Style::default().fg(DIM)),
-            ])));
+            items.push(unit_row(state));
         }
     }
     let focused = app.focus == Focus::Units;
@@ -131,65 +124,60 @@ fn sidebar(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_stateful_widget(list, area, &mut state);
 }
 
-fn logs(frame: &mut Frame, app: &mut App, area: Rect) {
+/// One unit in the list: its light, its id, and the port it serves on.
+fn unit_row(state: &UnitState) -> ListItem<'static> {
+    let port = port_label(state.unit.url.as_deref());
+    let name_width = UNIT_WIDTH.saturating_sub(port.len());
+    ListItem::new(Line::from(vec![
+        Span::styled(
+            format!("  {} ", state.status.glyph()),
+            status_style(&state.status),
+        ),
+        Span::raw(format!(
+            "{:<name_width$}",
+            truncate(&state.unit.id, name_width)
+        )),
+        Span::styled(port, Style::default().fg(DIM)),
+    ]))
+}
+
+/// The port a unit's url ends in, written :8080, or nothing when it names none.
+fn port_label(url: Option<&str>) -> String {
+    url.and_then(|url| url.rsplit(':').next())
+        .filter(|port| port.chars().all(|character| character.is_ascii_digit()))
+        .map_or_default(|port| format!(":{port}"))
+}
+
+fn draw_logs(frame: &mut Frame, app: &mut App, area: Rect) {
     let focused = app.focus == Focus::Logs;
     let rows = usize::from(area.height.saturating_sub(2)).max(1);
     app.log_rows = rows;
     let search = app.search.to_lowercase();
     let hit = app.search_hit;
-    let u = app.current();
-    let elapsed = u
-        .started_at
-        .filter(|_| u.status.is_active())
-        .map_or_default(|t| format!(" · {}s", t.elapsed().as_secs()));
-    let title = format!(
-        " {} · {}{} · {} lines{} ",
-        u.unit.id,
-        u.status.label(),
-        elapsed,
-        u.logs.len(),
-        if u.follow { " · follow" } else { "" }
-    );
-    let top = if u.follow {
-        u.logs.len().saturating_sub(rows)
+    let state = app.current();
+    let title = logs_title(state);
+    let last_top = state.logs.len().saturating_sub(rows);
+    let top = if state.follow {
+        last_top
     } else {
-        u.scroll.min(u.logs.len().saturating_sub(rows))
+        state.scroll.min(last_top)
     };
-    let lines: Vec<Line> = u
+    let lines: Vec<Line> = state
         .logs
         .lines()
         .enumerate()
         .skip(top)
         .take(rows)
-        .map(|(i, l)| {
-            let mut style = match l.stream {
-                Stream::Out => Style::default(),
-                Stream::Err => Style::default().fg(Color::Gray),
-                Stream::Meta => Style::default().fg(ACCENT).italic(),
-            };
-            if !search.is_empty() && l.text.to_lowercase().contains(&search) {
-                style = style.fg(Color::Yellow);
-                if hit == Some(i) {
-                    style = style.add_modifier(Modifier::BOLD | Modifier::REVERSED);
-                }
-            }
-            Line::from(vec![
-                Span::styled(
-                    l.at.format("%H:%M:%S ").to_string(),
-                    Style::default().fg(DIM),
-                ),
-                Span::styled(l.text.as_str(), style),
-            ])
-        })
+        .map(|(index, line)| log_row(line, &search, hit == Some(index)))
         .collect();
     let block = pane(&title, focused).title_bottom(
         Line::from(Span::styled(
-            format!(" {} ", u.unit.hint),
+            format!(" {} ", state.unit.hint),
             Style::default().fg(DIM),
         ))
         .right_aligned(),
     );
-    let body = if u.logs.is_empty() {
+    let body = if state.logs.is_empty() {
         Paragraph::new(Line::from(Span::styled(
             "  nothing captured yet — press enter to start",
             Style::default().fg(DIM),
@@ -200,7 +188,42 @@ fn logs(frame: &mut Frame, app: &mut App, area: Rect) {
     frame.render_widget(body.block(block), area);
 }
 
-fn bottom_line(frame: &mut Frame, app: &App, area: Rect) {
+/// The title of the log pane, such as " engine · running · 42s · 318 lines · follow ".
+fn logs_title(state: &UnitState) -> String {
+    let elapsed = state
+        .started_at
+        .filter(|_| state.status.is_active())
+        .map_or_default(|started_at| format!(" · {}s", started_at.elapsed().as_secs()));
+    let follow = if state.follow { " · follow" } else { "" };
+    format!(
+        " {} · {}{elapsed} · {} lines{follow} ",
+        state.unit.id,
+        state.status.label(),
+        state.logs.len(),
+    )
+}
+
+/// One log line: when it came in, then its text, colored by stream or by the search.
+fn log_row<'a>(line: &'a LogLine, search: &str, is_hit: bool) -> Line<'a> {
+    let mut style = match line.stream {
+        Stream::Out => Style::default(),
+        Stream::Err => Style::default().fg(Color::Gray),
+        Stream::Meta => Style::default().fg(ACCENT).italic(),
+    };
+    if !search.is_empty() && line.text.to_lowercase().contains(search) {
+        style = style.fg(Color::Yellow);
+        if is_hit {
+            style = style.add_modifier(Modifier::BOLD | Modifier::REVERSED);
+        }
+    }
+    let time = line.at.format("%H:%M:%S ").to_string();
+    Line::from(vec![
+        Span::styled(time, Style::default().fg(DIM)),
+        Span::styled(line.text.as_str(), style),
+    ])
+}
+
+fn draw_bottom_line(frame: &mut Frame, app: &App, area: Rect) {
     let line = match app.mode {
         Mode::Command => Line::from(vec![
             Span::styled(":", Style::default().fg(ACCENT)),
@@ -214,7 +237,7 @@ fn bottom_line(frame: &mut Frame, app: &App, area: Rect) {
         ]),
         Mode::Normal => {
             let mut spans: Vec<Span> = Vec::new();
-            for (k, w) in [
+            for (key, what) in [
                 ("j/k", "move"),
                 ("⏎", "start/stop"),
                 ("r", "restart"),
@@ -225,7 +248,7 @@ fn bottom_line(frame: &mut Frame, app: &App, area: Rect) {
                 ("?", "help"),
                 ("q", "quit"),
             ] {
-                spans.extend(hint(k, w));
+                spans.extend(hint(key, what));
             }
             spans.push(Span::styled(
                 format!(
@@ -248,7 +271,7 @@ fn hint(key: &str, what: &str) -> [Span<'static>; 2] {
     ]
 }
 
-fn help(frame: &mut Frame, area: Rect) {
+fn draw_help(frame: &mut Frame, area: Rect) {
     let text = [
         ("j / k, ↑ / ↓", "move selection, scroll logs"),
         ("gg / G", "top / bottom (G on logs resumes following)"),
@@ -273,10 +296,10 @@ fn help(frame: &mut Frame, area: Rect) {
         Line::from(Span::styled("keys", Style::default().fg(ACCENT).bold())),
         Line::default(),
     ];
-    for (k, v) in text {
+    for (keys, what) in text {
         lines.push(Line::from(vec![
-            Span::styled(format!("  {k:<32}"), Style::default().fg(Color::Yellow)),
-            Span::raw(v),
+            Span::styled(format!("  {keys:<32}"), Style::default().fg(Color::Yellow)),
+            Span::raw(what),
         ]));
     }
     lines.push(Line::default());
@@ -319,12 +342,11 @@ fn pane(title: &str, focused: bool) -> Block<'static> {
         ))
 }
 
-fn truncate(s: &str, width: usize) -> String {
-    if s.chars().count() <= width {
-        s.to_owned()
-    } else {
-        let mut out: String = s.chars().take(width.saturating_sub(1)).collect();
-        out.push('…');
-        out
+fn truncate(text: &str, width: usize) -> String {
+    if text.chars().count() <= width {
+        return text.to_owned();
     }
+    let mut cut: String = text.chars().take(width.saturating_sub(1)).collect();
+    cut.push('…');
+    cut
 }

@@ -42,10 +42,10 @@ pub struct UnitState {
 
 /// All console state.
 pub struct App {
-    cfg: Config,
+    config: Config,
     runner: Runner,
     /// Sends events back from the tasks the console starts.
-    pub(super) tx: UnboundedSender<Event>,
+    pub(super) event_sender: UnboundedSender<Event>,
     /// Where the engine sandbox routes are.
     pub(super) sandbox: sandbox::Endpoint,
     /// Command id to whether its end was shown, so each one is written at most twice.
@@ -81,23 +81,27 @@ pub struct App {
 
 impl App {
     /// A console over the repo at root.
-    pub fn new(cfg: Config, root: PathBuf, tx: &UnboundedSender<Event>) -> anyhow::Result<Self> {
-        let log_dir = if cfg.cli.log_dir.is_absolute() {
-            cfg.cli.log_dir.clone()
+    pub fn new(
+        config: Config,
+        root: PathBuf,
+        event_sender: &UnboundedSender<Event>,
+    ) -> anyhow::Result<Self> {
+        let log_dir = if config.cli.log_dir.is_absolute() {
+            config.cli.log_dir.clone()
         } else {
-            root.join(&cfg.cli.log_dir)
+            root.join(&config.cli.log_dir)
         };
-        let log_writer = LogWriter::new(log_dir, cfg.cli.log_file_max_mb * 1024 * 1024)?;
-        let runner = Runner::new(root, tx.clone(), cfg.cli.log_line_chars);
-        let sandbox = sandbox::Endpoint::from_config(&cfg);
+        let log_writer = LogWriter::new(log_dir, config.cli.log_file_max_mb * 1024 * 1024)?;
+        let runner = Runner::new(root, event_sender.clone(), config.cli.log_line_chars);
+        let sandbox = sandbox::Endpoint::from_config(&config);
         let units = units::catalog()
             .into_iter()
-            .map(|u| UnitState::new(u, cfg.cli.log_lines))
+            .map(|state| UnitState::new(state, config.cli.log_lines))
             .collect();
         Ok(Self {
-            cfg,
+            config,
             runner,
-            tx: tx.clone(),
+            event_sender: event_sender.clone(),
             sandbox,
             shown_commands: HashMap::new(),
             log_writer,
@@ -119,12 +123,12 @@ impl App {
 
     /// Phoenix trace UI location, for the status bar.
     pub fn phoenix_url(&self) -> &str {
-        &self.cfg.cli.phoenix_url
+        &self.config.cli.phoenix_url
     }
 
     /// Engine location, for the status bar.
     pub fn engine_url(&self) -> &str {
-        &self.cfg.engine.base_url
+        &self.config.engine.base_url
     }
 
     /// The selected unit.
@@ -133,8 +137,8 @@ impl App {
     }
 
     fn current_mut(&mut self) -> &mut UnitState {
-        let i = self.selected.min(self.units.len() - 1);
-        &mut self.units[i]
+        let index = self.selected.min(self.units.len() - 1);
+        &mut self.units[index]
     }
 
     /// Kills host processes before the terminal is restored.
@@ -147,91 +151,68 @@ impl App {
     /// Applies one event.
     pub fn handle(&mut self, event: Event) {
         match event {
-            Event::Key(key) => self.key(key),
+            Event::Key(key) => self.on_key(key),
             Event::Tick | Event::Resize => {}
-            Event::Log { unit, line } => self.log(&unit, line),
-            Event::Exited { unit, code } => self.exited(&unit, code),
-            Event::Services(Ok(states)) => self.services(&states),
-            Event::Services(Err(e)) => self.notice = Some(e),
-            Event::Health(h) => self.health = h,
-            Event::Sandbox(report) => self.sandbox_report(report),
+            Event::Log { unit, line } => self.append_log(&unit, line),
+            Event::Exited { unit, code } => self.on_exited(&unit, code),
+            Event::Services(Ok(states)) => self.on_services(&states),
+            Event::Services(Err(error)) => self.notice = Some(error),
+            Event::Health(health) => self.health = health,
+            Event::Sandbox(report) => self.on_sandbox_report(report),
             Event::SandboxActed(Ok(note)) => self.notice = Some(note),
-            Event::SandboxActed(Err(why)) => self.notice = Some(why),
-            Event::InputLost(why) => {
-                self.notice = Some(format!("terminal input ended ({why}); quitting"));
+            Event::SandboxActed(Err(reason)) => self.notice = Some(reason),
+            Event::InputLost(reason) => {
+                self.notice = Some(format!("terminal input ended ({reason}); quitting"));
                 self.should_quit = true;
             }
         }
     }
 
-    fn log(&mut self, unit: &str, line: LogLine) {
-        if let Err(e) = self.log_writer.append(unit, &line) {
-            self.notice = Some(format!("write log: {e}"));
+    fn append_log(&mut self, id: &str, line: LogLine) {
+        if let Err(error) = self.log_writer.append(id, &line) {
+            self.notice = Some(format!("write log: {error}"));
         }
-        if let Some(u) = self.units.iter_mut().find(|u| u.unit.id == unit) {
-            u.logs.push(line);
+        if let Some(state) = self.find_unit_mut(id) {
+            state.logs.push(line);
         }
     }
 
-    fn exited(&mut self, unit: &str, code: Option<i32>) {
-        self.runner.forget(unit);
-        let (note, restart_id) = {
-            let Some(u) = self.units.iter_mut().find(|u| u.unit.id == unit) else {
-                return;
-            };
-            let note = match u.unit.kind {
-                Kind::Service { .. } => {
-                    if let Some(c) = code.filter(|c| *c != 0) {
-                        u.status = Status::Failed(format!("compose exited {c}"));
-                    }
-                    None
-                }
-                // The engine owns these; a report says what they are doing.
-                Kind::Sandbox(_) => None,
-                Kind::Process | Kind::Task => {
-                    let stopped = std::mem::take(&mut u.stopping);
-                    u.status = match code {
-                        Some(c) if !stopped => Status::Exited(c),
-                        _ => Status::Stopped,
-                    };
-                    Some(match code {
-                        Some(c) if !stopped => format!("exited with {c}"),
-                        _ => "stopped".to_owned(),
-                    })
-                }
-            };
-            let restart_id = std::mem::take(&mut u.restart_pending).then(|| u.unit.id.clone());
-            (note, restart_id)
+    fn on_exited(&mut self, id: &str, code: Option<i32>) {
+        self.runner.forget(id);
+        let Some(state) = self.find_unit_mut(id) else {
+            return;
         };
+        let note = state.record_exit(code);
+        let restart = std::mem::take(&mut state.restart_pending);
         if let Some(note) = note {
-            self.log(unit, LogLine::now(Stream::Meta, note));
+            self.append_log(id, LogLine::now(Stream::Meta, note));
         }
-        if let Some(id) = restart_id {
-            self.start_by_id(&id);
+        if restart {
+            self.start_by_id(id);
         }
     }
 
-    fn services(&mut self, states: &HashMap<String, ServiceState>) {
-        for u in &mut self.units {
-            let Some(service) = u.unit.service() else {
+    fn on_services(&mut self, services: &HashMap<String, ServiceState>) {
+        for state in &mut self.units {
+            let Some(name) = state.unit.service() else {
                 continue;
             };
-            match states.get(service) {
-                Some(s) => u.status = s.status(),
-                None if u.status == Status::Starting => {}
-                None => u.status = Status::Stopped,
+            match services.get(name) {
+                Some(service) => state.status = service.status(),
+                None if state.status == Status::Starting => {}
+                None => state.status = Status::Stopped,
             }
         }
     }
 
     /// Brings the sandbox rows in line with what the engine reports, and shows new commands.
-    fn sandbox_report(&mut self, report: Result<SandboxReport, String>) {
+    fn on_sandbox_report(&mut self, report: Result<SandboxReport, String>) {
         let report = match report {
             Ok(report) => report,
-            Err(why) => {
+            Err(reason) => {
                 // The engine being down is the usual reason; the status bar already says so.
                 self.drop_sandbox_rows(&[]);
-                self.upsert_unit(units::sandbox_switch(), Status::Failed(why));
+                self.upsert_unit(units::sandbox_switch(), Status::Failed(reason));
                 return;
             }
         };
@@ -239,7 +220,11 @@ impl App {
         for session in &report.sessions {
             self.upsert_unit(units::sandbox_session(session), Status::Running);
         }
-        let live: Vec<String> = report.sessions.iter().map(|s| s.name.clone()).collect();
+        let live: Vec<String> = report
+            .sessions
+            .iter()
+            .map(|session| session.name.clone())
+            .collect();
         self.drop_sandbox_rows(&live);
         self.show_commands(&report.commands);
     }
@@ -249,30 +234,30 @@ impl App {
         for command in sandbox::unwritten(commands, &self.shown_commands) {
             self.shown_commands.insert(command.id, command.ended());
             let line = LogLine::now(Stream::Out, command.line());
-            self.log(SANDBOX_SWITCH, line.clone());
+            self.append_log(SANDBOX_SWITCH, line.clone());
             let Some(container) = &command.container else {
                 continue;
             };
-            if let Some(u) = self.units.iter_mut().find(|u| match &u.unit.kind {
+            if let Some(state) = self.units.iter_mut().find(|state| match &state.unit.kind {
                 Kind::Sandbox(SandboxUnit::Session { container: held }) => held == container,
                 _ => false,
             }) {
-                u.logs.push(line);
+                state.logs.push(line);
             }
         }
         // A command that has scrolled out of the engine log is forgotten here too.
-        let live: HashSet<u64> = commands.iter().map(|c| c.id).collect();
+        let live: HashSet<u64> = commands.iter().map(|command| command.id).collect();
         self.shown_commands.retain(|id, _| live.contains(id));
     }
 
     /// Adds a unit, or refreshes the one already listed under its id.
     fn upsert_unit(&mut self, unit: Unit, status: Status) {
-        if let Some(i) = self.index_of(&unit.id) {
-            self.units[i].unit = unit;
-            self.units[i].status = status;
+        if let Some(index) = self.index_of(&unit.id) {
+            self.units[index].unit = unit;
+            self.units[index].status = status;
             return;
         }
-        let mut state = UnitState::new(unit, self.cfg.cli.log_lines);
+        let mut state = UnitState::new(unit, self.config.cli.log_lines);
         state.status = status;
         self.units.push(state);
     }
@@ -282,8 +267,8 @@ impl App {
     /// Takes back the rows of session containers the engine no longer reports.
     fn drop_sandbox_rows(&mut self, live: &[String]) {
         let was = self.selected;
-        let selected = self.units.get(was).map(|u| u.unit.id.clone());
-        self.units.retain(|u| match &u.unit.kind {
+        let selected = self.units.get(was).map(|state| state.unit.id.clone());
+        self.units.retain(|state| match &state.unit.kind {
             Kind::Sandbox(SandboxUnit::Session { container }) => live.contains(container),
             _ => true,
         });
@@ -299,7 +284,11 @@ impl App {
     }
 
     fn index_of(&self, id: &str) -> Option<usize> {
-        self.units.iter().position(|u| u.unit.id == id)
+        self.units.iter().position(|state| state.unit.id == id)
+    }
+
+    fn find_unit_mut(&mut self, id: &str) -> Option<&mut UnitState> {
+        self.units.iter_mut().find(|state| state.unit.id == id)
     }
 }
 
@@ -314,6 +303,29 @@ impl UnitState {
             started_at: None,
             restart_pending: false,
             stopping: false,
+        }
+    }
+
+    /// Takes in the exit of its child, and returns the note to write in its log.
+    fn record_exit(&mut self, code: Option<i32>) -> Option<String> {
+        match self.unit.kind {
+            Kind::Service { .. } => {
+                if let Some(code) = code.filter(|code| *code != 0) {
+                    self.status = Status::Failed(format!("compose exited {code}"));
+                }
+                None
+            }
+            // The engine owns these; a report says what they are doing.
+            Kind::Sandbox(_) => None,
+            Kind::Process | Kind::Task => {
+                let stopped = std::mem::take(&mut self.stopping);
+                let (status, note) = match code {
+                    Some(code) if !stopped => (Status::Exited(code), format!("exited with {code}")),
+                    _ => (Status::Stopped, "stopped".to_owned()),
+                };
+                self.status = status;
+                Some(note)
+            }
         }
     }
 }

@@ -7,15 +7,15 @@ use crate::core::types::{ComposePsRow, ServiceState};
 // programs print colors as invisible codes, like esc[31m for red. in our own ui they would mess
 // up the screen, so we take them out.
 /// Removes ANSI escape sequences and every control character except tab.
-pub fn sanitize_line(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\x1b' {
+pub fn sanitize_line(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(character) = chars.next() {
+        if character == '\x1b' {
             if chars.peek() == Some(&'[') {
                 chars.next();
-                for d in chars.by_ref() {
-                    if d.is_ascii_alphabetic() {
+                for escape in chars.by_ref() {
+                    if escape.is_ascii_alphabetic() {
                         break;
                     }
                 }
@@ -23,10 +23,10 @@ pub fn sanitize_line(s: &str) -> String {
             continue;
         }
         // Tabs are the only control character the pane keeps.
-        if c.is_control() && c != '\t' {
+        if character.is_control() && character != '\t' {
             continue;
         }
-        out.push(c);
+        out.push(character);
     }
     out
 }
@@ -41,21 +41,22 @@ pub fn parse_ps(raw: &str) -> Result<HashMap<String, ServiceState>, String> {
         rows
     } else {
         raw.lines()
-            .filter(|l| !l.trim().is_empty())
-            .map(|l| {
-                serde_json::from_str::<ComposePsRow>(l).map_err(|e| format!("compose ps row: {e}"))
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| {
+                serde_json::from_str::<ComposePsRow>(line)
+                    .map_err(|error| format!("compose ps row: {error}"))
             })
             .collect::<Result<_, _>>()?
     };
     Ok(rows
         .into_iter()
-        .map(|r| {
+        .map(|row| {
             (
-                r.service,
+                row.service,
                 ServiceState {
-                    state: r.state,
-                    health: r.health,
-                    exit_code: r.exit_code,
+                    state: row.state,
+                    health: row.health,
+                    exit_code: row.exit_code,
                 },
             )
         })
