@@ -146,12 +146,12 @@ impl Nudger {
         let midnight = local
             .with_time(NaiveTime::MIN)
             .single()
-            .map_or(now, |m| m.with_timezone(&Utc));
+            .map_or(now, |moment| moment.with_timezone(&Utc));
         let today = self
             .store
             .count_since(who, midnight)
             .await
-            .map_err(|e| format!("counting nudges sent today: {e}"))?;
+            .map_err(|error| format!("counting nudges sent today: {error}"))?;
         Ok(s.daily_cap.saturating_sub(today))
     }
 
@@ -165,7 +165,7 @@ impl Nudger {
             .store
             .prefs(who)
             .await
-            .map_err(|e| format!("reading nudge settings: {e}"))?
+            .map_err(|error| format!("reading nudge settings: {error}"))?
             .unwrap_or_else(|| s.defaults.clone());
         let mut room = self.room_today(who, &prefs, now).await?;
         if room == 0 {
@@ -192,12 +192,12 @@ impl Nudger {
         };
         let mut keys = rules::candidate_keys(&probe, &s.rules);
         let asks = self.asks(&probe);
-        keys.extend(asks.iter().map(|a| a.key.clone()));
+        keys.extend(asks.iter().map(|ask| ask.key.clone()));
         let sent: HashSet<String> = self
             .store
             .sent_keys(who, &keys)
             .await
-            .map_err(|e| format!("reading sent nudge keys: {e}"))?
+            .map_err(|error| format!("reading sent nudge keys: {error}"))?
             .into_iter()
             .collect();
         let facts = Facts {
@@ -212,13 +212,13 @@ impl Nudger {
                     self.store
                         .mark(who, kind, &keys)
                         .await
-                        .map_err(|e| format!("marking nudges seen: {e}"))?;
+                        .map_err(|error| format!("marking nudges seen: {error}"))?;
                 }
                 Action::Send(nudge) if room > 0 && prefs.allows(nudge.kind) => {
                     self.store
                         .send(who, &nudge)
                         .await
-                        .map_err(|e| format!("sending a nudge: {e}"))?;
+                        .map_err(|error| format!("sending a nudge: {error}"))?;
                     room -= 1;
                     out += 1;
                 }
@@ -262,11 +262,13 @@ impl Nudger {
         let mut out = Vec::new();
         for source in &self.sources {
             match source.upcoming(ctx, from, until).await {
-                Ok(items) => out.extend(items.into_iter().map(|i| (source.tool(), i))),
-                Err(why) => tracing::debug!(source = source.label(), %why, "no items for nudges"),
+                Ok(items) => out.extend(items.into_iter().map(|item| (source.tool(), item))),
+                Err(reason) => {
+                    tracing::debug!(source = source.label(), %reason, "no items for nudges");
+                }
             }
         }
-        out.sort_by_key(|(_, i)| i.at);
+        out.sort_by_key(|(_, item)| item.at);
         out
     }
 
@@ -292,8 +294,8 @@ impl Nudger {
         let mut out = Vec::new();
         if (s.study_hour..21).contains(&hour) {
             let tomorrow_end = f.now + Duration::hours(30);
-            if let Some((_, item)) = f.items.iter().find(|(tool, i)| {
-                *tool != REMIND && *tool != REMEMBER && i.at > f.now && i.at <= tomorrow_end
+            if let Some((_, item)) = f.items.iter().find(|(tool, item)| {
+                *tool != REMIND && *tool != REMEMBER && item.at > f.now && item.at <= tomorrow_end
             }) {
                 out.push(Ask {
                     kind: NudgeKind::Study,
@@ -309,7 +311,7 @@ impl Nudger {
         let knows_them = f
             .memories
             .iter()
-            .any(|m| matches!(m.kind, MemoryKind::Fact | MemoryKind::Preference));
+            .any(|memory| matches!(memory.kind, MemoryKind::Fact | MemoryKind::Preference));
         let busy = rules::exam_week_on(f, &s.rules);
         if knows_them
             && !busy
@@ -354,7 +356,7 @@ impl Nudger {
                 .store
                 .recent(who, ask.kind, 4)
                 .await
-                .map_err(|e| format!("reading recent nudges: {e}"))?;
+                .map_err(|error| format!("reading recent nudges: {error}"))?;
             let already = if told.is_empty() {
                 "nothing yet".to_owned()
             } else {
@@ -376,24 +378,24 @@ impl Nudger {
                 self.store
                     .send(who, &nudge)
                     .await
-                    .map_err(|e| format!("sending a nudge: {e}"))?;
+                    .map_err(|error| format!("sending a nudge: {error}"))?;
                 Ok(true)
             }
             Ok(_) => {
                 self.store
                     .mark(who, ask.kind, &keys)
                     .await
-                    .map_err(|e| format!("marking a background nudge done: {e}"))?;
+                    .map_err(|error| format!("marking a background nudge done: {error}"))?;
                 Ok(false)
             }
             // failed asks get marked as done too. sounds wrong, but otherwise a broken tool would
             // be retried on every tick, all day, one model call each.
-            Err(why) => {
-                tracing::warn!(kind = ask.kind.as_str(), %why, "a background nudge failed");
+            Err(reason) => {
+                tracing::warn!(kind = ask.kind.as_str(), %reason, "a background nudge failed");
                 self.store
                     .mark(who, ask.kind, &keys)
                     .await
-                    .map_err(|e| format!("marking a background nudge done: {e}"))?;
+                    .map_err(|error| format!("marking a background nudge done: {error}"))?;
                 Ok(false)
             }
         }
@@ -403,7 +405,7 @@ impl Nudger {
     fn is_nothing(&self, text: &str) -> bool {
         let bare = text
             .trim()
-            .trim_matches(|c: char| !c.is_alphanumeric())
+            .trim_matches(|character: char| !character.is_alphanumeric())
             .to_ascii_uppercase();
         let nothing = self.settings.nothing.to_ascii_uppercase();
         bare.is_empty()

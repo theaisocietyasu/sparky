@@ -34,7 +34,7 @@ fn is_text(file: &FileAttachment) -> bool {
     kind.starts_with("text/")
         || ["json", "xml", "yaml", "csv", "javascript"]
             .iter()
-            .any(|k| kind.contains(k))
+            .any(|known| kind.contains(known))
         || TEXT.contains(&extension(file).as_str())
 }
 
@@ -69,7 +69,10 @@ pub fn passages(text: &str, terms: &[String], limit: usize) -> String {
         let window = lines[i.saturating_sub(1)..(i + 3).min(lines.len())]
             .join(" ")
             .to_lowercase();
-        let score = terms.iter().filter(|t| window.contains(t.as_str())).count();
+        let score = terms
+            .iter()
+            .filter(|term| window.contains(term.as_str()))
+            .count();
         if score > 0 {
             ranked.push((score, i));
         }
@@ -81,12 +84,12 @@ pub fn passages(text: &str, terms: &[String], limit: usize) -> String {
     for (_, i) in ranked {
         // neighbours of a good line also score well, so without this we'd show the same paragraph
         // five times.
-        if kept.iter().any(|&j| i.abs_diff(j) < 5) {
+        if kept.iter().any(|&picked| i.abs_diff(picked) < 5) {
             continue;
         }
         let block = lines[i.saturating_sub(1)..(i + 5).min(lines.len())]
             .iter()
-            .map(|l| l.trim_end())
+            .map(|line| line.trim_end())
             .collect::<Vec<_>>()
             .join("\n");
         let block = block.trim();

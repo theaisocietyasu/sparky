@@ -28,12 +28,12 @@ fn row_role(message: &Message) -> &'static str {
 
 /// One message as the content column.
 fn content(message: &Message) -> Result<String, StoreError> {
-    serde_json::to_string(message).map_err(|e| StoreError::Database(e.to_string()))
+    serde_json::to_string(message).map_err(|error| StoreError::Database(error.to_string()))
 }
 
 /// One message from the content column.
 fn message(text: &str) -> Result<Message, StoreError> {
-    serde_json::from_str(text).map_err(|e| StoreError::Database(format!("message: {e}")))
+    serde_json::from_str(text).map_err(|error| StoreError::Database(format!("message: {error}")))
 }
 
 // the search syntax has its own operators, so a normal "-" or a quote from a student is a syntax
@@ -41,10 +41,10 @@ fn message(text: &str) -> Result<Message, StoreError> {
 /// An FTS5 match over the words of query, each quoted and prefix matched, any of them.
 fn fts_query(query: &str) -> Option<String> {
     let words: Vec<String> = query
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.chars().count() > 1)
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| word.chars().count() > 1)
         .take(12)
-        .map(|w| format!("\"{}\"*", w.to_lowercase()))
+        .map(|word| format!("\"{}\"*", word.to_lowercase()))
         .collect();
     (!words.is_empty()).then(|| words.join(" OR "))
 }
@@ -67,7 +67,7 @@ impl SqliteConversations {
         rows: &[(&str, String, Option<i64>)],
     ) -> Result<(), StoreError> {
         let now = stamp(Utc::now());
-        let mut tx = self.pool.begin().await.map_err(database)?;
+        let mut transaction = self.pool.begin().await.map_err(database)?;
         // the ownership check is inside the update itself. zero rows touched means its not your
         // conversation, and nothing gets written.
         let touched = sqlx::query(
@@ -77,7 +77,7 @@ impl SqliteConversations {
         .bind(ctx.conversation_id.to_string())
         .bind(&ctx.tenant_id)
         .bind(&ctx.user_id)
-        .execute(&mut *tx)
+        .execute(&mut *transaction)
         .await
         .map_err(database)?;
         if touched.rows_affected() == 0 {
@@ -93,11 +93,11 @@ impl SqliteConversations {
             .bind(body)
             .bind(covers)
             .bind(&now)
-            .execute(&mut *tx)
+            .execute(&mut *transaction)
             .await
             .map_err(database)?;
         }
-        tx.commit().await.map_err(database)
+        transaction.commit().await.map_err(database)
     }
 
     /// Whether the request conversation belongs to the caller, at any visibility.
@@ -224,7 +224,7 @@ impl ConversationStore for SqliteConversations {
         }
         let rows = turns
             .iter()
-            .map(|m| Ok((row_role(m), content(m)?, None)))
+            .map(|message| Ok((row_role(message), content(message)?, None)))
             .collect::<Result<Vec<_>, StoreError>>()?;
         self.write(ctx, &rows).await
     }
@@ -266,7 +266,7 @@ impl ConversationStore for SqliteConversations {
         let id: String = row.try_get("id").map_err(database)?;
         Uuid::parse_str(&id)
             .map(Some)
-            .map_err(|e| StoreError::Database(format!("conversation id {id}: {e}")))
+            .map_err(|error| StoreError::Database(format!("conversation id {id}: {error}")))
     }
 
     async fn end(&self, ctx: &RequestContext, channel_id: &str) -> Result<u64, StoreError> {
@@ -397,10 +397,10 @@ impl ConversationStore for SqliteConversations {
             return Ok(false);
         }
         let id = ctx.conversation_id.to_string();
-        let mut tx = self.pool.begin().await.map_err(database)?;
+        let mut transaction = self.pool.begin().await.map_err(database)?;
         sqlx::query("DELETE FROM messages WHERE conversation_id = ?")
             .bind(&id)
-            .execute(&mut *tx)
+            .execute(&mut *transaction)
             .await
             .map_err(database)?;
         let gone =
@@ -408,10 +408,10 @@ impl ConversationStore for SqliteConversations {
                 .bind(&id)
                 .bind(&ctx.tenant_id)
                 .bind(&ctx.user_id)
-                .execute(&mut *tx)
+                .execute(&mut *transaction)
                 .await
                 .map_err(database)?;
-        tx.commit().await.map_err(database)?;
+        transaction.commit().await.map_err(database)?;
         Ok(gone.rows_affected() > 0)
     }
 }

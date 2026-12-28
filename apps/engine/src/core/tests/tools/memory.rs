@@ -36,7 +36,7 @@ fn tools() -> (
 async fn said(tool: &dyn Tool, args: serde_json::Value) -> String {
     match tool.call(&ctx(), args).await {
         Ok(out) => out.content,
-        Err(e) => format!("error: {e}"),
+        Err(error) => format!("error: {error}"),
     }
 }
 

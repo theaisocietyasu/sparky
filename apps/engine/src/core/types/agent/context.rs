@@ -66,9 +66,9 @@ impl RequestContext {
         }
     }
 
-    /// Sends live progress to tx for the length of this request.
-    pub fn listening_to(mut self, tx: UnboundedSender<Progress>) -> Self {
-        self.progress = Some(tx);
+    /// Sends live progress to progress_sender for the length of this request.
+    pub fn listening_to(mut self, progress_sender: UnboundedSender<Progress>) -> Self {
+        self.progress = Some(progress_sender);
         self
     }
 
@@ -116,7 +116,7 @@ impl RequestContext {
 
     /// Whether the caller holds role.
     pub fn has_role(&self, role: &str) -> bool {
-        self.roles.iter().any(|r| r == role)
+        self.roles.iter().any(|held| held == role)
     }
 
     /// Time left before the deadline; zero once passed.

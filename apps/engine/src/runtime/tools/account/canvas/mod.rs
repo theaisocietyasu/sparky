@@ -66,12 +66,12 @@ impl CanvasTool {
 
     /// The days argument, or the default.
     fn days(&self, args: &Value) -> Result<u32, ToolError> {
-        let Some(raw) = args.get("days").filter(|v| !v.is_null()) else {
+        let Some(raw) = args.get("days").filter(|value| !value.is_null()) else {
             return Ok(self.window.default_days);
         };
         raw.as_u64()
-            .and_then(|d| u32::try_from(d).ok())
-            .filter(|d| (1..=self.window.max_days).contains(d))
+            .and_then(|days| u32::try_from(days).ok())
+            .filter(|days| (1..=self.window.max_days).contains(days))
             .ok_or_else(|| {
                 ToolError::InvalidArguments(format!(
                     "days must be a whole number from 1 to {}",
@@ -158,15 +158,15 @@ impl UpcomingSource for CanvasTool {
         let items = self
             .items(ctx, from, until)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|error| error.to_string())?;
         Ok(items
             .into_iter()
-            .map(|i| UpcomingItem {
-                at: i.at,
-                all_day: i.all_day,
-                title: i.title,
-                detail: i.course,
-                url: i.url,
+            .map(|item| UpcomingItem {
+                at: item.at,
+                all_day: item.all_day,
+                title: item.title,
+                detail: item.course,
+                url: item.url,
             })
             .collect())
     }
@@ -197,12 +197,13 @@ impl CanvasTool {
         let text = self.calendar.fetch(&link).await.map_err(failed)?;
         let mut items: Vec<CanvasItem> = parse_ics(&text, self.offset)
             .into_iter()
-            .filter(|i| {
-                i.at <= until
-                    && (i.at >= from || i.all_day && i.at + chrono::Duration::days(1) > from)
+            .filter(|item| {
+                item.at <= until
+                    && (item.at >= from
+                        || item.all_day && item.at + chrono::Duration::days(1) > from)
             })
             .collect();
-        items.sort_by_key(|i| i.at);
+        items.sort_by_key(|item| item.at);
         Ok(items)
     }
 }
@@ -221,8 +222,11 @@ fn render(items: &[CanvasItem], days: u32, max: usize, offset: FixedOffset) -> T
             } else {
                 local.format("%a %Y-%m-%d %H:%M").to_string()
             };
-            let course = item.course.as_deref().map_or_default(|c| format!(" ({c})"));
-            let link = item.url.as_deref().map_or_default(|u| format!(" {u}"));
+            let course = item
+                .course
+                .as_deref()
+                .map_or_default(|course| format!(" ({course})"));
+            let link = item.url.as_deref().map_or_default(|url| format!(" {url}"));
             let _ = write!(text, "\n- {when} {}{course}{link}", item.title);
         }
         if items.len() > max {
@@ -239,24 +243,24 @@ fn render(items: &[CanvasItem], days: u32, max: usize, offset: FixedOffset) -> T
 
 /// The Canvas tool over the feed link store, with a feed client built from the settings.
 pub fn tools(
-    cfg: &CanvasConfig,
+    config: &CanvasConfig,
     feeds: Arc<dyn CanvasFeeds>,
     utc_offset_hours: i32,
 ) -> Result<Built, String> {
     let calendar: Arc<dyn CanvasCalendar> = Arc::new(
         FeedClient::new(
-            Duration::from_secs(cfg.timeout_secs),
-            cfg.max_bytes,
-            &cfg.user_agent,
+            Duration::from_secs(config.timeout_secs),
+            config.max_bytes,
+            &config.user_agent,
         )
-        .map_err(|e| e.to_string())?,
+        .map_err(|error| error.to_string())?,
     );
     let offset = FixedOffset::east_opt(utc_offset_hours * 3600)
         .ok_or_else(|| format!("utc offset {utc_offset_hours} is out of range"))?;
     let window = Window {
-        default_days: cfg.default_days,
-        max_days: cfg.max_days,
-        max_items: cfg.max_items,
+        default_days: config.default_days,
+        max_days: config.max_days,
+        max_items: config.max_items,
     };
     let tool = Arc::new(CanvasTool::new(feeds, calendar, window, offset));
     Ok(Built {

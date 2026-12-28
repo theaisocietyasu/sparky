@@ -59,12 +59,12 @@ pub struct StoredPage {
 /// An ISO 8601 time, read as UTC when it carries no offset. Text that is not a time reads as none.
 fn utc_or_naive<'de, D: Deserializer<'de>>(d: D) -> Result<Option<DateTime<Utc>>, D::Error> {
     let text: Option<String> = Option::deserialize(d)?;
-    Ok(text.as_deref().and_then(|t| {
-        DateTime::parse_from_rfc3339(t)
+    Ok(text.as_deref().and_then(|text| {
+        DateTime::parse_from_rfc3339(text)
             .map(|at| at.with_timezone(&Utc))
             .ok()
             .or_else(|| {
-                NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S%.f")
+                NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S%.f")
                     .ok()
                     .map(|at| at.and_utc())
             })

@@ -23,7 +23,7 @@ async fn feeds() -> Arc<dyn CanvasFeeds> {
     };
     match SqliteStore::open(&options).await {
         Ok(store) => Arc::new(store.canvas_feeds(Seal::new(&[7; 32]))),
-        Err(e) => unreachable!("an in-memory store opens: {e}"),
+        Err(error) => unreachable!("an in-memory store opens: {error}"),
     }
 }
 
@@ -57,7 +57,7 @@ async fn post(router: axum::Router, path: &str, token: &str, body: &str) -> (Sta
     };
     let response = match router.oneshot(request).await {
         Ok(response) => response,
-        Err(e) => match e {},
+        Err(error) => match error {},
     };
     let status = response.status();
     let Ok(bytes) = axum::body::to_bytes(response.into_body(), 1 << 16).await else {
@@ -154,7 +154,7 @@ async fn a_web_session_saves_and_reads_only_its_own_link() {
         async move {
             let response = match app.oneshot(request).await {
                 Ok(response) => response,
-                Err(e) => match e {},
+                Err(error) => match error {},
             };
             let status = response.status();
             let Ok(bytes) = axum::body::to_bytes(response.into_body(), 1 << 16).await else {

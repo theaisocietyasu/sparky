@@ -28,29 +28,29 @@ async fn record(State(seen): State<Seen>, uri: Uri, headers: HeaderMap) -> Statu
 
 /// Serves on a thread of its own and returns the bound address.
 fn serve(seen: Seen) -> Option<std::net::SocketAddr> {
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (address_sender, address) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
         else {
             return;
         };
-        rt.block_on(async move {
+        runtime.block_on(async move {
             let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:0").await else {
                 return;
             };
-            let _ = tx.send(listener.local_addr().ok());
+            let _ = address_sender.send(listener.local_addr().ok());
             let app = Router::new().fallback(record).with_state(seen);
             let _ = axum::serve(listener, app).await;
         });
     });
-    rx.recv_timeout(Duration::from_secs(5)).ok().flatten()
+    address.recv_timeout(Duration::from_secs(5)).ok().flatten()
 }
 
-/// Exports one span through cfg and returns the paths and authorization headers it reached.
-fn exported(cfg: &Telemetry, seen: &Seen) -> Vec<(String, String)> {
-    let built = provider(cfg, "engine-test", "test");
+/// Exports one span through config and returns the paths and authorization headers it reached.
+fn exported(config: &Telemetry, seen: &Seen) -> Vec<(String, String)> {
+    let built = provider(config, "engine-test", "test");
     assert!(built.as_ref().is_ok_and(Option::is_some), "{built:?}");
     let Ok(Some(provider)) = built else {
         return Vec::new();
@@ -80,11 +80,11 @@ fn a_span_reaches_phoenix_without_a_bearer_token() {
     let Some(addr) = addr else {
         return;
     };
-    let cfg = Telemetry {
+    let config = Telemetry {
         phoenix_url: Some(format!("http://{addr}/")),
         ..Telemetry::default()
     };
-    let got = exported(&cfg, &seen);
+    let got = exported(&config, &seen);
     assert_eq!(
         got.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
         ["/v1/traces"]
@@ -100,12 +100,12 @@ fn an_api_key_is_sent_as_a_bearer_token() {
     let Some(addr) = addr else {
         return;
     };
-    let cfg = Telemetry {
+    let config = Telemetry {
         phoenix_url: Some(format!("http://{addr}/")),
         phoenix_api_key: SecretString::from("px_test"),
         ..Telemetry::default()
     };
-    let got = exported(&cfg, &seen);
+    let got = exported(&config, &seen);
     assert!(
         got.iter().all(|(_, auth)| auth == "Bearer px_test"),
         "{got:?}"
@@ -129,11 +129,11 @@ fn the_resource_names_the_service_environment_and_phoenix_project() {
 
     use crate::core::telemetry::resource;
 
-    let cfg = Telemetry {
+    let config = Telemetry {
         project_name: "sparky-test".into(),
         ..Telemetry::default()
     };
-    let resource = resource(&cfg, "engine-test", "test");
+    let resource = resource(&config, "engine-test", "test");
     for (key, want) in [
         ("service.name", "engine-test"),
         ("deployment.environment", "test"),

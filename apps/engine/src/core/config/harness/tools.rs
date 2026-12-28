@@ -67,7 +67,7 @@ impl Mcp {
     pub fn resolved_servers(&self) -> Vec<McpServer> {
         self.servers
             .iter()
-            .filter(|s| !s.url.trim().is_empty())
+            .filter(|server| !server.url.trim().is_empty())
             .cloned()
             .collect()
     }

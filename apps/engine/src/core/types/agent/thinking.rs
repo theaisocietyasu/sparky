@@ -87,7 +87,7 @@ pub struct ThinkingChoice {
 
 /// The lowercase words of text, split on anything that is not a letter or a digit.
 pub fn words(text: &str) -> Vec<String> {
-    text.split(|c: char| !c.is_alphanumeric())
+    text.split(|character: char| !character.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .map(str::to_lowercase)
         .collect()

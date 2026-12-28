@@ -31,7 +31,7 @@ async fn reminders() -> Arc<dyn ReminderStore> {
     };
     match SqliteStore::open(&options).await {
         Ok(store) => Arc::new(store.reminders(Seal::new(&[7; 32]), limits)),
-        Err(e) => unreachable!("an in-memory store opens: {e}"),
+        Err(error) => unreachable!("an in-memory store opens: {error}"),
     }
 }
 
@@ -67,7 +67,7 @@ fn bot() -> HeaderMap {
     headers
 }
 
-async fn body(response: Response) -> (StatusCode, Value) {
+async fn read_body(response: Response) -> (StatusCode, Value) {
     let status = response.status();
     let Ok(bytes) = axum::body::to_bytes(response.into_body(), usize::MAX).await else {
         unreachable!("a readable body")
@@ -94,13 +94,14 @@ async fn a_student_sees_and_reads_only_their_own_notifications() {
     fired(&store, "111", "Essay due").await;
     fired(&store, "222", "Not yours").await;
     let s = state(Some(Arc::clone(&store)));
-    let (status, list) = body(notifications::list(State(s.clone()), student("111")).await).await;
+    let (status, list) =
+        read_body(notifications::list(State(s.clone()), student("111")).await).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(list["unread"], 1);
     assert_eq!(list["notifications"][0]["text"], "Essay due");
     let read = notifications::read(State(s.clone()), student("111")).await;
     assert_eq!(read.status(), StatusCode::NO_CONTENT);
-    let (_, list) = body(notifications::list(State(s), student("111")).await).await;
+    let (_, list) = read_body(notifications::list(State(s), student("111")).await).await;
     assert_eq!(list["unread"], 0);
 }
 
@@ -116,7 +117,8 @@ async fn a_student_lists_and_cancels_a_reminder() {
         unreachable!("kept")
     };
     let s = state(Some(Arc::clone(&store)));
-    let (_, list) = body(notifications::reminders(State(s.clone()), student("111")).await).await;
+    let (_, list) =
+        read_body(notifications::reminders(State(s.clone()), student("111")).await).await;
     assert_eq!(list["reminders"][0]["repeat"], "weekly");
     let other =
         notifications::cancel(State(s.clone()), student("222"), Path(kept.id.clone())).await;
@@ -132,7 +134,7 @@ async fn the_bot_polls_with_the_token_and_marks_what_it_sent() {
     let s = state(Some(Arc::clone(&store)));
     let refused = notifications::outgoing(State(s.clone()), student("111")).await;
     assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
-    let (status, out) = body(notifications::outgoing(State(s.clone()), bot()).await).await;
+    let (status, out) = read_body(notifications::outgoing(State(s.clone()), bot()).await).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(out["notifications"][0]["user_id"], "111");
     let id = out["notifications"][0]["id"]
@@ -142,7 +144,7 @@ async fn the_bot_polls_with_the_token_and_marks_what_it_sent() {
     let done =
         notifications::sent(State(s.clone()), bot(), Json(SentRequest { ids: vec![id] })).await;
     assert_eq!(done.status(), StatusCode::NO_CONTENT);
-    let (_, out) = body(notifications::outgoing(State(s), bot()).await).await;
+    let (_, out) = read_body(notifications::outgoing(State(s), bot()).await).await;
     assert_eq!(out["notifications"].as_array().map(Vec::len), Some(0));
 }
 
@@ -187,7 +189,7 @@ async fn not_useful_on_a_nudge_switches_its_kind_off() {
     let _ = nudges.send(&who, &event).await;
     let mut s = state(Some(reminders));
     s.nudges = Some(Arc::clone(&nudges));
-    let (_, list) = body(notifications::list(State(s.clone()), student("111")).await).await;
+    let (_, list) = read_body(notifications::list(State(s.clone()), student("111")).await).await;
     assert_eq!(list["notifications"][0]["kind"], "event");
     let Some(id) = list["notifications"][0]["id"].as_str().map(str::to_owned) else {
         unreachable!("an id")
@@ -199,10 +201,11 @@ async fn not_useful_on_a_nudge_switches_its_kind_off() {
         Json(NudgeFeedback { helpful: false }),
     )
     .await;
-    let (status, turned) = body(answer).await;
+    let (status, turned) = read_body(answer).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(turned["turned_off"], "event");
-    let (_, prefs) = body(notifications::nudge_prefs(State(s.clone()), student("111")).await).await;
+    let (_, prefs) =
+        read_body(notifications::nudge_prefs(State(s.clone()), student("111")).await).await;
     assert_eq!(prefs["off"][0], "event");
     let bad = NudgePrefs {
         quiet_start: 30,

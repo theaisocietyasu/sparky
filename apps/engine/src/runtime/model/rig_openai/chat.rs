@@ -44,10 +44,10 @@ impl RigChat {
 }
 
 impl RigChat {
-    /// The Rig request for req.
-    fn request(&self, req: &ModelRequest) -> Result<CompletionRequest, ModelError> {
-        let (preamble, chat_history) = to_rig(&req.messages)?;
-        let tools: Vec<RigTool> = req.tools.iter().map(tool_to_rig).collect();
+    /// A model request in the shape Rig sends.
+    fn to_rig_request(&self, request: &ModelRequest) -> Result<CompletionRequest, ModelError> {
+        let (preamble, chat_history) = to_rig(&request.messages)?;
+        let tools: Vec<RigTool> = request.tools.iter().map(tool_to_rig).collect();
         Ok(CompletionRequest {
             model: None,
             preamble,
@@ -55,17 +55,17 @@ impl RigChat {
             documents: Vec::new(),
             tool_choice: (!tools.is_empty()).then_some(ToolChoice::Auto),
             tools,
-            temperature: Some(f64::from(req.temperature)),
-            max_tokens: Some(u64::from(req.max_tokens)),
+            temperature: Some(f64::from(request.temperature)),
+            max_tokens: Some(u64::from(request.max_tokens)),
             // llama-server honours chat_template_kwargs and the llama.cpp sampling fields.
-            additional_params: Some(with_thinking(&self.additional_params, req.thinking)),
+            additional_params: Some(with_thinking(&self.additional_params, request.thinking)),
             output_schema: None,
             record_telemetry_content: false,
         })
     }
 
     /// The core response for a Rig choice, its usage, and the finish reason the provider gave.
-    fn response(
+    fn to_model_response(
         &self,
         choice: Vec<AssistantContent>,
         usage: ::rig_core::completion::Usage,
@@ -92,20 +92,20 @@ impl ModelProvider for RigChat {
     async fn generate(
         &self,
         _ctx: &RequestContext,
-        req: ModelRequest,
+        request: ModelRequest,
     ) -> Result<ModelResponse, ModelError> {
-        let request = self.request(&req)?;
+        let request = self.to_rig_request(&request)?;
         let response = self.model.completion(request).await.map_err(map_error)?;
-        Ok(self.response(response.choice, response.usage, None))
+        Ok(self.to_model_response(response.choice, response.usage, None))
     }
 
     async fn stream(
         &self,
         _ctx: &RequestContext,
-        req: ModelRequest,
+        request: ModelRequest,
         deltas: UnboundedSender<ModelDelta>,
     ) -> Result<ModelResponse, ModelError> {
-        let request = self.request(&req)?;
+        let request = self.to_rig_request(&request)?;
         let mut stream = self.model.stream(request).await.map_err(map_error)?;
         let mut usage = ::rig_core::completion::Usage::new();
         let mut reported = None;
@@ -135,6 +135,6 @@ impl ModelProvider for RigChat {
             ));
         }
         let choice = std::mem::take(&mut stream.choice);
-        Ok(self.response(choice, usage, reported.as_ref()))
+        Ok(self.to_model_response(choice, usage, reported.as_ref()))
     }
 }

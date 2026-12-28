@@ -49,16 +49,16 @@ impl CanvasState {
 pub async fn save(
     State(state): State<CanvasState>,
     headers: HeaderMap,
-    Json(req): Json<SaveFeedRequest>,
+    Json(request): Json<SaveFeedRequest>,
 ) -> Response {
-    let user = match state.user(&headers, req.user) {
+    let user = match state.user(&headers, request.user) {
         Ok(user) => user,
         Err(refused) => return refused,
     };
     let Some(feeds) = state.feeds else {
         return not_enabled();
     };
-    let link = match feed_link(&req.link, &state.hosts) {
+    let link = match feed_link(&request.link, &state.hosts) {
         Ok(link) => link,
         Err(reason) => return (StatusCode::UNPROCESSABLE_ENTITY, reason).into_response(),
     };
@@ -75,9 +75,9 @@ pub async fn save(
 pub async fn remove(
     State(state): State<CanvasState>,
     headers: HeaderMap,
-    Json(req): Json<RemoveFeedRequest>,
+    Json(request): Json<RemoveFeedRequest>,
 ) -> Response {
-    let user = match state.user(&headers, req.user) {
+    let user = match state.user(&headers, request.user) {
         Ok(user) => user,
         Err(refused) => return refused,
     };
@@ -99,7 +99,7 @@ pub async fn remove(
 
 /// GET /canvas/feed: whether the signed-in student has a link. Web sessions only.
 pub async fn status(State(state): State<CanvasState>, headers: HeaderMap) -> Response {
-    let Some(session) = state.web.as_ref().and_then(|w| w.session(&headers)) else {
+    let Some(session) = state.web.as_ref().and_then(|web| web.session(&headers)) else {
         return (StatusCode::UNAUTHORIZED, "sign in first").into_response();
     };
     let Some(feeds) = state.feeds else {

@@ -196,7 +196,7 @@ async fn the_loop_sends_the_decision_with_each_call() {
         Ok(text("done")),
     ]);
     let sent = model.sent();
-    let cfg = AgentConfig {
+    let config = AgentConfig {
         thinking: ThinkingRules {
             after_tools: false,
             plan_searches: true,
@@ -206,7 +206,7 @@ async fn the_loop_sends_the_decision_with_each_call() {
         max_tokens_without_thinking: 512,
         ..AgentConfig::default()
     };
-    let (agent, _) = agent(model, tools, cfg);
+    let (agent, _) = agent(model, tools, config);
     assert!(agent.run(&ctx(), "when").await.is_ok());
     assert_eq!(
         thinking_sent(&sent),
@@ -230,14 +230,14 @@ async fn thinking_that_leaves_no_answer_is_asked_again_without_it() {
         Ok(text("Hayden closes at 2am.")),
     ]);
     let sent = model.sent();
-    let cfg = AgentConfig {
+    let config = AgentConfig {
         thinking: ThinkingRules {
             plan_searches: true,
             ..rules()
         },
         ..AgentConfig::default()
     };
-    let (agent, sink) = agent(model, ToolSet::new(), cfg);
+    let (agent, sink) = agent(model, ToolSet::new(), config);
     let out = agent.run(&ctx(), "when does hayden close").await.ok();
     assert_eq!(
         out.as_ref().map(|answer| answer.text.as_str()),
@@ -262,7 +262,7 @@ async fn thinking_that_leaves_no_answer_is_asked_again_without_it() {
 async fn with_the_retry_off_a_spent_step_says_it_ran_out_of_room() {
     let model = Scripted::new(vec![Ok(only_thought("still reasoning"))]);
     let sent = model.sent();
-    let cfg = AgentConfig {
+    let config = AgentConfig {
         thinking: ThinkingRules {
             retry_without: false,
             plan_searches: true,
@@ -270,7 +270,7 @@ async fn with_the_retry_off_a_spent_step_says_it_ran_out_of_room() {
         },
         ..AgentConfig::default()
     };
-    let (agent, _) = agent(model, ToolSet::new(), cfg);
+    let (agent, _) = agent(model, ToolSet::new(), config);
     let out = agent.run(&ctx(), "when does hayden close").await.ok();
     assert_eq!(thinking_sent(&sent), vec![true]);
     assert!(

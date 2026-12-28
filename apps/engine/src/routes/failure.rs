@@ -44,16 +44,16 @@ impl Failure {
                     "the model is at capacity",
                 )
             }
-            AgentError::Model(e) => {
-                tracing::error!(error = %e, request_id = %request_id, "model failed");
+            AgentError::Model(error) => {
+                tracing::error!(%error, request_id = %request_id, "model failed");
                 Self::new(
                     StatusCode::BAD_GATEWAY,
                     request_id,
                     "the model is unavailable",
                 )
             }
-            AgentError::Store(e) => {
-                tracing::error!(error = %e, request_id = %request_id, "store failed");
+            AgentError::Store(error) => {
+                tracing::error!(%error, request_id = %request_id, "store failed");
                 Self::new(
                     StatusCode::SERVICE_UNAVAILABLE,
                     request_id,

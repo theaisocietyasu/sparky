@@ -49,9 +49,9 @@ impl Search {
 fn site(url: &str) -> String {
     url::Url::parse(url)
         .ok()
-        .and_then(|u| {
-            u.host_str()
-                .map(|h| h.trim_start_matches("www.").to_owned())
+        .and_then(|url| {
+            url.host_str()
+                .map(|host| host.trim_start_matches("www.").to_owned())
         })
         .unwrap_or_else(|| url.to_owned())
 }
@@ -77,7 +77,7 @@ pub fn render_stored(pages: &[StoredPage], note: Option<&str>, now: DateTime<Utc
             page.content.trim()
         );
     }
-    if let Some(note) = note.map(str::trim).filter(|n| !n.is_empty()) {
+    if let Some(note) = note.map(str::trim).filter(|note| !note.is_empty()) {
         out.push_str(note);
     }
     out.trim_end().to_owned()
@@ -88,11 +88,11 @@ pub fn stored_citations(pages: &[StoredPage]) -> Vec<Citation> {
     let mut seen = HashSet::new();
     pages
         .iter()
-        .filter(|p| seen.insert(p.url.clone().unwrap_or_else(|| p.title.clone())))
-        .map(|p| Citation {
-            key: p.url.clone().unwrap_or_else(|| p.title.clone()),
-            title: p.title.clone(),
-            url: p.url.clone(),
+        .filter(|passage| seen.insert(passage.url.clone().unwrap_or_else(|| passage.title.clone())))
+        .map(|passage| Citation {
+            key: passage.url.clone().unwrap_or_else(|| passage.title.clone()),
+            title: passage.title.clone(),
+            url: passage.url.clone(),
         })
         .collect()
 }
@@ -134,7 +134,7 @@ impl Tool for Search {
                 "search takes an object with a query".into(),
             ));
         };
-        let answer = self.queries.search(ctx, &args).await.map_err(|e| match e {
+        let answer = self.queries.search(ctx, &args).await.map_err(|error| match error {
             QueryError::Rejected(reason) => ToolError::InvalidArguments(reason),
             // the error tells the model what to do next, not only what broke. otherwise it just
             // reports "the website is unreachable" to the student, while its only our copy that

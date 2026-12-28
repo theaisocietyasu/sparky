@@ -21,7 +21,7 @@ pub fn structured<T: serde::Serialize>(value: &T) -> Option<serde_json::Value> {
     match serde_json::to_value(value) {
         Ok(value) => Some(value),
         Err(error) => {
-            tracing::error!(error = %error, "tool payload would not serialize");
+            tracing::error!(%error, "tool payload would not serialize");
             None
         }
     }

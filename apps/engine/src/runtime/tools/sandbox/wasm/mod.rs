@@ -61,18 +61,18 @@ pub struct WasmLimits {
 }
 
 impl From<&SandboxSettings> for WasmLimits {
-    fn from(cfg: &SandboxSettings) -> Self {
+    fn from(config: &SandboxSettings) -> Self {
         Self {
             folders: Folders {
-                packages: PathBuf::from(&cfg.wasm_packages),
-                cache: PathBuf::from(&cfg.wasm_cache),
-                work: PathBuf::from(&cfg.wasm_work),
+                packages: PathBuf::from(&config.wasm_packages),
+                cache: PathBuf::from(&config.wasm_cache),
+                work: PathBuf::from(&config.wasm_work),
             },
-            timeout: Duration::from_secs(cfg.timeout_secs.max(1)),
-            max_output_chars: cfg.max_output_chars,
-            max_running: cfg.max_running,
-            workspace_mb: cfg.workspace_mb,
-            recent_commands: cfg.recent_commands,
+            timeout: Duration::from_secs(config.timeout_secs.max(1)),
+            max_output_chars: config.max_output_chars,
+            max_running: config.max_running,
+            workspace_mb: config.workspace_mb,
+            recent_commands: config.recent_commands,
         }
     }
 }
@@ -114,9 +114,9 @@ impl WasmSandbox {
     async fn folder(&self, ctx: &RequestContext) -> Result<(String, PathBuf), SandboxError> {
         let name = Self::folder_name(ctx);
         let path = self.limits.folders.work.join(&name);
-        tokio::fs::create_dir_all(&path)
-            .await
-            .map_err(|e| SandboxError::Runtime(format!("could not make the workspace: {e}")))?;
+        tokio::fs::create_dir_all(&path).await.map_err(|error| {
+            SandboxError::Runtime(format!("could not make the workspace: {error}"))
+        })?;
         Ok((name, path))
     }
 
@@ -144,7 +144,9 @@ impl WasmSandbox {
         let folders = &self.limits.folders;
         let mut entries = tokio::fs::read_dir(&folders.packages)
             .await
-            .map_err(|e| SandboxError::Runtime(format!("{}: {e}", folders.packages.display())))?;
+            .map_err(|error| {
+                SandboxError::Runtime(format!("{}: {error}", folders.packages.display()))
+            })?;
         let mut shell = false;
         while let Ok(Some(entry)) = entries.next_entry().await {
             shell |= runner::package_id(&entry.path()).is_some_and(|(n, _)| n == "wasmer/bash");
@@ -158,7 +160,7 @@ impl WasmSandbox {
         for dir in [&folders.cache, &folders.work] {
             tokio::fs::create_dir_all(dir)
                 .await
-                .map_err(|e| SandboxError::Runtime(format!("{}: {e}", dir.display())))?;
+                .map_err(|error| SandboxError::Runtime(format!("{}: {error}", dir.display())))?;
         }
         let warm = self.clone();
         tokio::spawn(async move { warm.warm().await });
@@ -214,7 +216,9 @@ impl WasmSandbox {
         let ran = tokio::time::timeout(budget, bounded_input(child, cap, input))
             .await
             .map_err(|_| SandboxError::Timeout)?
-            .map_err(|e| SandboxError::Runtime(format!("the sandbox did not start: {e}")))?;
+            .map_err(|error| {
+                SandboxError::Runtime(format!("the sandbox did not start: {error}"))
+            })?;
         if ran.status.code() == Some(SETUP_FAILED) {
             return Err(SandboxError::Runtime(clip(
                 String::from_utf8_lossy(&ran.stderr).trim(),
@@ -234,7 +238,7 @@ fn size_of(path: &Path) -> u64 {
         .flatten()
         .map(|entry| match entry.file_type() {
             Ok(kind) if kind.is_dir() => size_of(&entry.path()),
-            Ok(kind) if kind.is_file() => entry.metadata().map_or(0, |m| m.len()),
+            Ok(kind) if kind.is_file() => entry.metadata().map_or(0, |metadata| metadata.len()),
             _ => 0,
         })
         .sum()
@@ -319,7 +323,7 @@ impl Sandbox for WasmSandbox {
                 runs: live.runs,
             })
             .collect();
-        out.sort_by_key(|s| s.idle_secs);
+        out.sort_by_key(|session| session.idle_secs);
         out
     }
 
@@ -334,10 +338,10 @@ impl Sandbox for WasmSandbox {
         let path = self.limits.folders.work.join(name);
         tokio::fs::remove_dir_all(&path)
             .await
-            .or_else(|e| match e.kind() {
+            .or_else(|error| match error.kind() {
                 std::io::ErrorKind::NotFound => Ok(()),
                 _ => Err(SandboxError::Runtime(format!(
-                    "could not delete the workspace: {e}"
+                    "could not delete the workspace: {error}"
                 ))),
             })
     }
@@ -355,7 +359,7 @@ impl Sandbox for WasmSandbox {
         self.within_cap(&folder).await?;
         tokio::fs::write(folder.join(&file), content)
             .await
-            .map_err(|e| SandboxError::Runtime(format!("could not write {file}: {e}")))?;
+            .map_err(|error| SandboxError::Runtime(format!("could not write {file}: {error}")))?;
         Ok(format!("{GUEST_WORK}/{file}"))
     }
 }

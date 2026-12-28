@@ -135,7 +135,7 @@ impl AdminState {
                 tracing::info!(id = change.id, kind = kind.as_str(), key, actor = %change.actor, "admin change");
                 Json(change).into_response()
             }
-            Err(e) => unavailable(&e),
+            Err(error) => unavailable(&error),
         }
     }
 
@@ -152,8 +152,8 @@ impl AdminState {
     }
 }
 
-fn unavailable(e: &StoreError) -> Response {
-    tracing::error!(error = %e, "admin store failed");
+fn unavailable(error: &StoreError) -> Response {
+    tracing::error!(%error, "admin store failed");
     (
         StatusCode::SERVICE_UNAVAILABLE,
         "the admin store is unavailable",
@@ -169,8 +169,8 @@ pub async fn tools(State(state): State<AdminState>, headers: HeaderMap) -> Respo
     let set = state.agent.tools();
     let listed: Vec<ToolState> = set
         .all()
-        .map(|t| {
-            let d = t.definition();
+        .map(|tool| {
+            let d = tool.definition();
             ToolState {
                 on: set.is_on(&d.name),
                 name: d.name,
@@ -187,7 +187,7 @@ pub async fn switch_tool(
     State(state): State<AdminState>,
     headers: HeaderMap,
     Path(name): Path<String>,
-    Json(req): Json<ToolSwitch>,
+    Json(request): Json<ToolSwitch>,
 ) -> Response {
     let actor = match state.actor(&headers) {
         Ok(actor) => actor,
@@ -197,12 +197,12 @@ pub async fn switch_tool(
         .agent
         .tools()
         .all()
-        .all(|t| t.definition().name != name)
+        .all(|tool| tool.definition().name != name)
     {
         return (StatusCode::NOT_FOUND, "no tool by that name").into_response();
     }
     state
-        .commit(ChangeKind::Tool, &name, Value::Bool(req.on), actor)
+        .commit(ChangeKind::Tool, &name, Value::Bool(request.on), actor)
         .await
 }
 
@@ -218,13 +218,13 @@ pub async fn instructions(State(state): State<AdminState>, headers: HeaderMap) -
 pub async fn set_instructions(
     State(state): State<AdminState>,
     headers: HeaderMap,
-    Json(req): Json<InstructionsUpdate>,
+    Json(request): Json<InstructionsUpdate>,
 ) -> Response {
     let actor = match state.actor(&headers) {
         Ok(actor) => actor,
         Err(refused) => return refused,
     };
-    let value = match req.text {
+    let value = match request.text {
         None => Value::Null,
         Some(text) if text.trim().is_empty() => {
             return (StatusCode::BAD_REQUEST, "the instructions are empty").into_response();
@@ -257,7 +257,7 @@ pub async fn history(State(state): State<AdminState>, headers: HeaderMap) -> Res
     };
     match store.history(&state.tenant, state.history_limit).await {
         Ok(changes) => Json(changes).into_response(),
-        Err(e) => unavailable(&e),
+        Err(error) => unavailable(&error),
     }
 }
 
@@ -284,7 +284,7 @@ pub async fn rollback(
                 .await
         }
         Ok(None) => (StatusCode::NOT_FOUND, "no change by that id").into_response(),
-        Err(e) => unavailable(&e),
+        Err(error) => unavailable(&error),
     }
 }
 
@@ -315,7 +315,7 @@ pub async fn approvals(State(state): State<AdminState>, headers: HeaderMap) -> R
     };
     match store.held(&state.tenant).await {
         Ok(held) => Json(held).into_response(),
-        Err(e) => unavailable(&e),
+        Err(error) => unavailable(&error),
     }
 }
 
@@ -339,7 +339,7 @@ pub async fn deny(
             Json(json!({ "denied": true })).into_response()
         }
         Ok(false) => (StatusCode::NOT_FOUND, "that action is not waiting").into_response(),
-        Err(e) => unavailable(&e),
+        Err(error) => unavailable(&error),
     }
 }
 
@@ -362,16 +362,16 @@ pub async fn traces(State(state): State<AdminState>, headers: HeaderMap) -> Resp
             }
             Json(list).into_response()
         }
-        Ok(Err(e)) => {
-            tracing::error!(error = %e, "traces not listed");
+        Ok(Err(error)) => {
+            tracing::error!(%error, "traces not listed");
             (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "the traces could not be read",
             )
                 .into_response()
         }
-        Err(e) => {
-            tracing::error!(error = %e, "trace listing task failed");
+        Err(error) => {
+            tracing::error!(%error, "trace listing task failed");
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "the traces could not be read",
@@ -404,16 +404,16 @@ pub async fn trace(
             Json(records).into_response()
         }
         Ok(Ok(None)) => (StatusCode::NOT_FOUND, "no trace by that id").into_response(),
-        Ok(Err(e)) => {
-            tracing::error!(error = %e, "trace not read");
+        Ok(Err(error)) => {
+            tracing::error!(%error, "trace not read");
             (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "the trace could not be read",
             )
                 .into_response()
         }
-        Err(e) => {
-            tracing::error!(error = %e, "trace read task failed");
+        Err(error) => {
+            tracing::error!(%error, "trace read task failed");
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "the trace could not be read",
@@ -433,8 +433,8 @@ pub async fn sources(State(state): State<AdminState>, headers: HeaderMap) -> Res
     };
     match queries.sources().await {
         Ok(sources) => Json(sources).into_response(),
-        Err(e) => {
-            tracing::error!(error = %e, "live sources not listed");
+        Err(error) => {
+            tracing::error!(%error, "live sources not listed");
             (StatusCode::BAD_GATEWAY, "Platform did not list its sources").into_response()
         }
     }

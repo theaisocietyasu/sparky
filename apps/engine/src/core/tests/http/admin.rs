@@ -69,7 +69,7 @@ fn moderator() -> HeaderMap {
     signed_in(&["MANAGE_GUILD"])
 }
 
-async fn body(response: Response) -> (StatusCode, Value) {
+async fn read_body(response: Response) -> (StatusCode, Value) {
     let status = response.status();
     let Ok(bytes) = axum::body::to_bytes(response.into_body(), usize::MAX).await else {
         unreachable!("a readable body")
@@ -101,7 +101,7 @@ async fn a_session_without_the_write_role_or_any_credential_is_refused() {
 async fn a_tool_switched_off_leaves_the_offer_and_is_recorded_with_its_actor() {
     let store = Arc::new(Ledger::default());
     let state = state(Arc::clone(&store));
-    let (status, change) = body(
+    let (status, change) = read_body(
         admin::switch_tool(
             State(state.clone()),
             moderator(),
@@ -124,7 +124,7 @@ async fn a_tool_switched_off_leaves_the_offer_and_is_recorded_with_its_actor() {
     assert_eq!(offered, vec!["search_live".to_owned()]);
     assert!(state.agent.tools().get("run_sandbox").is_none());
 
-    let (_, listed) = body(admin::tools(State(state.clone()), moderator()).await).await;
+    let (_, listed) = read_body(admin::tools(State(state.clone()), moderator()).await).await;
     assert_eq!(listed[0]["name"], "run_sandbox");
     assert_eq!(listed[0]["on"], false);
 
@@ -150,9 +150,14 @@ async fn instructions_change_within_the_limit_and_roll_back_to_an_earlier_value(
             }),
         )
     };
-    let (_, first) = body(put(Some("Be brief.")).await).await;
+    let (_, first) = read_body(put(Some("Be brief.")).await).await;
     assert_eq!(&*state.agent.instructions(), "Be brief.");
-    assert!(body(put(Some("Be thorough.")).await).await.0.is_success());
+    assert!(
+        read_body(put(Some("Be thorough.")).await)
+            .await
+            .0
+            .is_success()
+    );
     assert_eq!(
         put(Some(&"x".repeat(41))).await.status(),
         StatusCode::PAYLOAD_TOO_LARGE
@@ -162,16 +167,16 @@ async fn instructions_change_within_the_limit_and_roll_back_to_an_earlier_value(
 
     let id = first["id"].as_i64().unwrap_or_default();
     let (status, _) =
-        body(admin::rollback(State(state.clone()), moderator(), Path(id)).await).await;
+        read_body(admin::rollback(State(state.clone()), moderator(), Path(id)).await).await;
     assert_eq!(status, StatusCode::OK);
-    let (_, shown) = body(admin::instructions(State(state.clone()), moderator()).await).await;
+    let (_, shown) = read_body(admin::instructions(State(state.clone()), moderator()).await).await;
     assert_eq!(shown["text"], "Be brief.");
     assert_eq!(shown["changed"], true);
     assert_eq!(shown["default_text"], "sys");
 
-    assert!(body(put(None).await).await.0.is_success());
+    assert!(read_body(put(None).await).await.0.is_success());
     assert_eq!(&*state.agent.instructions(), "sys");
-    let (_, history) = body(admin::history(State(state.clone()), moderator()).await).await;
+    let (_, history) = read_body(admin::history(State(state.clone()), moderator()).await).await;
     assert_eq!(history.as_array().map(Vec::len), Some(4));
     let missing = admin::rollback(State(state), moderator(), Path(99)).await;
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
@@ -218,7 +223,7 @@ async fn a_moderator_sees_held_actions_and_denies_one() {
         });
     }
     let state = state(store);
-    let (_, listed) = body(admin::approvals(State(state.clone()), moderator()).await).await;
+    let (_, listed) = read_body(admin::approvals(State(state.clone()), moderator()).await).await;
     assert_eq!(
         listed,
         json!([{
@@ -227,11 +232,11 @@ async fn a_moderator_sees_held_actions_and_denies_one() {
         }])
     );
     let (status, _) =
-        body(admin::deny(State(state.clone()), moderator(), Path("t1".into())).await).await;
+        read_body(admin::deny(State(state.clone()), moderator(), Path("t1".into())).await).await;
     assert_eq!(status, StatusCode::OK);
     let again = admin::deny(State(state.clone()), moderator(), Path("t1".into())).await;
     assert_eq!(again.status(), StatusCode::NOT_FOUND);
-    let (_, limits) = body(admin::limits(State(state), moderator()).await).await;
+    let (_, limits) = read_body(admin::limits(State(state), moderator()).await).await;
     assert_eq!(limits["rate_limit_per_min"], 20);
 }
 
@@ -288,7 +293,7 @@ async fn a_moderator_lists_traces_of_the_tenant_and_reads_one_in_full() {
     let mut state = state(Arc::new(Ledger::default()));
     state.traces = Some(Arc::new(JsonlTraces::new(&dir)));
     state.phoenix_ui_url = Some("https://phoenix.example/".into());
-    let (status, listed) = body(admin::traces(State(state.clone()), moderator()).await).await;
+    let (status, listed) = read_body(admin::traces(State(state.clone()), moderator()).await).await;
     assert_eq!(status, StatusCode::OK);
     let rows = listed.as_array().cloned().unwrap_or_default();
     assert_eq!(rows.len(), 1);
@@ -304,7 +309,8 @@ async fn a_moderator_lists_traces_of_the_tenant_and_reads_one_in_full() {
     );
 
     let (status, full) =
-        body(admin::trace(State(state.clone()), moderator(), Path(mine.to_string())).await).await;
+        read_body(admin::trace(State(state.clone()), moderator(), Path(mine.to_string())).await)
+            .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(full.as_array().map(Vec::len), Some(3));
     assert_eq!(full[0]["kind"], "request_started");
@@ -332,7 +338,7 @@ async fn sources_list_the_live_registry_and_traces_off_is_not_implemented() {
         description: "Library hours by day.".into(),
         params: Vec::new(),
     }])));
-    let (_, sources) = body(admin::sources(State(state.clone()), moderator()).await).await;
+    let (_, sources) = read_body(admin::sources(State(state.clone()), moderator()).await).await;
     assert_eq!(sources[0]["key"], "library_hours");
     let off = admin::traces(State(state), moderator()).await;
     assert_eq!(off.status(), StatusCode::NOT_IMPLEMENTED);
@@ -341,7 +347,8 @@ async fn sources_list_the_live_registry_and_traces_off_is_not_implemented() {
 #[tokio::test]
 async fn a_moderator_reads_the_guardrails_and_a_member_is_refused() {
     let state = state(Arc::new(Ledger::default()));
-    let (status, shown) = body(admin::guardrails(State(state.clone()), moderator()).await).await;
+    let (status, shown) =
+        read_body(admin::guardrails(State(state.clone()), moderator()).await).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(shown["denied_phrases"], json!(["exam answers"]));
     assert_eq!(shown["confirm_from"], "external_write");

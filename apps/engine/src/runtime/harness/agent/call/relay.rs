@@ -22,17 +22,17 @@ impl Agent {
         step: u32,
         request: ModelRequest,
     ) -> Result<ModelResponse, ModelError> {
-        if !self.cfg.stream {
+        if !self.config.stream {
             return self.deps.model.generate(ctx, request).await;
         }
-        let (tx, mut rx) = unbounded_channel();
-        let mut draft = Draft::new(self.cfg.stream_block_chars);
-        let call = self.deps.model.stream(ctx, request, tx);
+        let (delta_sender, mut deltas) = unbounded_channel();
+        let mut draft = Draft::new(self.config.stream_block_chars);
+        let call = self.deps.model.stream(ctx, request, delta_sender);
         tokio::pin!(call);
         let result = loop {
             tokio::select! {
                 biased;
-                Some(delta) = rx.recv() => {
+                Some(delta) = deltas.recv() => {
                     for release in draft.push(delta) {
                         self.show(ctx, step, &mut draft, release).await;
                     }
@@ -42,7 +42,7 @@ impl Agent {
         };
         // the call can finish while a few last pieces are still sitting in the channel. empty it,
         // or the draft misses its ending.
-        while let Ok(delta) = rx.try_recv() {
+        while let Ok(delta) = deltas.try_recv() {
             for release in draft.push(delta) {
                 self.show(ctx, step, &mut draft, release).await;
             }
@@ -61,7 +61,7 @@ impl Agent {
 
     /// Shows one release. A refused answer block withdraws the draft and ends this call's showing.
     async fn show(&self, ctx: &RequestContext, step: u32, draft: &mut Draft, release: Release) {
-        let limit = self.cfg.max_span_value_chars;
+        let limit = self.config.max_span_value_chars;
         let event = match release {
             Release::Reasoning(text) => TraceEvent::ModelReasoning {
                 step,

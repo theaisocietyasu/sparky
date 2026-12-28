@@ -23,16 +23,16 @@ impl HttpFiles {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()
-            .map_err(|e| FileError::Fetch(e.to_string()))?;
+            .map_err(|error| FileError::Fetch(error.to_string()))?;
         Ok(Self {
             client,
-            hosts: hosts.into_iter().map(|h| h.to_lowercase()).collect(),
+            hosts: hosts.into_iter().map(|host| host.to_lowercase()).collect(),
             max_bytes,
         })
     }
 
     fn allowed(&self, link: &str) -> Result<(), FileError> {
-        let parsed = url::Url::parse(link).map_err(|e| FileError::Fetch(e.to_string()))?;
+        let parsed = url::Url::parse(link).map_err(|error| FileError::Fetch(error.to_string()))?;
         let host = parsed.host_str().unwrap_or_default().to_lowercase();
         if parsed.scheme() != "https" || !self.hosts.contains(&host) {
             return Err(FileError::Host(host));
@@ -56,10 +56,10 @@ impl FileSource for HttpFiles {
             .send()
             .await
             .and_then(reqwest::Response::error_for_status)
-            .map_err(|e| FileError::Fetch(e.to_string()))?;
+            .map_err(|error| FileError::Fetch(error.to_string()))?;
         if response
             .content_length()
-            .is_some_and(|n| n > self.max_bytes)
+            .is_some_and(|length| length > self.max_bytes)
         {
             return Err(FileError::TooLarge(self.max_bytes));
         }
@@ -68,7 +68,7 @@ impl FileSource for HttpFiles {
         // content_length is only what the other side says. so we also count while reading, or a 5
         // GB file that says its 1 MB fills the memory.
         while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|e| FileError::Fetch(e.to_string()))?;
+            let chunk = chunk.map_err(|error| FileError::Fetch(error.to_string()))?;
             if (body.len() + chunk.len()) as u64 > self.max_bytes {
                 return Err(FileError::TooLarge(self.max_bytes));
             }

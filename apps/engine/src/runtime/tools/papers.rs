@@ -101,11 +101,11 @@ impl Tool for PapersTool {
                 ("fields", "title,authors,year,abstract,url"),
             ],
         )
-        .map_err(|e| ToolError::Failed(e.to_string()))?;
-        let response = self.http.get(url).send().await.map_err(|e| {
+        .map_err(|error| ToolError::Failed(error.to_string()))?;
+        let response = self.http.get(url).send().await.map_err(|error| {
             ToolError::Failed(format!(
                 "semantic scholar unreachable: {}",
-                http::failure(&e)
+                http::failure(&error)
             ))
         })?;
         if !response.status().is_success() {
@@ -114,10 +114,10 @@ impl Tool for PapersTool {
                 response.status().as_u16()
             )));
         }
-        let body = response.text().await.map_err(|e| {
+        let body = response.text().await.map_err(|error| {
             ToolError::Failed(format!(
                 "semantic scholar unreachable: {}",
-                http::failure(&e)
+                http::failure(&error)
             ))
         })?;
         from_json(&query, &body, self.max_items).map_err(ToolError::Failed)
@@ -127,7 +127,7 @@ impl Tool for PapersTool {
 /// Renders a search reply from a raw JSON body. Err when the body is not the expected shape.
 pub(crate) fn from_json(query: &str, body: &str, max: usize) -> Result<ToolOutput, String> {
     let found: SearchResponse = serde_json::from_str(body)
-        .map_err(|e| format!("semantic scholar sent an odd reply: {e}"))?;
+        .map_err(|error| format!("semantic scholar sent an odd reply: {error}"))?;
     Ok(render(query, found.data, max))
 }
 
@@ -149,11 +149,11 @@ fn render(query: &str, papers: Vec<RawPaper>, max: usize) -> ToolOutput {
         let mut lines = format!("{} papers for {query:?}:", shown.len());
         for p in &shown {
             let title = p.title.as_deref().unwrap_or("untitled");
-            let year = p.year.map_or_default(|y| format!(" ({y})"));
+            let year = p.year.map_or_default(|year| format!(" ({year})"));
             let authors: Vec<&str> = p
                 .authors
                 .iter()
-                .filter_map(|a| a.name.as_deref())
+                .filter_map(|author| author.name.as_deref())
                 .take(4)
                 .collect();
             let by = if authors.is_empty() {
@@ -162,7 +162,11 @@ fn render(query: &str, papers: Vec<RawPaper>, max: usize) -> ToolOutput {
                 format!(" by {}", authors.join(", "))
             };
             let _ = write!(lines, "\n- {title}{year}{by}");
-            if let Some(summary) = p.abstract_.as_deref().filter(|s| !s.trim().is_empty()) {
+            if let Some(summary) = p
+                .abstract_
+                .as_deref()
+                .filter(|text| !text.trim().is_empty())
+            {
                 let _ = write!(lines, "\n  {}", clip(summary));
             }
             if let Some(url) = p.url.as_deref() {
@@ -177,7 +181,7 @@ fn render(query: &str, papers: Vec<RawPaper>, max: usize) -> ToolOutput {
         data: structured(
             &shown
                 .iter()
-                .map(|p| p.title.clone().unwrap_or_default())
+                .map(|paper| paper.title.clone().unwrap_or_default())
                 .collect::<Vec<_>>(),
         ),
         sources: Vec::new(),
@@ -185,12 +189,13 @@ fn render(query: &str, papers: Vec<RawPaper>, max: usize) -> ToolOutput {
 }
 
 /// The paper search tool, when it is enabled.
-pub fn tools(cfg: &PapersConfig) -> Result<Vec<Arc<dyn Tool>>, String> {
-    let http = http::client(Duration::from_secs(cfg.timeout_secs)).map_err(|e| e.to_string())?;
+pub fn tools(config: &PapersConfig) -> Result<Vec<Arc<dyn Tool>>, String> {
+    let http = http::client(Duration::from_secs(config.timeout_secs))
+        .map_err(|error| error.to_string())?;
     let tool: Arc<dyn Tool> = Arc::new(PapersTool {
         http,
-        base_url: cfg.base_url.trim_end_matches('/').to_owned(),
-        max_items: cfg.max_items,
+        base_url: config.base_url.trim_end_matches('/').to_owned(),
+        max_items: config.max_items,
     });
     Ok(vec![tool])
 }

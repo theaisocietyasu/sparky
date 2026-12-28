@@ -52,12 +52,12 @@ impl UpcomingTool {
 
     /// The days argument, or the default.
     fn days(&self, args: &Value) -> Result<u32, ToolError> {
-        let Some(raw) = args.get("days").filter(|v| !v.is_null()) else {
+        let Some(raw) = args.get("days").filter(|value| !value.is_null()) else {
             return Ok(self.window.default_days);
         };
         raw.as_u64()
-            .and_then(|d| u32::try_from(d).ok())
-            .filter(|d| (1..=self.window.max_days).contains(d))
+            .and_then(|days| u32::try_from(days).ok())
+            .filter(|days| (1..=self.window.max_days).contains(days))
             .ok_or_else(|| {
                 ToolError::InvalidArguments(format!(
                     "days must be a whole number from 1 to {}",
@@ -70,7 +70,7 @@ impl UpcomingTool {
 #[async_trait]
 impl Tool for UpcomingTool {
     fn definition(&self) -> ToolDefinition {
-        let names: Vec<&str> = self.sources.iter().map(|s| s.label()).collect();
+        let names: Vec<&str> = self.sources.iter().map(|source| source.label()).collect();
         ToolDefinition {
             name: UPCOMING.to_owned(),
             description: format!(
@@ -119,13 +119,13 @@ impl Tool for UpcomingTool {
         let mut missing: Vec<String> = Vec::new();
         for (label, read) in join_all(reads).await {
             match read {
-                Ok(found) => items.extend(found.into_iter().map(|i| (label, i))),
+                Ok(found) => items.extend(found.into_iter().map(|item| (label, item))),
                 // canvas is down? still show the rest, but say that canvas is missing. an empty
                 // list and a broken list look the same if you dont.
-                Err(why) => missing.push(format!("{label}: {why}")),
+                Err(reason) => missing.push(format!("{label}: {reason}")),
             }
         }
-        items.sort_by_key(|(_, i)| i.at);
+        items.sort_by_key(|(_, item)| item.at);
         Ok(render(
             &items,
             &missing,
@@ -156,8 +156,11 @@ fn render(
         } else {
             local.format("%a %Y-%m-%d %H:%M").to_string()
         };
-        let detail = item.detail.as_deref().map_or_default(|d| format!(" ({d})"));
-        let link = item.url.as_deref().map_or_default(|u| format!(" {u}"));
+        let detail = item
+            .detail
+            .as_deref()
+            .map_or_default(|detail| format!(" ({detail})"));
+        let link = item.url.as_deref().map_or_default(|url| format!(" {url}"));
         let _ = write!(text, "\n- {when} [{label}] {}{detail}{link}", item.title);
     }
     if items.len() > max {

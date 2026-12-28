@@ -169,7 +169,7 @@ async fn call(
     };
     let response = match router.oneshot(request).await {
         Ok(response) => response,
-        Err(e) => match e {},
+        Err(error) => match error {},
     };
     let status = response.status();
     let headers = response.headers().clone();

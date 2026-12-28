@@ -40,7 +40,7 @@ pub fn cors(origins: &[String], credentials: bool) -> Option<CorsLayer> {
     if origins.is_empty() {
         return None;
     }
-    if origins.iter().any(|o| o == "*") {
+    if origins.iter().any(|origin| origin == "*") {
         return Some(
             CorsLayer::new()
                 .allow_origin(Any)

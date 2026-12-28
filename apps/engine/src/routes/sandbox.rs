@@ -61,9 +61,9 @@ pub async fn kill(
             Json(Killed { name }).into_response()
         }
         Err(SandboxError::Refused(reason)) => (StatusCode::NOT_FOUND, reason).into_response(),
-        Err(e) => {
-            tracing::error!(error = %e, container = %name, "sandbox session was not killed");
-            (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response()
+        Err(error) => {
+            tracing::error!(%error, container = %name, "sandbox session was not killed");
+            (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response()
         }
     }
 }
@@ -77,17 +77,17 @@ pub async fn switch(
     if !authorized(&headers, &state.service_token) {
         return (StatusCode::UNAUTHORIZED, "missing or wrong bearer token").into_response();
     }
-    let req: Switch = match serde_json::from_slice(&body) {
-        Ok(req) => req,
-        Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+    let request: Switch = match serde_json::from_slice(&body) {
+        Ok(request) => request,
+        Err(error) => return (StatusCode::BAD_REQUEST, error.to_string()).into_response(),
     };
     let Some(sandbox) = &state.sandbox else {
         return (StatusCode::NOT_IMPLEMENTED, "this engine runs no sandbox").into_response();
     };
-    sandbox.set_enabled(req.enabled);
-    tracing::info!(enabled = req.enabled, "sandbox switched by an operator");
+    sandbox.set_enabled(request.enabled);
+    tracing::info!(enabled = request.enabled, "sandbox switched by an operator");
     Json(Switch {
-        enabled: req.enabled,
+        enabled: request.enabled,
     })
     .into_response()
 }

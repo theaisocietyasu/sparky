@@ -32,32 +32,32 @@ token = "plat_x"
 "#;
 
 fn load(extra: &str) -> Result<Config, String> {
-    let cfg: Config = Figment::new()
+    let config: Config = Figment::new()
         .merge(Toml::string(BASE))
         .merge(Toml::string(extra))
         .extract()
-        .map_err(|e| e.to_string())?;
-    cfg.validate().map_err(|e| e.to_string())?;
-    Ok(cfg)
+        .map_err(|error| error.to_string())?;
+    config.validate().map_err(|error| error.to_string())?;
+    Ok(config)
 }
 
 #[test]
 fn a_complete_platform_section_boots_with_its_defaults() {
-    let Ok(cfg) = load(ON) else {
+    let Ok(config) = load(ON) else {
         unreachable!("a complete platform section is valid")
     };
-    assert_eq!(cfg.platform.timeout_secs, 10);
+    assert_eq!(config.platform.timeout_secs, 10);
 }
 
 #[test]
 fn the_platform_needs_a_url_and_a_token() {
-    assert!(load("").is_err_and(|e| e.contains("SPARKY_PLATFORM__URL")));
+    assert!(load("").is_err_and(|error| error.contains("SPARKY_PLATFORM__URL")));
     let no_url = "[platform]\ntoken = \"plat_x\"\n";
-    assert!(load(no_url).is_err_and(|e| e.contains("SPARKY_PLATFORM__URL")));
+    assert!(load(no_url).is_err_and(|error| error.contains("SPARKY_PLATFORM__URL")));
     let bad_url = "[platform]\nurl = \"ftp://x\"\ntoken = \"plat_x\"\n";
-    assert!(load(bad_url).is_err_and(|e| e.contains("SPARKY_PLATFORM__URL")));
+    assert!(load(bad_url).is_err_and(|error| error.contains("SPARKY_PLATFORM__URL")));
     let no_token = "[platform]\nurl = \"https://p.example\"\n";
-    assert!(load(no_token).is_err_and(|e| e.contains("SPARKY_PLATFORM__TOKEN")));
+    assert!(load(no_token).is_err_and(|error| error.contains("SPARKY_PLATFORM__TOKEN")));
 }
 
 #[test]
@@ -66,17 +66,25 @@ fn settings_the_platform_cannot_serve_are_rejected() {
     assert!(with("timeout_secs = 0\n").is_err());
     assert!(
         with("[agent]\nconfirmation_ttl_secs = 90000\n")
-            .is_err_and(|e| e.contains("confirmation_ttl_secs"))
+            .is_err_and(|error| error.contains("confirmation_ttl_secs"))
     );
 }
 
 #[test]
 fn platform_tools_the_engine_serves_or_officers_use_are_skipped_unless_told_otherwise() {
-    let Ok(cfg) = load(ON) else {
+    let Ok(config) = load(ON) else {
         unreachable!("a complete platform section is valid")
     };
-    assert_eq!(cfg.platform.mcp_skip, vec!["batch", "search", "modules."]);
-    assert_eq!(cfg.platform.mcp_private, Vec::<String>::new());
-    assert!(load(&format!("{ON}mcp_private = [\"\"]\n")).is_err_and(|e| e.contains("mcp_private")));
-    assert!(load(&format!("{ON}mcp_skip = [\"\"]\n")).is_err_and(|e| e.contains("mcp_skip")));
+    assert_eq!(
+        config.platform.mcp_skip,
+        vec!["batch", "search", "modules."]
+    );
+    assert_eq!(config.platform.mcp_private, Vec::<String>::new());
+    assert!(
+        load(&format!("{ON}mcp_private = [\"\"]\n"))
+            .is_err_and(|error| error.contains("mcp_private"))
+    );
+    assert!(
+        load(&format!("{ON}mcp_skip = [\"\"]\n")).is_err_and(|error| error.contains("mcp_skip"))
+    );
 }

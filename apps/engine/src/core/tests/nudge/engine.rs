@@ -72,7 +72,7 @@ async fn open() -> SqliteStore {
     };
     match SqliteStore::open(&options).await {
         Ok(store) => store,
-        Err(e) => unreachable!("an in-memory store opens: {e}"),
+        Err(error) => unreachable!("an in-memory store opens: {error}"),
     }
 }
 

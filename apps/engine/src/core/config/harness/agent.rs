@@ -225,7 +225,7 @@ impl Default for ThinkingRules {
 
 /// Rejects loop limits and budgets that leave the loop unable to run.
 pub fn validate_agent(agent: &Agent) -> Result<(), ConfigError> {
-    let invalid = |m: &str| Err(ConfigError::Invalid(m.into()));
+    let invalid = |reason: &str| Err(ConfigError::Invalid(reason.into()));
     if agent.chars_per_token == 0 {
         return invalid("agent.chars_per_token must be at least 1");
     }

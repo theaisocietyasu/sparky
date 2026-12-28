@@ -50,7 +50,7 @@ impl WebState {
     /// Path of the sign-in routes as the browser sees them, under the path of the public URL.
     fn state_path(&self) -> String {
         let base = url::Url::parse(&self.public_url)
-            .map_or_default(|u| u.path().trim_end_matches('/').to_owned());
+            .map_or_default(|url| url.path().trim_end_matches('/').to_owned());
         format!("{base}/web")
     }
 
@@ -132,7 +132,7 @@ pub async fn callback(
     if sent.is_empty() || !same_secret(sent.as_bytes(), held.as_bytes()) {
         return state.back("expired", None);
     }
-    let Some(code) = query.get("code").filter(|c| !c.is_empty()) else {
+    let Some(code) = query.get("code").filter(|code| !code.is_empty()) else {
         return state.back("cancelled", None);
     };
     let user = match state.identity.sign_in(code, &state.redirect_uri()).await {
@@ -143,7 +143,7 @@ pub async fn callback(
         }
     };
     // having a discord account is not enough, you have to be in our server.
-    let Some(guild) = user.guilds.iter().find(|g| g.id == state.guild_id) else {
+    let Some(guild) = user.guilds.iter().find(|guild| guild.id == state.guild_id) else {
         tracing::info!(user = %user.id, "web sign-in refused: not a member of the guild");
         return state.back("not_member", None);
     };

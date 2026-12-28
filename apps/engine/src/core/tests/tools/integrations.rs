@@ -11,7 +11,7 @@ fn papers_render_title_authors_and_year() {
          "url":"https://example.org/p1"}]}"#;
     let out = match papers::from_json("transformers", body, 5) {
         Ok(out) => out,
-        Err(e) => unreachable!("papers parse: {e}"),
+        Err(error) => unreachable!("papers parse: {error}"),
     };
     assert!(
         out.content.contains("Attention Is All You Need"),
@@ -26,7 +26,7 @@ fn papers_render_title_authors_and_year() {
 fn papers_empty_data_reports_none() {
     let out = match papers::from_json("nothing here", r#"{"data":[]}"#, 5) {
         Ok(out) => out,
-        Err(e) => unreachable!("papers parse: {e}"),
+        Err(error) => unreachable!("papers parse: {error}"),
     };
     assert!(out.content.contains("No papers"), "{}", out.content);
 }
@@ -38,7 +38,7 @@ fn wikipedia_returns_the_top_page_extract() {
         "999":{"index":2,"title":"Other","extract":"Unrelated."}}}}"#;
     let out = match wiki::from_json("ASU", body, 1500) {
         Ok(out) => out,
-        Err(e) => unreachable!("wiki parse: {e}"),
+        Err(error) => unreachable!("wiki parse: {error}"),
     };
     assert!(
         out.content.starts_with("Arizona State University"),
@@ -56,7 +56,7 @@ fn wikipedia_returns_the_top_page_extract() {
 fn wikipedia_no_match_says_so() {
     let out = match wiki::from_json("zzzz", r#"{"batchcomplete":""}"#, 1500) {
         Ok(out) => out,
-        Err(e) => unreachable!("wiki parse: {e}"),
+        Err(error) => unreachable!("wiki parse: {error}"),
     };
     assert!(
         out.content.contains("No Wikipedia article"),

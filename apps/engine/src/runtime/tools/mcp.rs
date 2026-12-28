@@ -42,12 +42,12 @@ impl Default for McpLimits {
 
 impl From<&crate::core::config::Mcp> for McpLimits {
     /// Server-level limits, before the overrides of a single server.
-    fn from(cfg: &crate::core::config::Mcp) -> Self {
+    fn from(config: &crate::core::config::Mcp) -> Self {
         Self {
-            max_output_chars: cfg.max_output_chars,
-            max_schema_description_chars: cfg.max_schema_description_chars,
-            max_tool_description_chars: cfg.max_tool_description_chars,
-            required_props_only: cfg.required_props_only,
+            max_output_chars: config.max_output_chars,
+            max_schema_description_chars: config.max_schema_description_chars,
+            max_tool_description_chars: config.max_tool_description_chars,
+            required_props_only: config.required_props_only,
             tool_timeout_secs: None,
         }
     }
@@ -64,11 +64,11 @@ pub fn required_only(value: Value) -> Value {
         .map_or_default(|items| {
             items
                 .iter()
-                .filter_map(|v| v.as_str().map(str::to_owned))
+                .filter_map(|value| value.as_str().map(str::to_owned))
                 .collect()
         });
     if let Some(Value::Object(props)) = map.get_mut("properties") {
-        props.retain(|k, _| required.contains(k));
+        props.retain(|word, _| required.contains(word));
     }
     Value::Object(map)
 }
@@ -80,23 +80,26 @@ pub fn compact_schema(value: Value, max_description: usize) -> Value {
     match value {
         Value::Object(map) => Value::Object(
             map.into_iter()
-                .filter(|(k, _)| {
-                    !matches!(k.as_str(), "title" | "examples" | "$schema" | "default")
+                .filter(|(word, _)| {
+                    !matches!(word.as_str(), "title" | "examples" | "$schema" | "default")
                 })
-                .map(|(k, v)| {
-                    if k == "description"
-                        && let Value::String(s) = &v
+                .map(|(word, value)| {
+                    if word == "description"
+                        && let Value::String(s) = &value
                     {
-                        return (k, Value::String(s.chars().take(max_description).collect()));
+                        return (
+                            word,
+                            Value::String(s.chars().take(max_description).collect()),
+                        );
                     }
-                    (k, compact_schema(v, max_description))
+                    (word, compact_schema(value, max_description))
                 })
                 .collect(),
         ),
         Value::Array(items) => Value::Array(
             items
                 .into_iter()
-                .map(|v| compact_schema(v, max_description))
+                .map(|value| compact_schema(value, max_description))
                 .collect(),
         ),
         other => other,
@@ -208,7 +211,7 @@ fn take_property(schema: &mut Map<String, Value>, name: &str) -> bool {
         .and_then(Value::as_object_mut)
         .is_some_and(|props| props.remove(name).is_some());
     if let Some(Value::Array(required)) = schema.get_mut("required") {
-        required.retain(|v| v.as_str() != Some(name));
+        required.retain(|value| value.as_str() != Some(name));
     }
     removed
 }
@@ -222,7 +225,7 @@ pub fn is_private(remote: &str, prefixes: &[String]) -> bool {
 fn has_prefix(remote: &str, prefixes: &[String]) -> bool {
     prefixes
         .iter()
-        .any(|p| !p.is_empty() && remote.starts_with(p.as_str()))
+        .any(|prefix| !prefix.is_empty() && remote.starts_with(prefix.as_str()))
 }
 
 /// Risk by name: reads run, interactions are drafts, anything submitting or unknown needs confirm.
@@ -251,13 +254,13 @@ pub fn risk_for(name: &str) -> RiskClass {
         "file_upload",
         "handle_dialog",
     ];
-    if COMMITS.iter().any(|k| name.contains(k)) {
+    if COMMITS.iter().any(|word| name.contains(word)) {
         return RiskClass::ExternalWrite;
     }
-    if DRAFTS.iter().any(|k| name.contains(k)) {
+    if DRAFTS.iter().any(|word| name.contains(word)) {
         return RiskClass::PrepareWrite;
     }
-    if READS.iter().any(|k| name.contains(k)) {
+    if READS.iter().any(|word| name.contains(word)) {
         return RiskClass::ReadPublic;
     }
     // An unrecognised tool is treated as an external write.
@@ -283,17 +286,20 @@ async fn open(
     config: StreamableHttpClientTransportConfig,
 ) -> Result<(Peer<RoleClient>, Vec<RemoteTool>), String> {
     let transport = StreamableHttpClientTransport::from_config(config);
-    let service = ().serve(transport).await.map_err(|e| format!("opening the MCP session: {e}"))?;
+    let service = ()
+        .serve(transport)
+        .await
+        .map_err(|error| format!("opening the MCP session: {error}"))?;
     let peer = service.peer().clone();
     tokio::spawn(async move {
-        if let Err(e) = service.waiting().await {
-            tracing::warn!(error = %e, "mcp connection ended");
+        if let Err(error) = service.waiting().await {
+            tracing::warn!(%error, "mcp connection ended");
         }
     });
     let remote = peer
         .list_all_tools()
         .await
-        .map_err(|e| format!("listing the MCP tools: {e}"))?;
+        .map_err(|error| format!("listing the MCP tools: {error}"))?;
     Ok((peer, remote))
 }
 
@@ -326,7 +332,7 @@ pub async fn connect(
     limits: &McpLimits,
 ) -> Result<Vec<Arc<dyn Tool>>, String> {
     let (peer, remote) = open(StreamableHttpClientTransportConfig::with_uri(url)).await?;
-    let offered: Vec<String> = remote.iter().map(|t| t.name.to_string()).collect();
+    let offered: Vec<String> = remote.iter().map(|tool| tool.name.to_string()).collect();
     let missing = unoffered(risks, &offered);
     if !missing.is_empty() {
         return Err(format!(
@@ -337,7 +343,7 @@ pub async fn connect(
     let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
     for t in remote {
         let name = t.name.to_string();
-        if !allow.is_empty() && !allow.iter().any(|a| a == &name) {
+        if !allow.is_empty() && !allow.iter().any(|allowed| allowed == &name) {
             continue;
         }
         let definition = ToolDefinition {
@@ -380,13 +386,15 @@ pub async fn connect_platform(
     let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
     for t in remote {
         let name = t.name.to_string();
-        if !allow.is_empty() && !allow.iter().any(|a| a == &name) || has_prefix(&name, skip) {
+        if !allow.is_empty() && !allow.iter().any(|allowed| allowed == &name)
+            || has_prefix(&name, skip)
+        {
             continue;
         }
         let annotations = t.annotations.as_ref();
         let mut risk = platform_risk(
-            annotations.and_then(|a| a.read_only_hint),
-            annotations.and_then(|a| a.destructive_hint),
+            annotations.and_then(|hints| hints.read_only_hint),
+            annotations.and_then(|hints| hints.destructive_hint),
         );
         let mut schema = (*t.input_schema).clone();
         let private = is_private(&name, private);
@@ -436,7 +444,7 @@ impl Tool for McpTool {
             .peer
             .call_tool(params)
             .await
-            .map_err(|e| ToolError::Failed(e.to_string()))?;
+            .map_err(|error| ToolError::Failed(error.to_string()))?;
         let mut text = String::new();
         for block in &result.content {
             if let Some(t) = block.as_text() {

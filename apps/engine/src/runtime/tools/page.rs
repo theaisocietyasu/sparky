@@ -26,7 +26,7 @@ pub const READ_PAGE: &str = "read_page";
 
 /// Reads the text of a public web page.
 pub struct ReadPageTool {
-    cfg: Arc<Settings>,
+    config: Arc<Settings>,
     discovery: Option<Arc<dyn Discovery>>,
 }
 
@@ -66,7 +66,7 @@ impl Tool for ReadPageTool {
             .get("url")
             .and_then(Value::as_str)
             .map(str::trim)
-            .filter(|u| !u.is_empty())
+            .filter(|url| !url.is_empty())
             .ok_or_else(|| ToolError::InvalidArguments("url is required".into()))?;
         let url = parse(raw)?;
         let (url, body, kind) = self.fetch(url).await?;
@@ -79,7 +79,7 @@ impl Tool for ReadPageTool {
                 "{url} is {kind}, not a page with text"
             )));
         };
-        let text = cut(&text, self.cfg.max_chars);
+        let text = cut(&text, self.config.max_chars);
         let title = title.unwrap_or_else(|| host_of(&url));
         if !text.is_empty() {
             self.suggest(&url);
@@ -124,33 +124,33 @@ impl ReadPageTool {
         &self,
         mut url: reqwest::Url,
     ) -> Result<(reqwest::Url, String, String), ToolError> {
-        for _ in 0..=self.cfg.max_redirects {
+        for _ in 0..=self.config.max_redirects {
             let addr = public_addr(&url).await?;
             let host = url.host_str().unwrap_or_default().to_owned();
             let client = reqwest::Client::builder()
-                .timeout(self.cfg.timeout)
+                .timeout(self.config.timeout)
                 .redirect(reqwest::redirect::Policy::none())
                 // we checked this exact ip, so connect to this exact ip. if the client looked the
                 // name up a second time it could get a different answer than the one we checked.
                 .resolve(&host, addr)
                 .build()
-                .map_err(|e| ToolError::Failed(e.to_string()))?;
+                .map_err(|error| ToolError::Failed(error.to_string()))?;
             let response = client
                 .get(url.clone())
-                .header(reqwest::header::USER_AGENT, &self.cfg.user_agent)
+                .header(reqwest::header::USER_AGENT, &self.config.user_agent)
                 .header(
                     reqwest::header::ACCEPT,
                     "text/html,text/plain;q=0.9,*/*;q=0.5",
                 )
                 .send()
                 .await
-                .map_err(|e| ToolError::Failed(format!("{url}: {}", http::failure(&e))))?;
+                .map_err(|error| ToolError::Failed(format!("{url}: {}", http::failure(&error))))?;
             let status = response.status();
             if status.is_redirection() {
                 let next = response
                     .headers()
                     .get(reqwest::header::LOCATION)
-                    .and_then(|v| v.to_str().ok())
+                    .and_then(|value| value.to_str().ok())
                     .and_then(|loc| url.join(loc).ok())
                     .ok_or_else(|| ToolError::Failed(format!("{url} redirects nowhere")))?;
                 url = parse(next.as_str())?;
@@ -165,7 +165,7 @@ impl ReadPageTool {
             let kind = response
                 .headers()
                 .get(reqwest::header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok())
+                .and_then(|value| value.to_str().ok())
                 .unwrap_or_default()
                 .to_ascii_lowercase();
             let body = self.read_body(response).await?;
@@ -179,10 +179,11 @@ impl ReadPageTool {
         let mut bytes = Vec::new();
         let mut stream = response.bytes_stream();
         while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|e| ToolError::Failed(http::failure(&e).to_owned()))?;
-            let room = self.cfg.max_bytes.saturating_sub(bytes.len());
+            let chunk =
+                chunk.map_err(|error| ToolError::Failed(http::failure(&error).to_owned()))?;
+            let room = self.config.max_bytes.saturating_sub(bytes.len());
             bytes.extend_from_slice(&chunk[..chunk.len().min(room)]);
-            if bytes.len() >= self.cfg.max_bytes {
+            if bytes.len() >= self.config.max_bytes {
                 break;
             }
         }
@@ -217,7 +218,7 @@ async fn public_addr(url: &reqwest::Url) -> Result<SocketAddr, ToolError> {
         .await
         .map_err(|_| ToolError::Failed(format!("{host} does not resolve")))?
         .collect();
-    if found.is_empty() || found.iter().any(|a| !is_public(a.ip())) {
+    if found.is_empty() || found.iter().any(|address| !is_public(address.ip())) {
         return Err(ToolError::Failed(format!("{host} is not a public site")));
     }
     found
@@ -302,8 +303,9 @@ pub(crate) fn html_text(html: &str) -> String {
             .iter()
             .find(|name| {
                 lower[tag_start + 1..].starts_with(*name)
-                    && lower[tag_start + 1 + name.len()..]
-                        .starts_with(|c: char| c == '>' || c.is_whitespace())
+                    && lower[tag_start + 1 + name.len()..].starts_with(|character: char| {
+                        character == '>' || character.is_whitespace()
+                    })
             });
         if let Some(name) = skipped {
             let close = format!("</{name}");
@@ -326,7 +328,7 @@ pub(crate) fn html_text(html: &str) -> String {
                     "<p", "</p", "<br", "<div", "</div", "<li", "<h", "</h", "<tr", "</tr",
                 ]
                 .iter()
-                .any(|b| tag.starts_with(b));
+                .any(|block| tag.starts_with(block));
                 out.push(if block { '\n' } else { ' ' });
                 i = tag_start + gt + 1;
             }
@@ -380,14 +382,14 @@ fn host_of(url: &reqwest::Url) -> String {
 }
 
 /// The page reading tool, when it is enabled.
-pub fn tools(cfg: &ReadPageConfig, discovery: Option<Arc<dyn Discovery>>) -> Vec<Arc<dyn Tool>> {
+pub fn tools(config: &ReadPageConfig, discovery: Option<Arc<dyn Discovery>>) -> Vec<Arc<dyn Tool>> {
     let tool: Arc<dyn Tool> = Arc::new(ReadPageTool {
-        cfg: Arc::new(Settings {
-            timeout: Duration::from_secs(cfg.timeout_secs),
-            max_bytes: cfg.max_bytes,
-            max_chars: cfg.max_chars,
-            max_redirects: cfg.max_redirects,
-            user_agent: cfg.user_agent.clone(),
+        config: Arc::new(Settings {
+            timeout: Duration::from_secs(config.timeout_secs),
+            max_bytes: config.max_bytes,
+            max_chars: config.max_chars,
+            max_redirects: config.max_redirects,
+            user_agent: config.user_agent.clone(),
         }),
         discovery,
     });

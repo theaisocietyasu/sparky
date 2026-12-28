@@ -53,7 +53,10 @@ pub fn feed_link(raw: &str, hosts: &[String]) -> Result<String, String> {
         return Err("the link must not carry a user name, password or port".into());
     }
     let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
-    if !hosts.iter().any(|h| h.eq_ignore_ascii_case(&host)) {
+    if !hosts
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(&host))
+    {
         return Err(format!("the link must be on {}", hosts.join(" or ")));
     }
     let path = parsed.path();
@@ -70,8 +73,9 @@ pub fn feed_link(raw: &str, hosts: &[String]) -> Result<String, String> {
 /// The first Canvas feed link in a message, as written and as checked.
 pub fn feed_in(message: &str, hosts: &[String]) -> Option<(String, String)> {
     message.split_whitespace().find_map(|word| {
-        let raw = word
-            .trim_matches(|c: char| matches!(c, '<' | '>' | '(' | ')' | '"' | '\'' | ',' | '.'));
+        let raw = word.trim_matches(|character: char| {
+            matches!(character, '<' | '>' | '(' | ')' | '"' | '\'' | ',' | '.')
+        });
         feed_link(raw, hosts)
             .ok()
             .map(|link| (raw.to_owned(), link))
@@ -92,7 +96,7 @@ pub fn parse_ics(text: &str, offset: FixedOffset) -> Vec<CanvasItem> {
         match (name.to_ascii_uppercase().as_str(), value) {
             ("BEGIN", "VEVENT") => current = Some(Draft::default()),
             ("END", "VEVENT") => {
-                if let Some(item) = current.take().and_then(|d| d.finish(offset)) {
+                if let Some(item) = current.take().and_then(|draft| draft.finish(offset)) {
                     items.push(item);
                 }
             }
@@ -137,7 +141,7 @@ impl Draft {
             course,
             at,
             all_day,
-            url: self.url.filter(|u| u.starts_with("https://")),
+            url: self.url.filter(|url| url.starts_with("https://")),
         })
     }
 }

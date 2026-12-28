@@ -35,16 +35,16 @@ pub struct Wording {
 }
 
 impl From<&crate::core::config::SandboxSettings> for Wording {
-    fn from(cfg: &crate::core::config::SandboxSettings) -> Self {
-        let description = if cfg.runtime == crate::core::config::WASM_RUNTIME {
-            &cfg.wasm_description
+    fn from(config: &crate::core::config::SandboxSettings) -> Self {
+        let description = if config.runtime == crate::core::config::WASM_RUNTIME {
+            &config.wasm_description
         } else {
-            &cfg.description
+            &config.description
         };
         Self {
             description: description.clone(),
-            command: cfg.command_description.clone(),
-            session: cfg.session_description.clone(),
+            command: config.command_description.clone(),
+            session: config.session_description.clone(),
         }
     }
 }
@@ -95,13 +95,17 @@ impl Tool for SandboxTool {
     }
 
     async fn call(&self, ctx: &RequestContext, args: Value) -> Result<ToolOutput, ToolError> {
-        let request: SandboxRequest =
-            serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments(e.to_string()))?;
-        let out = self.sandbox.run(ctx, &request).await.map_err(|e| match e {
-            SandboxError::Refused(reason) => ToolError::InvalidArguments(reason),
-            SandboxError::Timeout => ToolError::Timeout,
-            run @ SandboxError::Runtime(_) => ToolError::Failed(run.to_string()),
-        })?;
+        let request: SandboxRequest = serde_json::from_value(args)
+            .map_err(|error| ToolError::InvalidArguments(error.to_string()))?;
+        let out = self
+            .sandbox
+            .run(ctx, &request)
+            .await
+            .map_err(|error| match error {
+                SandboxError::Refused(reason) => ToolError::InvalidArguments(reason),
+                SandboxError::Timeout => ToolError::Timeout,
+                run @ SandboxError::Runtime(_) => ToolError::Failed(run.to_string()),
+            })?;
         let mut text = format!("exit {}", out.exit_code);
         if !out.stdout.trim().is_empty() {
             text.push_str("\nstdout:\n");

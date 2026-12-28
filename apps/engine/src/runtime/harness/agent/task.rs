@@ -53,7 +53,7 @@ pub struct Task {
     model: Arc<dyn ModelProvider>,
     name: &'static str,
     instructions: Arc<str>,
-    cfg: TaskConfig,
+    config: TaskConfig,
 }
 
 impl Task {
@@ -62,13 +62,13 @@ impl Task {
         model: Arc<dyn ModelProvider>,
         name: &'static str,
         instructions: impl Into<Arc<str>>,
-        cfg: TaskConfig,
+        config: TaskConfig,
     ) -> Self {
         Self {
             model,
             name,
             instructions: instructions.into(),
-            cfg,
+            config,
         }
     }
 
@@ -80,17 +80,17 @@ impl Task {
                 Message::user(input),
             ],
             tools: Vec::new(),
-            max_tokens: self.cfg.max_tokens,
-            temperature: self.cfg.temperature,
+            max_tokens: self.config.max_tokens,
+            temperature: self.config.temperature,
             thinking: false,
         };
-        let limit = self.cfg.max_span_value_chars;
+        let limit = self.config.max_span_value_chars;
         let prompt = truncate(&json(&request.messages), limit);
         let span = tracing::info_span!(
             "task",
             "gen_ai.operation.name" = "chat",
-            "gen_ai.provider.name" = %self.cfg.provider_name,
-            "gen_ai.request.model" = %self.cfg.model_name,
+            "gen_ai.provider.name" = %self.config.provider_name,
+            "gen_ai.request.model" = %self.config.model_name,
             "gen_ai.response.model" = Empty,
             "gen_ai.request.max_tokens" = request.max_tokens,
             "gen_ai.request.temperature" = f64::from(request.temperature),
@@ -117,7 +117,7 @@ impl Task {
         );
         // the student is waiting for the real answer, so a side job never gets more time than the
         // turn itself has.
-        let budget = self.cfg.timeout.min(ctx.remaining());
+        let budget = self.config.timeout.min(ctx.remaining());
         let call = self.model.generate(ctx, request).instrument(span.clone());
         let response = tokio::time::timeout(budget, call)
             .await

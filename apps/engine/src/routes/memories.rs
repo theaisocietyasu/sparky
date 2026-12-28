@@ -64,9 +64,9 @@ impl MemoryState {
     /// One memory as the list shows it.
     fn listed(&self, number: usize, memory: &Memory) -> ListedMemory {
         let offset = FixedOffset::east_opt(self.utc_offset_hours * 3600);
-        let day = |t: chrono::DateTime<chrono::Utc>| match offset {
-            Some(offset) => t.with_timezone(&offset).format("%Y-%m-%d").to_string(),
-            None => t.format("%Y-%m-%d").to_string(),
+        let day = |time: chrono::DateTime<chrono::Utc>| match offset {
+            Some(offset) => time.with_timezone(&offset).format("%Y-%m-%d").to_string(),
+            None => time.format("%Y-%m-%d").to_string(),
         };
         ListedMemory {
             number,
@@ -84,7 +84,7 @@ impl MemoryState {
 
 /// A store failure, logged.
 fn unavailable(error: &impl std::fmt::Display, what: &str) -> Response {
-    tracing::error!(error = %error, "memory {what} failed");
+    tracing::error!(%error, "memory {what} failed");
     (
         StatusCode::SERVICE_UNAVAILABLE,
         "could not reach the memory store",
@@ -96,9 +96,9 @@ fn unavailable(error: &impl std::fmt::Display, what: &str) -> Response {
 pub async fn list(
     State(state): State<MemoryState>,
     headers: HeaderMap,
-    Json(req): Json<MemoryListRequest>,
+    Json(request): Json<MemoryListRequest>,
 ) -> Response {
-    let ctx = match state.caller(&headers, req.user_id, req.tenant_id) {
+    let ctx = match state.caller(&headers, request.user_id, request.tenant_id) {
         Ok(ctx) => ctx,
         Err(refused) => return refused,
     };
@@ -119,13 +119,13 @@ pub async fn list(
 pub async fn forget(
     State(state): State<MemoryState>,
     headers: HeaderMap,
-    Json(req): Json<MemoryForgetRequest>,
+    Json(request): Json<MemoryForgetRequest>,
 ) -> Response {
-    let ctx = match state.caller(&headers, req.user_id, req.tenant_id) {
+    let ctx = match state.caller(&headers, request.user_id, request.tenant_id) {
         Ok(ctx) => ctx,
         Err(refused) => return refused,
     };
-    let removed = match req.number {
+    let removed = match request.number {
         None => state.store.forget_all(&ctx).await,
         Some(number) => {
             let held = match state.store.recall(&ctx).await {

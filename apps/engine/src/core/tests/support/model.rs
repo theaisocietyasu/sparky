@@ -48,10 +48,10 @@ impl ModelProvider for Scripted {
     async fn generate(
         &self,
         _ctx: &RequestContext,
-        req: ModelRequest,
+        request: ModelRequest,
     ) -> Result<ModelResponse, ModelError> {
         if let Ok(mut sent) = self.sent.lock() {
-            sent.push(req);
+            sent.push(request);
         }
         self.next()
     }
@@ -59,10 +59,10 @@ impl ModelProvider for Scripted {
     async fn stream(
         &self,
         ctx: &RequestContext,
-        req: ModelRequest,
+        request: ModelRequest,
         deltas: UnboundedSender<ModelDelta>,
     ) -> Result<ModelResponse, ModelError> {
-        let response = self.generate(ctx, req).await;
+        let response = self.generate(ctx, request).await;
         if self.streams
             && let Ok(done) = &response
         {

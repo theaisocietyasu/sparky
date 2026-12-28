@@ -93,14 +93,14 @@ fn a_long_output_keeps_its_head_and_its_tail() {
 
 #[test]
 fn the_limits_come_from_configuration() {
-    let cfg = SandboxSettings::default();
-    let l = Limits::from(&cfg);
-    assert_eq!(l.runtime, cfg.runtime);
-    assert_eq!(l.image, cfg.image);
-    assert_eq!(l.memory, cfg.memory);
-    assert_eq!(l.timeout.as_secs(), cfg.timeout_secs);
+    let config = SandboxSettings::default();
+    let l = Limits::from(&config);
+    assert_eq!(l.runtime, config.runtime);
+    assert_eq!(l.image, config.image);
+    assert_eq!(l.memory, config.memory);
+    assert_eq!(l.timeout.as_secs(), config.timeout_secs);
     assert!(
-        !cfg.enabled,
+        !config.enabled,
         "a sandbox is offered only when a deployment asks for it"
     );
 }

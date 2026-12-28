@@ -161,7 +161,7 @@ impl Tool for CalculateTool {
             .get("expression")
             .and_then(Value::as_str)
             .map(str::trim)
-            .filter(|e| !e.is_empty());
+            .filter(|expression| !expression.is_empty());
         let content = match expression {
             Some(expr) => {
                 let value = evaluate(expr).map_err(ToolError::InvalidArguments)?;
@@ -237,7 +237,10 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
             {
                 i += 1;
             }
-            let raw: String = chars[start..i].iter().filter(|c| **c != '_').collect();
+            let raw: String = chars[start..i]
+                .iter()
+                .filter(|character| **character != '_')
+                .collect();
             let n = raw
                 .parse::<f64>()
                 .map_err(|_| format!("{raw} is not a number"))?;
@@ -413,8 +416,8 @@ impl Parser {
 
 /// A function applied to its arguments.
 fn apply(name: &str, args: &[f64]) -> Result<f64, String> {
-    let one = |f: fn(f64) -> f64| match args {
-        [x] => Ok(f(*x)),
+    let one = |apply: fn(f64) -> f64| match args {
+        [x] => Ok(apply(*x)),
         _ => Err(format!("{name} takes one number")),
     };
     match name {

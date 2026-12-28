@@ -39,12 +39,12 @@ pub struct MemoryRules {
 
 impl MemoryRules {
     /// The rules from the memory section and the prompt offset.
-    pub fn new(cfg: &MemorySettings, utc_offset_hours: i32) -> Self {
-        let lower = |terms: &[String]| terms.iter().map(|t| t.to_lowercase()).collect();
+    pub fn new(config: &MemorySettings, utc_offset_hours: i32) -> Self {
+        let lower = |terms: &[String]| terms.iter().map(|term| term.to_lowercase()).collect();
         Self {
-            max_chars: cfg.max_chars,
-            refuse_terms: lower(&cfg.refuse_terms),
-            sensitive_terms: lower(&cfg.sensitive_terms),
+            max_chars: config.max_chars,
+            refuse_terms: lower(&config.refuse_terms),
+            sensitive_terms: lower(&config.sensitive_terms),
             utc_offset_hours,
         }
     }
@@ -73,7 +73,7 @@ impl MemoryRules {
         if let Some(term) = self
             .refuse_terms
             .iter()
-            .find(|t| lower.contains(t.as_str()))
+            .find(|term| lower.contains(term.as_str()))
         {
             return Err(format!("text about {term} is never stored"));
         }
@@ -96,7 +96,7 @@ impl MemoryRules {
             || self
                 .sensitive_terms
                 .iter()
-                .any(|t| lower.contains(t.as_str()));
+                .any(|term| lower.contains(term.as_str()));
         Ok(NewMemory {
             kind: args.kind,
             text,
@@ -186,8 +186,8 @@ impl Tool for RememberTool {
     }
 
     async fn call(&self, ctx: &RequestContext, args: Value) -> Result<ToolOutput, ToolError> {
-        let args: RememberArgs =
-            serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments(e.to_string()))?;
+        let args: RememberArgs = serde_json::from_value(args)
+            .map_err(|error| ToolError::InvalidArguments(error.to_string()))?;
         let memory = match self.rules.check(&args) {
             Ok(memory) => memory,
             Err(reason) => return Ok(refused(&reason)),
@@ -196,7 +196,7 @@ impl Tool for RememberTool {
             .store
             .remember(ctx, &memory)
             .await
-            .map_err(|e| ToolError::Failed(e.to_string()))?;
+            .map_err(|error| ToolError::Failed(error.to_string()))?;
         self.trace.emit(
             ctx,
             TraceEvent::MemoryWritten {
@@ -247,23 +247,23 @@ impl Tool for ForgetMemoryTool {
     }
 
     async fn call(&self, ctx: &RequestContext, args: Value) -> Result<ToolOutput, ToolError> {
-        let args: ForgetArgs =
-            serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments(e.to_string()))?;
+        let args: ForgetArgs = serde_json::from_value(args)
+            .map_err(|error| ToolError::InvalidArguments(error.to_string()))?;
         let wanted = args.id.trim().trim_matches(['[', ']']).to_lowercase();
         let held = self
             .store
             .recall(ctx)
             .await
-            .map_err(|e| ToolError::Failed(e.to_string()))?;
+            .map_err(|error| ToolError::Failed(error.to_string()))?;
         // the model only knows the 8 characters we showed it, so we search in this students own
         // memories. it can never hit somebody elses.
-        let found = held.iter().find(|m| short_id(m.id) == wanted);
+        let found = held.iter().find(|memory| short_id(memory.id) == wanted);
         let removed = match found {
             Some(memory) => self
                 .store
                 .forget(ctx, memory.id)
                 .await
-                .map_err(|e| ToolError::Failed(e.to_string()))?,
+                .map_err(|error| ToolError::Failed(error.to_string()))?,
             None => false,
         };
         if removed {
@@ -332,13 +332,13 @@ impl UpcomingSource for MemoryTasks {
         })?;
         Ok(memories
             .into_iter()
-            .filter(|m| m.kind == MemoryKind::Task)
-            .filter_map(|m| {
-                let due = m.expires_at?;
+            .filter(|memory| memory.kind == MemoryKind::Task)
+            .filter_map(|memory| {
+                let due = memory.expires_at?;
                 (due >= from && due <= until).then_some(UpcomingItem {
                     at: due,
                     all_day: true,
-                    title: m.content,
+                    title: memory.content,
                     detail: None,
                     url: None,
                 })

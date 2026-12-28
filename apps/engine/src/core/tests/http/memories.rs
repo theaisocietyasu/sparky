@@ -79,7 +79,7 @@ async fn post(router: &axum::Router, path: &str, token: &str, body: Value) -> (S
     };
     let response = match router.clone().oneshot(request).await {
         Ok(response) => response,
-        Err(e) => match e {},
+        Err(error) => match error {},
     };
     let status = response.status();
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)

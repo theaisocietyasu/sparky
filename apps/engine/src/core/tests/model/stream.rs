@@ -67,13 +67,13 @@ async fn reasoning_and_text_arrive_as_deltas_and_the_whole_completion_is_returne
         "[DONE]",
     ])
     .await;
-    let (tx, mut rx) = unbounded_channel();
-    let response = chat(&url).stream(&ctx(), request(), tx).await;
+    let (delta_sender, mut received) = unbounded_channel();
+    let response = chat(&url).stream(&ctx(), request(), delta_sender).await;
     let Ok(response) = response else {
         unreachable!("the stream completed, got {response:?}")
     };
     let mut deltas = Vec::new();
-    while let Ok(delta) = rx.try_recv() {
+    while let Ok(delta) = received.try_recv() {
         deltas.push(delta);
     }
     assert_eq!(
@@ -101,8 +101,8 @@ async fn a_streamed_tool_call_comes_back_whole_and_a_length_stop_is_reported() {
         "[DONE]",
     ])
     .await;
-    let (tx, _rx) = unbounded_channel();
-    let response = chat(&url).stream(&ctx(), request(), tx).await;
+    let (delta_sender, _deltas) = unbounded_channel();
+    let response = chat(&url).stream(&ctx(), request(), delta_sender).await;
     let Ok(response) = response else {
         unreachable!("the stream completed, got {response:?}")
     };
@@ -117,8 +117,8 @@ async fn a_streamed_tool_call_comes_back_whole_and_a_length_stop_is_reported() {
         "[DONE]",
     ])
     .await;
-    let (tx, _rx) = unbounded_channel();
-    let response = chat(&url).stream(&ctx(), request(), tx).await;
+    let (delta_sender, _deltas) = unbounded_channel();
+    let response = chat(&url).stream(&ctx(), request(), delta_sender).await;
     assert!(
         response.is_ok_and(|r| r.finish_reason == FinishReason::Length && r.content.is_empty()),
         "a completion that ran out of room says so"

@@ -42,8 +42,8 @@ pub enum RunError {
     Setup(String),
 }
 
-fn setup(e: impl std::fmt::Display) -> RunError {
-    RunError::Setup(e.to_string())
+fn setup(error: impl std::fmt::Display) -> RunError {
+    RunError::Setup(error.to_string())
 }
 
 /// The registry name and version of a file named namespace__name@version.webc.
@@ -94,8 +94,8 @@ pub fn main(args: &[String]) -> i32 {
             let _ = std::io::stderr().write_all(&ran.stderr);
             ran.exit_code
         }
-        Err(e) => {
-            let _ = writeln!(std::io::stderr(), "sandbox: {e}");
+        Err(error) => {
+            let _ = writeln!(std::io::stderr(), "sandbox: {error}");
             SETUP_FAILED
         }
     }
@@ -200,7 +200,7 @@ async fn run_in(
     .map_err(setup)?;
     let exit_code = match ended {
         Ok(()) => 0,
-        Err(e) => exit_code(&e).ok_or_else(|| setup(format!("{e:#}")))?,
+        Err(error) => exit_code(&error).ok_or_else(|| setup(format!("{error:#}")))?,
     };
     Ok(Ran {
         exit_code,
@@ -214,7 +214,7 @@ fn exit_code(error: &anyhow::Error) -> Option<i32> {
     error.chain().find_map(|cause| {
         cause
             .downcast_ref::<wasmer_wasix::WasiError>()
-            .and_then(|e| match e {
+            .and_then(|error| match error {
                 wasmer_wasix::WasiError::Exit(code) => Some(code.raw()),
                 _ => None,
             })

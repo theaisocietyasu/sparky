@@ -49,7 +49,7 @@ pub fn kind_of(name: &str, mcp_names: &[String]) -> Kind {
     if name == SANDBOX {
         return Kind::Sandbox;
     }
-    if mcp_names.iter().any(|m| m == name) {
+    if mcp_names.iter().any(|mcp_name| mcp_name == name) {
         return Kind::Mcp;
     }
     Kind::Tool
@@ -59,11 +59,11 @@ pub fn kind_of(name: &str, mcp_names: &[String]) -> Kind {
 pub fn from_definitions(definitions: &[ToolDefinition], mcp_names: &[String]) -> Vec<Capability> {
     definitions
         .iter()
-        .map(|d| Capability {
-            name: d.name.clone(),
-            kind: kind_of(&d.name, mcp_names),
-            description: d.description.clone(),
-            risk: d.risk,
+        .map(|definition| Capability {
+            name: definition.name.clone(),
+            kind: kind_of(&definition.name, mcp_names),
+            description: definition.description.clone(),
+            risk: definition.risk,
         })
         .collect()
 }

@@ -23,12 +23,16 @@ fn spans_of_one_turn() -> Vec<SpanData> {
         .build();
     let subscriber = tracing_subscriber::registry()
         .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("test")));
-    let cfg = AgentConfig {
+    let config = AgentConfig {
         provider_name: "llama.cpp".into(),
         model_name: "qwen".into(),
         ..AgentConfig::default()
     };
-    let (agent, _) = agent(Scripted::new(vec![Ok(text("hello"))]), ToolSet::new(), cfg);
+    let (agent, _) = agent(
+        Scripted::new(vec![Ok(text("hello"))]),
+        ToolSet::new(),
+        config,
+    );
     let ctx = ctx();
     let Ok(rt) = tokio::runtime::Builder::new_current_thread()
         .enable_all()

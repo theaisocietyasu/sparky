@@ -45,11 +45,11 @@ impl Default for RiskPolicy {
 }
 
 impl From<&crate::core::config::Policy> for RiskPolicy {
-    fn from(cfg: &crate::core::config::Policy) -> Self {
+    fn from(config: &crate::core::config::Policy) -> Self {
         Self::new(
-            cfg.write_roles.clone(),
-            cfg.allow_authenticated_reads,
-            cfg.confirm_from,
+            config.write_roles.clone(),
+            config.allow_authenticated_reads,
+            config.confirm_from,
         )
     }
 }

@@ -21,24 +21,24 @@ use crate::routes::session::WEB_CHANNEL;
 pub async fn reset(
     State(state): State<ChatState>,
     headers: HeaderMap,
-    Json(mut req): Json<ResetRequest>,
+    Json(mut request): Json<ResetRequest>,
 ) -> Response {
     match caller(&headers, &state.service_token, state.web.as_ref()) {
         Ok(Caller::Service) => {}
         Ok(Caller::Web(session)) => {
-            req.user = session.user_id;
-            req.tenant = None;
-            WEB_CHANNEL.clone_into(&mut req.channel);
+            request.user = session.user_id;
+            request.tenant = None;
+            WEB_CHANNEL.clone_into(&mut request.channel);
         }
         Err(refused) => return refused,
     }
-    if !state.rate_limit.allow(&req.user) {
-        return too_many(&req.user);
+    if !state.rate_limit.allow(&request.user) {
+        return too_many(&request.user);
     }
-    if req.user.trim().is_empty() {
+    if request.user.trim().is_empty() {
         return (StatusCode::BAD_REQUEST, "user_id is empty").into_response();
     }
-    if req.channel.trim().is_empty() {
+    if request.channel.trim().is_empty() {
         return (StatusCode::BAD_REQUEST, "channel_id is empty").into_response();
     }
     let Some(store) = &state.conversations else {
@@ -48,15 +48,17 @@ pub async fn reset(
         )
             .into_response();
     };
-    let tenant = req.tenant.unwrap_or_else(|| state.default_tenant.clone());
-    let ctx = RequestContext::new(tenant, req.user, state.request_budget);
-    match store.end(&ctx, &req.channel).await {
+    let tenant = request
+        .tenant
+        .unwrap_or_else(|| state.default_tenant.clone());
+    let ctx = RequestContext::new(tenant, request.user, state.request_budget);
+    match store.end(&ctx, &request.channel).await {
         Ok(ended) => {
             tracing::info!(user = %ctx.user_id, ended, "conversations reset");
             Json(ResetResponse { ended }).into_response()
         }
-        Err(e) => {
-            tracing::error!(error = %e, "conversation reset failed");
+        Err(error) => {
+            tracing::error!(%error, "conversation reset failed");
             Failure::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 ctx.request_id,
@@ -73,7 +75,7 @@ fn web_context(
     headers: &HeaderMap,
     id: Option<&str>,
 ) -> Result<RequestContext, Response> {
-    let Some(session) = state.web.as_ref().and_then(|w| w.session(headers)) else {
+    let Some(session) = state.web.as_ref().and_then(|web| web.session(headers)) else {
         return Err((StatusCode::UNAUTHORIZED, "sign in first").into_response());
     };
     if !state.rate_limit.allow(&session.user_id) {
@@ -138,7 +140,7 @@ pub async fn list(State(state): State<ChatState>, headers: HeaderMap) -> Respons
             }
             Json(list).into_response()
         }
-        Err(e) => unavailable(&ctx, &e),
+        Err(error) => unavailable(&ctx, &error),
     }
 }
 
@@ -153,8 +155,8 @@ pub async fn home(State(state): State<ChatState>, headers: HeaderMap) -> Respons
     let Some(store) = &state.conversations else {
         return StatusCode::NOT_IMPLEMENTED.into_response();
     };
-    if let Err(e) = store.ensure(&ctx, WEB_CHANNEL).await {
-        return unavailable(&ctx, &e);
+    if let Err(error) = store.ensure(&ctx, WEB_CHANNEL).await {
+        return unavailable(&ctx, &error);
     }
     // The welcome is written once; a failure leaves home empty and is tried again next time.
     if let Err(error) = welcome(store.as_ref(), &ctx, &state.home.welcome).await {
@@ -181,30 +183,30 @@ pub async fn read(
         // 404 also when it exists but belongs to somebody else. a 403 would tell you that you
         // guessed a real id.
         Ok(false) => return (StatusCode::NOT_FOUND, "no conversation by that id").into_response(),
-        Err(e) => return unavailable(&ctx, &e),
+        Err(error) => return unavailable(&ctx, &error),
     }
     match store.load(&ctx, state.web_lists.turns).await {
         Ok(stored) => {
             let turns: Vec<Turn> = stored
                 .into_iter()
-                .filter_map(|s| {
-                    let role = match s.message.role {
+                .filter_map(|stored| {
+                    let role = match stored.message.role {
                         Role::User => "user",
                         Role::Assistant => "assistant",
                         _ => return None,
                     };
-                    let text = s.message.content.trim();
+                    let text = stored.message.content.trim();
                     (!text.is_empty()).then(|| Turn {
-                        position: s.position,
+                        position: stored.position,
                         role: role.to_owned(),
                         text: text.to_owned(),
-                        notice: s.message.notice.clone(),
+                        notice: stored.message.notice.clone(),
                     })
                 })
                 .collect();
             Json(turns).into_response()
         }
-        Err(e) => unavailable(&ctx, &e),
+        Err(error) => unavailable(&ctx, &error),
     }
 }
 
@@ -224,6 +226,6 @@ pub async fn delete(
     match store.delete(&ctx).await {
         Ok(true) => Json(serde_json::json!({ "deleted": true })).into_response(),
         Ok(false) => (StatusCode::NOT_FOUND, "no conversation by that id").into_response(),
-        Err(e) => unavailable(&ctx, &e),
+        Err(error) => unavailable(&ctx, &error),
     }
 }

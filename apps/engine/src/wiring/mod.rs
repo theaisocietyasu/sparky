@@ -74,112 +74,115 @@ struct Stores {
 // read this one top to bottom and you know how sparky is built: model, stores, tools, prompt,
 // agent, background loop, http.
 /// Serves until shutdown.
-pub async fn serve(cfg: Config) -> anyhow::Result<()> {
-    let chat_client = rig_openai::client(&cfg.model.base_url, &cfg.model.api_key)
-        .map_err(|e| anyhow::anyhow!("model client: {e}"))?;
+pub async fn serve(config: Config) -> anyhow::Result<()> {
+    let chat_client = rig_openai::client(&config.model.base_url, &config.model.api_key)
+        .map_err(|error| anyhow::anyhow!("model client: {error}"))?;
     let chat = Arc::new(RigChat::new(
         chat_client,
-        &cfg.model.name,
-        cfg.model.additional_params()?,
+        &config.model.name,
+        config.model.additional_params()?,
     ));
-    fits_the_slot(&cfg).await?;
-    let model: Arc<dyn ModelProvider> = if cfg.agent.model_slots == 0 {
+    fits_the_slot(&config).await?;
+    let model: Arc<dyn ModelProvider> = if config.agent.model_slots == 0 {
         chat
     } else {
         Arc::new(Limited::new(
             chat,
-            cfg.agent.model_slots,
-            Duration::from_secs(cfg.agent.model_queue_wait_secs),
+            config.agent.model_slots,
+            Duration::from_secs(config.agent.model_queue_wait_secs),
         ))
     };
 
     let trace: Arc<dyn TraceSink> =
-        Arc::new(Fanout::new(trace_sink(&cfg)?).with_style(cfg.agent.progress_style()));
+        Arc::new(Fanout::new(trace_sink(&config)?).with_style(config.agent.progress_style()));
 
     // better to not start at all than to start broken and find out from a student.
     // Every configured dependency must be reachable at boot.
-    let stores = store::stores(&cfg, platform::platform(&cfg)?).await?;
-    let sandbox = sandbox(&cfg).await?;
+    let stores = store::stores(&config, platform::platform(&config)?).await?;
+    let sandbox = sandbox(&config).await?;
     let (tools, mcp_names, upcoming) = build_tools(
-        &cfg,
+        &config,
         Arc::clone(&stores.queries),
         sandbox.clone(),
         Personal {
             canvas: stores.canvas.clone(),
             reminders: stores.reminders.clone(),
-            memory: memory_tools(&cfg, &stores, &trace),
+            memory: memory_tools(&config, &stores, &trace),
             chats: Some(Arc::clone(&stores.conversations)),
             pages: stores.discovery.clone(),
             nudges: stores
                 .nudges
                 .clone()
-                .map(|store| (store, background::defaults(&cfg))),
+                .map(|store| (store, background::defaults(&config))),
         },
     )
     .await?;
     // Measured at boot with every tool offered, which is the largest the section ever gets.
     let definitions = tools.definitions();
     let capabilities = capability::render(&capability::from_definitions(&definitions, &mcp_names));
-    fits_the_prompt(&cfg, &tools, &capabilities)?;
-    let system_prompt = cfg.system_prompt(SYSTEM_PROMPT)?;
-    fits_the_sections(&cfg, &system_prompt, &capabilities, &tools)?;
+    fits_the_prompt(&config, &tools, &capabilities)?;
+    let system_prompt = config.system_prompt(SYSTEM_PROMPT)?;
+    fits_the_sections(&config, &system_prompt, &capabilities, &tools)?;
     // The tool names the guardrail keeps out of answers.
-    let tool_names: Vec<String> = definitions.iter().map(|d| d.name.clone()).collect();
+    let tool_names: Vec<String> = definitions
+        .iter()
+        .map(|definition| definition.name.clone())
+        .collect();
 
-    let agent_cfg = agent_config(&cfg);
+    let agent_cfg = agent_config(&config);
 
-    let home = home_rules(&cfg, &model);
-    let grounding = grounding(&cfg, &model);
+    let home = home_rules(&config, &model);
+    let grounding = grounding(&config, &model);
     let deps = AgentDeps {
-        compactor: compactor(&cfg, &model),
-        guardrail: guardrail(&cfg, &tool_names),
+        compactor: compactor(&config, &model),
+        guardrail: guardrail(&config, &tool_names),
         model,
         tools,
-        policy: Arc::new(RiskPolicy::from(&cfg.policy)),
+        policy: Arc::new(RiskPolicy::from(&config.policy)),
         trace,
         conversations: Some(Arc::clone(&stores.conversations)),
         memory: Some(Arc::clone(&stores.memory)),
         confirmations: Some(Arc::clone(&stores.confirmations)),
         sandbox: sandbox.clone(),
         files: Some(Arc::new(
-            HttpFiles::new(cfg.agent.file_hosts.clone(), cfg.agent.max_file_bytes)
-                .map_err(|e| anyhow::anyhow!("attachments: {e}"))?,
+            HttpFiles::new(config.agent.file_hosts.clone(), config.agent.max_file_bytes)
+                .map_err(|error| anyhow::anyhow!("attachments: {error}"))?,
         ) as Arc<dyn FileSource>),
     };
     let mut agent = Agent::new(deps, agent_cfg, system_prompt)
-        .with_prompt_text(PromptText::from(&cfg.prompt))
+        .with_prompt_text(PromptText::from(&config.prompt))
         .with_mcp_names(mcp_names);
     if let Some(grounding) = grounding {
         agent = agent.with_grounding(grounding);
     }
     if let Some(admin) = &stores.admin {
-        let tenant = cfg.discord.guild_id.to_string();
+        let tenant = config.discord.guild_id.to_string();
         let restored = crate::routes::admin::restore(admin.as_ref(), &tenant, &agent)
             .await
-            .map_err(|e| anyhow::anyhow!("admin changes: {e}"))?;
+            .map_err(|error| anyhow::anyhow!("admin changes: {error}"))?;
         tracing::info!(restored, "admin changes applied");
     }
 
-    background::start(&cfg, &agent, &stores, upcoming)?;
-    let router = http_router(&cfg, agent, stores, sandbox, home)?;
+    background::start(&config, &agent, &stores, upcoming)?;
+    let router = http_router(&config, agent, stores, sandbox, home)?;
 
-    let listener = tokio::net::TcpListener::bind(&cfg.app.http_addr).await?;
-    tracing::info!(addr = %cfg.app.http_addr, "listening");
+    let listener = tokio::net::TcpListener::bind(&config.app.http_addr).await?;
+    tracing::info!(addr = %config.app.http_addr, "listening");
     until_shutdown(
         listener,
         router,
-        Duration::from_secs(cfg.http.shutdown_grace_secs),
+        Duration::from_secs(config.http.shutdown_grace_secs),
     )
     .await
 }
 
 /// The store and trace the memory tools write to, when memory.tools is on.
 fn memory_tools(
-    cfg: &Config,
+    config: &Config,
     stores: &Stores,
     trace: &Arc<dyn TraceSink>,
 ) -> Option<(Arc<dyn MemoryStore>, Arc<dyn TraceSink>)> {
-    if !cfg.memory.tools {
+    if !config.memory.tools {
         return None;
     }
     Some((Arc::clone(&stores.memory), Arc::clone(trace)))

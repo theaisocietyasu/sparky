@@ -77,7 +77,7 @@ impl NudgeKind {
 
     /// Parses a database or wire value.
     pub fn parse(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|k| k.as_str() == s)
+        Self::ALL.into_iter().find(|kind| kind.as_str() == s)
     }
 }
 

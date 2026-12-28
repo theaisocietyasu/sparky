@@ -70,8 +70,8 @@ impl Sampling {
                     .map(Value::Number),
             );
         }
-        put("top_k", self.top_k.map(|v| Value::Number(v.into())));
-        put("seed", self.seed.map(|v| Value::Number(v.into())));
+        put("top_k", self.top_k.map(|value| Value::Number(value.into())));
+        put("seed", self.seed.map(|value| Value::Number(value.into())));
         if !self.stop.is_empty() {
             map.insert("stop".to_owned(), Value::from(self.stop.clone()));
         }
@@ -131,10 +131,11 @@ impl Model {
             .extra_params_json
             .as_deref()
             .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .filter(|text| !text.is_empty())
         {
-            let Value::Object(extra) = serde_json::from_str(raw)
-                .map_err(|e| ConfigError::Invalid(format!("model.extra_params_json: {e}")))?
+            let Value::Object(extra) = serde_json::from_str(raw).map_err(|error| {
+                ConfigError::Invalid(format!("model.extra_params_json: {error}"))
+            })?
             else {
                 return Err(ConfigError::Invalid(
                     "model.extra_params_json must be a JSON object".into(),
@@ -201,7 +202,7 @@ impl Platform {
         self.mcp_url
             .as_deref()
             .map(str::trim)
-            .filter(|u| !u.is_empty())
+            .filter(|url| !url.is_empty())
     }
 }
 
@@ -216,7 +217,7 @@ pub fn validate_model(model: &Model) -> Result<(), ConfigError> {
         .sampling
         .floats()
         .into_iter()
-        .find(|(_, value)| value.is_some_and(|v| !v.is_finite()))
+        .find(|(_, value)| value.is_some_and(|value| !value.is_finite()))
     {
         return Err(ConfigError::Invalid(format!(
             "model.sampling.{key} must be a finite number"

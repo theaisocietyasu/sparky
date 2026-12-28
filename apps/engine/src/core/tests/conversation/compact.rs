@@ -186,7 +186,7 @@ async fn history_over_budget_is_replaced_by_one_turn_that_is_kept() {
         ))]))),
         guardrail: None,
     };
-    let cfg = AgentConfig {
+    let config = AgentConfig {
         budget: Budget {
             history: 200,
             ..Budget::default()
@@ -194,7 +194,7 @@ async fn history_over_budget_is_replaced_by_one_turn_that_is_kept() {
         history_keep: 80,
         ..AgentConfig::default()
     };
-    let agent = Agent::new(deps, cfg, "sys");
+    let agent = Agent::new(deps, config, "sys");
     let Ok(answer) = agent.run(&ctx(), "and now?").await else {
         unreachable!("the run completed")
     };
@@ -235,14 +235,14 @@ async fn a_failed_compaction_leaves_the_run_working() {
         compactor: Some(Arc::new(compactor(Vec::new()))),
         guardrail: None,
     };
-    let cfg = AgentConfig {
+    let config = AgentConfig {
         budget: Budget {
             history: 200,
             ..Budget::default()
         },
         ..AgentConfig::default()
     };
-    let agent = Agent::new(deps, cfg, "sys");
+    let agent = Agent::new(deps, config, "sys");
     let Ok(answer) = agent.run(&ctx(), "and now?").await else {
         unreachable!("a failed compaction does not fail the request")
     };
@@ -286,7 +286,7 @@ fn agent_over(
         )))),
         guardrail: None,
     };
-    let cfg = AgentConfig {
+    let config = AgentConfig {
         budget: Budget {
             history,
             ..Budget::default()
@@ -294,7 +294,7 @@ fn agent_over(
         history_keep: keep,
         ..AgentConfig::default()
     };
-    Agent::new(deps, cfg, "sys")
+    Agent::new(deps, config, "sys")
 }
 
 fn contents(

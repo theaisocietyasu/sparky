@@ -30,7 +30,12 @@ impl Agent {
         text: String,
         confirmation: Option<ConfirmationRequest>,
     ) -> Result<Answer, AgentError> {
-        let said: Vec<Message> = run.new_turns.iter().filter(|m| said(m)).cloned().collect();
+        let said: Vec<Message> = run
+            .new_turns
+            .iter()
+            .filter(|message| said(message))
+            .cloned()
+            .collect();
         // we save before building the answer, so even a turn that failed or got cancelled keeps
         // the question. otherwise the student types "try again" and sparky has no idea what
         // "again" is.

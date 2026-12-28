@@ -40,10 +40,10 @@ impl ConfirmationStore for SqliteConfirmations {
         ttl: Duration,
     ) -> Result<(), StoreError> {
         let now = Utc::now();
-        let ttl =
-            chrono::Duration::from_std(ttl).map_err(|e| StoreError::Database(e.to_string()))?;
-        let action =
-            serde_json::to_string(pending).map_err(|e| StoreError::Database(e.to_string()))?;
+        let ttl = chrono::Duration::from_std(ttl)
+            .map_err(|error| StoreError::Database(error.to_string()))?;
+        let action = serde_json::to_string(pending)
+            .map_err(|error| StoreError::Database(error.to_string()))?;
         sqlx::query(
             "INSERT INTO pending_actions \
              (token, tenant_id, user_id, action, payload_hash, status, created_at, expires_at) \
@@ -93,6 +93,6 @@ impl ConfirmationStore for SqliteConfirmations {
         let action: String = row.try_get("action").map_err(database)?;
         serde_json::from_str(&action)
             .map(Some)
-            .map_err(|e| StoreError::Database(format!("pending action: {e}")))
+            .map_err(|error| StoreError::Database(format!("pending action: {error}")))
     }
 }

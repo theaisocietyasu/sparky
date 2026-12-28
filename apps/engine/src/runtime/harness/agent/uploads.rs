@@ -33,9 +33,9 @@ pub fn terms(question: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for word in question
         .to_lowercase()
-        .split(|c: char| !c.is_ascii_alphanumeric())
+        .split(|character: char| !character.is_ascii_alphanumeric())
     {
-        if word.len() >= 3 && !COMMON.contains(&word) && !out.iter().any(|w| w == word) {
+        if word.len() >= 3 && !COMMON.contains(&word) && !out.iter().any(|seen| seen == word) {
             out.push(word.to_owned());
         }
         if out.len() == 12 {
@@ -101,11 +101,14 @@ for _,i in ranked:
 
 /// What the conversion printed: OCR use, character count, preview, and matching passages.
 pub fn converted(stdout: &str) -> Converted {
-    let ocr = stdout.lines().next().is_some_and(|l| l.trim() == "OCR");
+    let ocr = stdout
+        .lines()
+        .next()
+        .is_some_and(|line| line.trim() == "OCR");
     let chars = stdout
         .lines()
-        .find_map(|l| l.trim().strip_prefix("CHARS "))
-        .and_then(|n| n.trim().parse().ok())
+        .find_map(|line| line.trim().strip_prefix("CHARS "))
+        .and_then(|count| count.trim().parse().ok())
         .unwrap_or(0);
     let after = |marker: &str| stdout.split_once(marker).map_or("", |(_, rest)| rest);
     let preview = after("=== PREVIEW\n")
@@ -191,12 +194,13 @@ impl Agent {
                     self.sandbox_line(file, bytes, &path, &session, text)
                 }
                 Ok((bytes, Opened::Inline(Ok(text)))) => {
-                    let matches = read::passages(&text, &terms(input), self.cfg.upload_match_chars);
+                    let matches =
+                        read::passages(&text, &terms(input), self.config.upload_match_chars);
                     described(&self.prompt.upload_inline_line, file, bytes)
                         .replace("{chars}", &text.chars().count().to_string())
                         .replace(
                             "{preview}",
-                            &read::preview(&text, self.cfg.upload_preview_chars),
+                            &read::preview(&text, self.config.upload_preview_chars),
                         )
                         .replace("{matches}", &or_none(matches))
                 }
@@ -247,7 +251,10 @@ impl Agent {
         let Some(files) = &self.deps.files else {
             return Err("files cannot be opened here".to_owned());
         };
-        files.fetch(ctx, file).await.map_err(|e| e.to_string())
+        files
+            .fetch(ctx, file)
+            .await
+            .map_err(|error| error.to_string())
     }
 
     /// Gets one file and opens it in the sandbox when there is one, else reads it in the engine.
@@ -260,7 +267,11 @@ impl Agent {
     ) -> Result<(usize, Opened), String> {
         let bytes = self.bytes(ctx, file).await?;
         let size = bytes.len();
-        let sandbox = self.deps.sandbox.as_ref().filter(|s| s.enabled());
+        let sandbox = self
+            .deps
+            .sandbox
+            .as_ref()
+            .filter(|sandbox| sandbox.enabled());
         let Some(sandbox) = sandbox else {
             let owned = file.clone();
             let text = tokio::task::spawn_blocking(move || read::text(&owned, &bytes))
@@ -273,7 +284,7 @@ impl Agent {
             let path = sandbox
                 .put(ctx, session, &name, &bytes)
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|error| error.to_string())?;
             let owned = file.clone();
             let text = tokio::task::spawn_blocking(move || read::text(&owned, &bytes))
                 .await
@@ -291,8 +302,8 @@ impl Agent {
                 (
                     false,
                     text.chars().count(),
-                    read::preview(&text, self.cfg.upload_preview_chars),
-                    read::passages(&text, &terms(input), self.cfg.upload_match_chars),
+                    read::preview(&text, self.config.upload_preview_chars),
+                    read::passages(&text, &terms(input), self.config.upload_match_chars),
                 )
             });
             return Ok((size, Opened::Sandbox(path, text)));
@@ -300,14 +311,14 @@ impl Agent {
         let path = sandbox
             .put(ctx, session, &name, &bytes)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|error| error.to_string())?;
         let request = SandboxRequest {
             command: to_text(
                 &path,
                 &terms(input),
-                self.cfg.upload_preview_chars,
-                self.cfg.upload_match_chars,
-                self.cfg.upload_ocr_pages,
+                self.config.upload_preview_chars,
+                self.config.upload_match_chars,
+                self.config.upload_ocr_pages,
             ),
             session: Some(session.to_owned()),
         };

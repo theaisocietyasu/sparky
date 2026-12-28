@@ -82,7 +82,7 @@ fn failed(error: impl std::fmt::Display, what: &str) -> ToolError {
 }
 
 fn kind_names() -> Vec<&'static str> {
-    NudgeKind::ALL.iter().map(|k| k.as_str()).collect()
+    NudgeKind::ALL.iter().map(|kind| kind.as_str()).collect()
 }
 
 impl SettingsStores {
@@ -102,7 +102,7 @@ impl SettingsStores {
         let prefs = store
             .prefs(who)
             .await
-            .map_err(|e| failed(e, "read nudge settings"))?;
+            .map_err(|error| failed(error, "read nudge settings"))?;
         Ok(prefs.or_else(|| self.nudge_defaults.clone()))
     }
 
@@ -119,7 +119,7 @@ impl SettingsStores {
                     prefs.quiet_start, prefs.quiet_end
                 )
             };
-            let off: Vec<&str> = prefs.off.iter().map(|k| k.as_str()).collect();
+            let off: Vec<&str> = prefs.off.iter().map(|kind| kind.as_str()).collect();
             let _ = writeln!(
                 out,
                 "Check-ins: {quiet}; switched off: {}.",
@@ -134,7 +134,7 @@ impl SettingsStores {
             let linked = feeds
                 .load(&ctx.user_id)
                 .await
-                .map_err(|e| failed(e, "read the Canvas link"))?
+                .map_err(|error| failed(error, "read the Canvas link"))?
                 .is_some();
             let _ = writeln!(
                 out,
@@ -201,7 +201,7 @@ impl SettingsStores {
             )));
         }
         self.change(ctx, |prefs| {
-            prefs.off.retain(|k| !parsed.contains(k));
+            prefs.off.retain(|kind| !parsed.contains(kind));
             if !on {
                 prefs.off.extend(parsed.iter().copied());
             }
@@ -227,7 +227,7 @@ impl SettingsStores {
         store
             .set_prefs(&who, &prefs)
             .await
-            .map_err(|e| failed(e, "keep nudge settings"))?;
+            .map_err(|error| failed(error, "keep nudge settings"))?;
         Ok(format!("Saved. {}", self.summary(ctx).await?))
     }
 
@@ -283,7 +283,7 @@ impl Tool for SettingsTool {
 
     async fn call(&self, ctx: &RequestContext, args: Value) -> Result<ToolOutput, ToolError> {
         let args: SettingsArgs = serde_json::from_value(args)
-            .map_err(|e| ToolError::InvalidArguments(format!("settings arguments: {e}")))?;
+            .map_err(|error| ToolError::InvalidArguments(format!("settings arguments: {error}")))?;
         let s = &self.stores;
         let content = match args.action.as_str() {
             "show" => s.summary(ctx).await?,
@@ -326,7 +326,7 @@ impl Tool for DisconnectTool {
         let account = args
             .get("account")
             .and_then(Value::as_str)
-            .map_or_default(|a| a.trim().to_ascii_lowercase());
+            .map_or_default(|action| action.trim().to_ascii_lowercase());
         let s = &self.stores;
         let Some(feeds) = s.canvas.as_ref().filter(|_| account == "canvas") else {
             return Err(ToolError::InvalidArguments(format!(
@@ -337,7 +337,7 @@ impl Tool for DisconnectTool {
         let removed = feeds
             .delete(&ctx.user_id)
             .await
-            .map_err(|e| failed(e, "unlink Canvas"))?;
+            .map_err(|error| failed(error, "unlink Canvas"))?;
         Ok(text(if removed {
             format!("Unlinked {account}.")
         } else {

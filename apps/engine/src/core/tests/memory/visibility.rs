@@ -9,8 +9,8 @@ use crate::core::types::conversation::Visibility;
 /// What one turn recalled: memory store calls and the memories the answer reports.
 async fn recalls(visibility: Visibility) -> (usize, Vec<String>) {
     let memory = Arc::new(Recalling::default());
-    let cfg = AgentConfig::default();
-    let agent = agent_recalling(Scripted::new(vec![Ok(text("hi"))]), cfg, memory.clone());
+    let config = AgentConfig::default();
+    let agent = agent_recalling(Scripted::new(vec![Ok(text("hi"))]), config, memory.clone());
     let answered = agent
         .run(&ctx().with_visibility(visibility), "what do I study")
         .await;

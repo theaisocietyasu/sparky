@@ -45,7 +45,9 @@ impl Limited {
         };
         match permit {
             Ok(Ok(permit)) => Ok(permit),
-            Ok(Err(e)) => Err(ModelError::Transport(format!("model limiter closed: {e}"))),
+            Ok(Err(error)) => Err(ModelError::Transport(format!(
+                "model limiter closed: {error}"
+            ))),
             Err(_) => Err(ModelError::Busy),
         }
     }
@@ -56,19 +58,19 @@ impl ModelProvider for Limited {
     async fn generate(
         &self,
         ctx: &RequestContext,
-        req: ModelRequest,
+        request: ModelRequest,
     ) -> Result<ModelResponse, ModelError> {
         let _permit = self.admit(ctx).await?;
-        self.inner.generate(ctx, req).await
+        self.inner.generate(ctx, request).await
     }
 
     async fn stream(
         &self,
         ctx: &RequestContext,
-        req: ModelRequest,
+        request: ModelRequest,
         deltas: UnboundedSender<ModelDelta>,
     ) -> Result<ModelResponse, ModelError> {
         let _permit = self.admit(ctx).await?;
-        self.inner.stream(ctx, req, deltas).await
+        self.inner.stream(ctx, request, deltas).await
     }
 }

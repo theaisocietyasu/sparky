@@ -34,7 +34,7 @@ impl Rules {
     // everywhere.
     /// Protects the tool names that hold an underscore; a one-word name is an ordinary word.
     pub fn protect_tools(&mut self, names: &[String]) {
-        self.protect(names.iter().filter(|n| n.contains('_')).cloned());
+        self.protect(names.iter().filter(|name| name.contains('_')).cloned());
     }
 
     /// Adds terms to protect from answers, lowercased, keeping each once and ignoring empties.
@@ -55,21 +55,21 @@ impl Default for Rules {
 }
 
 impl From<&crate::core::config::Guardrail> for Rules {
-    fn from(cfg: &crate::core::config::Guardrail) -> Self {
+    fn from(config: &crate::core::config::Guardrail) -> Self {
         Self {
-            denied_phrases: cfg
+            denied_phrases: config
                 .denied_phrases
                 .iter()
-                .map(|p| p.to_lowercase())
+                .map(|phrase| phrase.to_lowercase())
                 .collect(),
-            protected_terms: cfg
+            protected_terms: config
                 .protected_terms
                 .iter()
-                .map(|p| p.to_lowercase())
+                .map(|phrase| phrase.to_lowercase())
                 .collect(),
-            redaction: cfg.redaction.clone(),
-            max_answer_chars: cfg.max_answer_chars,
-            replacement: cfg.replacement.clone(),
+            redaction: config.redaction.clone(),
+            max_answer_chars: config.max_answer_chars,
+            replacement: config.replacement.clone(),
         }
     }
 }
@@ -103,7 +103,7 @@ impl Guardrail for RuleGuardrail {
             .rules
             .denied_phrases
             .iter()
-            .find(|p| !p.is_empty() && lowered.contains(p.as_str()))
+            .find(|phrase| !phrase.is_empty() && lowered.contains(phrase.as_str()))
         {
             return self.block(format!("denied phrase {phrase}"));
         }
@@ -134,11 +134,11 @@ fn redact_terms(text: &str, terms: &[String], redaction: &str) -> Option<(String
     let chars: Vec<char> = text.chars().collect();
     let mut terms: Vec<Vec<char>> = terms
         .iter()
-        .filter(|t| !t.is_empty())
-        .map(|t| t.chars().collect())
+        .filter(|term| !term.is_empty())
+        .map(|term| term.chars().collect())
         .collect();
     // Longest first, so the longest term matching at a position wins over a shorter prefix.
-    terms.sort_by_key(|t| std::cmp::Reverse(t.len()));
+    terms.sort_by_key(|term| std::cmp::Reverse(term.len()));
     let mut out = String::with_capacity(text.len());
     let mut count = 0;
     let mut i = 0;
@@ -167,18 +167,21 @@ fn matches_at(chars: &[char], i: usize, term: &[char]) -> bool {
         return false;
     }
     if i.checked_sub(1)
-        .and_then(|p| chars.get(p))
-        .is_some_and(|c| is_word(*c))
+        .and_then(|previous| chars.get(previous))
+        .is_some_and(|character| is_word(*character))
     {
         return false;
     }
-    if chars.get(after).is_some_and(|c| is_word(*c)) {
+    if chars
+        .get(after)
+        .is_some_and(|character| is_word(*character))
+    {
         return false;
     }
     chars[i..after]
         .iter()
         .zip(term)
-        .all(|(c, t)| c.eq_ignore_ascii_case(t))
+        .all(|(character, term)| character.eq_ignore_ascii_case(term))
 }
 
 /// Whether a character joins a word, so a term touching it is part of a longer identifier.

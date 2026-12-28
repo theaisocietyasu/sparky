@@ -21,7 +21,7 @@ impl AdminStore for Ledger {
         let mut changes = self
             .changes
             .lock()
-            .map_err(|e| StoreError::Database(e.to_string()))?;
+            .map_err(|error| StoreError::Database(error.to_string()))?;
         let change = AdminChange {
             id: i64::try_from(changes.len()).unwrap_or(0) + 1,
             kind: new.kind,
@@ -38,7 +38,7 @@ impl AdminStore for Ledger {
         let changes = self
             .changes
             .lock()
-            .map_err(|e| StoreError::Database(e.to_string()))?;
+            .map_err(|error| StoreError::Database(error.to_string()))?;
         let mut newest: Vec<AdminChange> = Vec::new();
         for (t, c) in changes.iter().rev() {
             if t == tenant && !newest.iter().any(|n| n.kind == c.kind && n.key == c.key) {
@@ -52,7 +52,7 @@ impl AdminStore for Ledger {
         let changes = self
             .changes
             .lock()
-            .map_err(|e| StoreError::Database(e.to_string()))?;
+            .map_err(|error| StoreError::Database(error.to_string()))?;
         Ok(changes
             .iter()
             .rev()
@@ -66,7 +66,7 @@ impl AdminStore for Ledger {
         let changes = self
             .changes
             .lock()
-            .map_err(|e| StoreError::Database(e.to_string()))?;
+            .map_err(|error| StoreError::Database(error.to_string()))?;
         Ok(changes
             .iter()
             .find(|(t, c)| t == tenant && c.id == id)
@@ -81,7 +81,7 @@ impl AdminStore for Ledger {
         let mut held = self
             .held
             .lock()
-            .map_err(|e| StoreError::Database(e.to_string()))?;
+            .map_err(|error| StoreError::Database(error.to_string()))?;
         let before = held.len();
         held.retain(|h| h.token != token);
         Ok(held.len() < before)

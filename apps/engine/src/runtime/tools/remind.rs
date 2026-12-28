@@ -94,7 +94,7 @@ impl RemindRules {
         self.offset
             .from_local_datetime(&naive)
             .single()
-            .map(|t| t.with_timezone(&Utc))
+            .map(|time| time.with_timezone(&Utc))
             .ok_or_else(|| "at is not a valid local time".to_owned())
     }
 
@@ -165,8 +165,8 @@ impl Tool for RemindTool {
     }
 
     async fn call(&self, ctx: &RequestContext, args: Value) -> Result<ToolOutput, ToolError> {
-        let args: RemindArgs =
-            serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments(e.to_string()))?;
+        let args: RemindArgs = serde_json::from_value(args)
+            .map_err(|error| ToolError::InvalidArguments(error.to_string()))?;
         let reminder = match self.rules.check(&args, Utc::now()) {
             Ok(reminder) => reminder,
             Err(reason) => return Ok(refused(&reason)),
@@ -175,7 +175,7 @@ impl Tool for RemindTool {
             .store
             .add(&ctx.tenant_id, &ctx.user_id, &reminder)
             .await
-            .map_err(|e| ToolError::Failed(e.to_string()))?;
+            .map_err(|error| ToolError::Failed(error.to_string()))?;
         let Some(stored) = stored else {
             return Ok(refused(
                 "the student has the most reminders allowed; cancel one first",
@@ -237,23 +237,23 @@ impl Tool for CancelReminderTool {
     }
 
     async fn call(&self, ctx: &RequestContext, args: Value) -> Result<ToolOutput, ToolError> {
-        let args: CancelArgs =
-            serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments(e.to_string()))?;
+        let args: CancelArgs = serde_json::from_value(args)
+            .map_err(|error| ToolError::InvalidArguments(error.to_string()))?;
         let wanted = args.id.trim().trim_matches(['[', ']']).to_lowercase();
         let all = self
             .store
             .list(&ctx.tenant_id, &ctx.user_id)
             .await
-            .map_err(|e| ToolError::Failed(e.to_string()))?;
+            .map_err(|error| ToolError::Failed(error.to_string()))?;
         let found = all
             .iter()
-            .find(|r| !wanted.is_empty() && r.id.starts_with(&wanted));
+            .find(|reminder| !wanted.is_empty() && reminder.id.starts_with(&wanted));
         let content = match found {
             Some(reminder) => {
                 self.store
                     .cancel(&ctx.tenant_id, &ctx.user_id, &reminder.id)
                     .await
-                    .map_err(|e| ToolError::Failed(e.to_string()))?;
+                    .map_err(|error| ToolError::Failed(error.to_string()))?;
                 format!("Cancelled the reminder: {}.", reminder.text)
             }
             None => "No reminder has that id.".to_owned(),
@@ -304,13 +304,13 @@ impl UpcomingSource for ReminderSource {
             })?;
         Ok(all
             .iter()
-            .filter(|r| r.due_at >= from && r.due_at <= until)
-            .map(|r| UpcomingItem {
-                at: r.due_at,
+            .filter(|reminder| reminder.due_at >= from && reminder.due_at <= until)
+            .map(|reminder| UpcomingItem {
+                at: reminder.due_at,
                 all_day: false,
-                title: format!("[{}] {}", short(r), r.text),
-                detail: (r.repeat != Repeat::Once)
-                    .then(|| format!("repeats {}", r.repeat.as_str())),
+                title: format!("[{}] {}", short(reminder), reminder.text),
+                detail: (reminder.repeat != Repeat::Once)
+                    .then(|| format!("repeats {}", reminder.repeat.as_str())),
                 url: None,
             })
             .collect())

@@ -22,7 +22,7 @@ fn getting_to_know(s: &Sections<'_>) -> bool {
     let known = s
         .memory
         .iter()
-        .filter(|m| matches!(m.kind, MemoryKind::Fact | MemoryKind::Preference))
+        .filter(|memory| matches!(memory.kind, MemoryKind::Fact | MemoryKind::Preference))
         .count();
     known < s.templates.onboarded_at
 }
@@ -111,9 +111,9 @@ pub fn assemble(ctx: &RequestContext, s: &Sections<'_>, budget: Budget) -> Assem
     }
 
     let reply = reply_block(ctx, s, budget.reply, cpt);
-    let reply_cost = reply.as_deref().map_or(0, |b| estimate(b, cpt));
+    let reply_cost = reply.as_deref().map_or(0, |block| estimate(block, cpt));
     let uploads = (!s.uploads.is_empty()).then(|| s.uploads.join("\n\n"));
-    used += uploads.as_deref().map_or(0, |b| estimate(b, cpt));
+    used += uploads.as_deref().map_or(0, |block| estimate(block, cpt));
     let input_only = if s.input.is_empty() {
         0
     } else {
@@ -133,7 +133,10 @@ pub fn assemble(ctx: &RequestContext, s: &Sections<'_>, budget: Budget) -> Assem
 
     let turn_room = budget.total.saturating_sub(used + reply_cost + input_only);
     let turn = fit_turn(s.turn, turn_room, cpt, s.templates.result_cut_line);
-    let turn_cost: usize = turn.iter().map(|m| m.estimated_tokens(cpt)).sum();
+    let turn_cost: usize = turn
+        .iter()
+        .map(|message| message.estimated_tokens(cpt))
+        .sum();
 
     let input_cost = input_only + turn_cost + reply_cost;
 
@@ -166,8 +169,8 @@ fn history_within(history: &[Message], budget: usize, cpt: usize) -> (Vec<Messag
         Some((first, rest)) if first.role == Role::Summary => (Some(first), rest),
         _ => (None, history),
     };
-    let summary = summary.filter(|m| m.estimated_tokens(cpt) <= budget);
-    let mut spent = summary.map_or(0, |m| m.estimated_tokens(cpt));
+    let summary = summary.filter(|message| message.estimated_tokens(cpt) <= budget);
+    let mut spent = summary.map_or(0, |message| message.estimated_tokens(cpt));
     let mut kept: Vec<&Message> = Vec::new();
     for m in rest.iter().rev() {
         let cost = m.estimated_tokens(cpt);
@@ -179,7 +182,10 @@ fn history_within(history: &[Message], budget: usize, cpt: usize) -> (Vec<Messag
     }
     // kept is in reverse right now, so last() is the oldest one we kept. a tool result without
     // the call that asked for it is an error for the model, so drop it.
-    while kept.last().is_some_and(|m| m.role == Role::Tool) {
+    while kept
+        .last()
+        .is_some_and(|message| message.role == Role::Tool)
+    {
         if let Some(dropped) = kept.pop() {
             spent -= dropped.estimated_tokens(cpt);
         }
@@ -191,24 +197,33 @@ fn history_within(history: &[Message], budget: usize, cpt: usize) -> (Vec<Messag
 /// The turns of this request within room tokens, cutting tool results over their share.
 fn fit_turn(turn: &[Message], room: usize, cpt: usize, cut_line: &str) -> Vec<Message> {
     let mut out = turn.to_vec();
-    let cost: usize = out.iter().map(|m| m.estimated_tokens(cpt)).sum();
+    let cost: usize = out
+        .iter()
+        .map(|message| message.estimated_tokens(cpt))
+        .sum();
     if cost <= room {
         return out;
     }
     let fixed: usize = out
         .iter()
-        .filter(|m| m.role != Role::Tool)
-        .map(|m| m.estimated_tokens(cpt))
+        .filter(|message| message.role != Role::Tool)
+        .map(|message| message.estimated_tokens(cpt))
         .sum();
     let mut left = room.saturating_sub(fixed);
     let mut results: Vec<usize> = (0..out.len())
-        .filter(|&i| out.get(i).is_some_and(|m| m.role == Role::Tool))
+        .filter(|&index| {
+            out.get(index)
+                .is_some_and(|message| message.role == Role::Tool)
+        })
         .collect();
     // sharing space fairly: say we have 900 tokens and results of 100, 500 and 800. a flat 300
     // each wastes 200 on the small one. so go smallest first, let it keep what it needs, and
     // split what it didnt use between the others.
     // 100 fits -> 800 left for two -> 400 and 400
-    results.sort_by_key(|&i| out.get(i).map_or(0, |m| m.estimated_tokens(cpt)));
+    results.sort_by_key(|&index| {
+        out.get(index)
+            .map_or(0, |message| message.estimated_tokens(cpt))
+    });
     let mut waiting = results.len();
     for i in results {
         let Some(m) = out.get_mut(i) else {

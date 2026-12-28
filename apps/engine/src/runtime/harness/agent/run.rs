@@ -83,7 +83,8 @@ impl<'a> Run<'a> {
         for citation in found {
             // two different urls can still look like the same chip to a student (same title, same
             // site), so we compare what they would see and not only the url.
-            let shown = |c: &Citation| (c.title.clone(), host(c.url.as_deref()));
+            let shown =
+                |citation: &Citation| (citation.title.clone(), host(citation.url.as_deref()));
             let duplicate = self.tool_sources.iter().any(|kept| {
                 (kept.url.is_some() && kept.url == citation.url) || shown(kept) == shown(&citation)
             });

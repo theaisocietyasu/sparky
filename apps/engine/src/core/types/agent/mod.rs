@@ -103,7 +103,10 @@ impl Answer {
     pub fn citations(&self) -> Vec<Citation> {
         let mut out: Vec<Citation> = Vec::new();
         for source in &self.sources {
-            if !out.iter().any(|c| c.url.is_some() && c.url == source.url) {
+            if !out
+                .iter()
+                .any(|citation| citation.url.is_some() && citation.url == source.url)
+            {
                 out.push(source.clone());
             }
         }

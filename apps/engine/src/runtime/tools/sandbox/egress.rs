@@ -79,7 +79,7 @@ impl ContainerSandbox {
                 &egress.proxy_name,
             ])
             .await;
-        if joined.is_none_or(|j| j == "<nil>" || j.is_empty()) {
+        if joined.is_none_or(|networks| networks == "<nil>" || networks.is_empty()) {
             self.runtime(&["network", "connect", &egress.network, &egress.proxy_name])
                 .await?;
         }

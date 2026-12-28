@@ -103,7 +103,7 @@ pub fn session_name(raw: &str) -> Result<String, SandboxError> {
     }
     if !name
         .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
     {
         return Err(SandboxError::Refused(
             "a session name takes letters, digits, hyphen and underscore".into(),
@@ -122,7 +122,7 @@ pub fn workspace_path(raw: &str) -> Result<String, SandboxError> {
     }
     if !name
         .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' || byte == b'.')
     {
         return Err(SandboxError::Refused(
             "a workspace name takes letters, digits, hyphen, underscore and dot".into(),
@@ -199,26 +199,26 @@ impl Default for Limits {
 }
 
 impl From<&SandboxSettings> for Limits {
-    fn from(cfg: &SandboxSettings) -> Self {
+    fn from(config: &SandboxSettings) -> Self {
         Self {
-            runtime: cfg.runtime.clone(),
-            image: cfg.image.clone(),
-            memory: cfg.memory.clone(),
-            cpus: cfg.cpus.clone(),
-            pids: cfg.pids,
-            timeout: Duration::from_secs(cfg.timeout_secs),
-            max_output_chars: cfg.max_output_chars,
-            session_idle_secs: cfg.session_idle_secs,
-            max_sessions: cfg.max_sessions,
-            max_sessions_total: cfg.max_sessions_total,
-            max_running: cfg.max_running,
-            instance: cfg.instance.clone(),
-            workspace_mb: cfg.workspace_mb,
-            recent_commands: cfg.recent_commands,
-            egress: cfg.egress.then(|| Egress {
-                network: cfg.egress_network.clone(),
-                proxy_image: cfg.egress_proxy_image.clone(),
-                proxy_name: cfg.egress_proxy_name.clone(),
+            runtime: config.runtime.clone(),
+            image: config.image.clone(),
+            memory: config.memory.clone(),
+            cpus: config.cpus.clone(),
+            pids: config.pids,
+            timeout: Duration::from_secs(config.timeout_secs),
+            max_output_chars: config.max_output_chars,
+            session_idle_secs: config.session_idle_secs,
+            max_sessions: config.max_sessions,
+            max_sessions_total: config.max_sessions_total,
+            max_running: config.max_running,
+            instance: config.instance.clone(),
+            workspace_mb: config.workspace_mb,
+            recent_commands: config.recent_commands,
+            egress: config.egress.then(|| Egress {
+                network: config.egress_network.clone(),
+                proxy_image: config.egress_proxy_image.clone(),
+                proxy_name: config.egress_proxy_name.clone(),
             }),
         }
     }

@@ -26,11 +26,11 @@ impl FileAttachment {
     pub fn accepted(files: Vec<Self>, most: usize, max_bytes: u64) -> Vec<Self> {
         files
             .into_iter()
-            .filter(|f| match &f.data {
+            .filter(|file| match &file.data {
                 // base64 makes 4 letters out of 3 bytes, so times 3/4 is the real size without
                 // decoding it.
                 Some(data) => (data.len() as u64 / 4).saturating_mul(3) <= max_bytes,
-                None => !f.url.is_empty() && f.size <= max_bytes,
+                None => !file.url.is_empty() && file.size <= max_bytes,
             })
             .take(most)
             .collect()

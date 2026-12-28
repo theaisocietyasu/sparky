@@ -139,14 +139,14 @@ impl ReminderStore for SqliteReminders {
     // survives a restart: if the engine was off at 9:00, the reminder goes out when its back
     // instead of never.
     async fn fire(&self, now: DateTime<Utc>) -> Result<usize, StoreError> {
-        let mut tx = self.pool.begin().await.map_err(database)?;
+        let mut transaction = self.pool.begin().await.map_err(database)?;
         let due = sqlx::query(
             "SELECT id, tenant_id, user_id, nonce, sealed, due_at, repeat FROM reminders \
              WHERE due_at <= ? ORDER BY due_at LIMIT ?",
         )
         .bind(stamp(now))
         .bind(FIRE_BATCH)
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut *transaction)
         .await
         .map_err(database)?;
         for row in &due {
@@ -167,14 +167,14 @@ impl ReminderStore for SqliteReminders {
             .bind(nonce)
             .bind(sealed)
             .bind(stamp(now))
-            .execute(&mut *tx)
+            .execute(&mut *transaction)
             .await
             .map_err(database)?;
             let notice = Notice {
                 id: notice,
                 kind: REMINDER.to_owned(),
             };
-            home::deliver(&mut tx, &tenant, &user, notice, &text, now).await?;
+            home::deliver(&mut transaction, &tenant, &user, notice, &text, now).await?;
             let at = parse_stamp(&row.try_get::<String, _>("due_at").map_err(database)?)?;
             let repeat = Repeat::parse(&row.try_get::<String, _>("repeat").map_err(database)?)
                 .unwrap_or(Repeat::Once);
@@ -186,17 +186,17 @@ impl ReminderStore for SqliteReminders {
                     .bind(&id),
                 None => sqlx::query("DELETE FROM reminders WHERE id = ?").bind(&id),
             }
-            .execute(&mut *tx)
+            .execute(&mut *transaction)
             .await
             .map_err(database)?;
         }
         let cutoff = now - Duration::days(i64::from(self.limits.keep_days));
         sqlx::query("DELETE FROM notifications WHERE created_at < ?")
             .bind(stamp(cutoff))
-            .execute(&mut *tx)
+            .execute(&mut *transaction)
             .await
             .map_err(database)?;
-        tx.commit().await.map_err(database)?;
+        transaction.commit().await.map_err(database)?;
         Ok(due.len())
     }
 
@@ -227,7 +227,7 @@ impl ReminderStore for SqliteReminders {
                     created_at: parse_stamp(&created)?,
                     read: read.is_some(),
                     kind: row.try_get("kind").map_err(database)?,
-                    helpful: helpful.map(|h| h != 0),
+                    helpful: helpful.map(|vote| vote != 0),
                 })
             })
             .collect()

@@ -96,8 +96,8 @@ impl ContainerSandbox {
             .kill_on_drop(true)
             .output()
             .await
-            .map_err(|e| {
-                SandboxError::Runtime(format!("{} did not start: {e}", self.limits.runtime))
+            .map_err(|error| {
+                SandboxError::Runtime(format!("{} did not start: {error}", self.limits.runtime))
             })?;
         if out.status.success() {
             return self.prepare_egress().await;
@@ -150,7 +150,10 @@ impl ContainerSandbox {
     /// The arguments that seal a container.
     pub fn seal(&self) -> Vec<String> {
         let l = &self.limits;
-        let network = l.egress.as_ref().map_or("none", |e| e.network.as_str());
+        let network = l
+            .egress
+            .as_ref()
+            .map_or("none", |egress| egress.network.as_str());
         let mut args: Vec<String> = [
             "--label",
             LABEL,
@@ -199,8 +202,8 @@ impl ContainerSandbox {
             .kill_on_drop(true)
             .output()
             .await
-            .map_err(|e| {
-                SandboxError::Runtime(format!("{} did not start: {e}", self.limits.runtime))
+            .map_err(|error| {
+                SandboxError::Runtime(format!("{} did not start: {error}", self.limits.runtime))
             })?;
         if out.status.success() {
             return Ok(());
@@ -304,10 +307,10 @@ impl Sandbox for ContainerSandbox {
         let took = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let output = match ran {
             Ok(Ok(output)) => output,
-            Ok(Err(e)) => {
+            Ok(Err(error)) => {
                 running.ended(None, took);
                 return Err(SandboxError::Runtime(format!(
-                    "{} did not start: {e}",
+                    "{} did not start: {error}",
                     self.limits.runtime
                 )));
             }
@@ -347,7 +350,7 @@ impl Sandbox for ContainerSandbox {
                 runs: live.runs,
             })
             .collect();
-        out.sort_by_key(|s| s.idle_secs);
+        out.sort_by_key(|session| session.idle_secs);
         out
     }
 
@@ -386,24 +389,22 @@ impl Sandbox for ContainerSandbox {
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
-            .map_err(|e| {
-                SandboxError::Runtime(format!("{} did not start: {e}", self.limits.runtime))
+            .map_err(|error| {
+                SandboxError::Runtime(format!("{} did not start: {error}", self.limits.runtime))
             })?;
         if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(content)
-                .await
-                .map_err(|e| SandboxError::Runtime(format!("could not write {path}: {e}")))?;
-            stdin
-                .shutdown()
-                .await
-                .map_err(|e| SandboxError::Runtime(format!("could not close {path}: {e}")))?;
+            stdin.write_all(content).await.map_err(|error| {
+                SandboxError::Runtime(format!("could not write {path}: {error}"))
+            })?;
+            stdin.shutdown().await.map_err(|error| {
+                SandboxError::Runtime(format!("could not close {path}: {error}"))
+            })?;
         }
         let budget = self.limits.timeout.min(ctx.remaining());
         let out = tokio::time::timeout(budget, child.wait_with_output())
             .await
             .map_err(|_| SandboxError::Timeout)?
-            .map_err(|e| SandboxError::Runtime(format!("could not write {path}: {e}")))?;
+            .map_err(|error| SandboxError::Runtime(format!("could not write {path}: {error}")))?;
         if !out.status.success() {
             return Err(SandboxError::Runtime(format!(
                 "could not write {path}: {}",

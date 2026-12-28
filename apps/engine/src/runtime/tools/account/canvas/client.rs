@@ -27,7 +27,7 @@ impl FeedClient {
             .user_agent(user_agent)
             .redirect(Policy::none())
             .build()
-            .map_err(|e| CanvasError::Unreachable(http::failure(&e).to_owned()))?;
+            .map_err(|error| CanvasError::Unreachable(http::failure(&error).to_owned()))?;
         Ok(Self { http, max_bytes })
     }
 }
@@ -40,22 +40,21 @@ impl CanvasCalendar for FeedClient {
             .get(link.expose_secret())
             .send()
             .await
-            .map_err(|e| CanvasError::Unreachable(http::failure(&e).to_owned()))?;
+            .map_err(|error| CanvasError::Unreachable(http::failure(&error).to_owned()))?;
         let status = response.status();
         if !status.is_success() {
             return Err(CanvasError::Refused(status.as_u16()));
         }
-        if response
-            .content_length()
-            .is_some_and(|n| usize::try_from(n).map_or(true, |n| n > self.max_bytes))
-        {
+        if response.content_length().is_some_and(|length| {
+            usize::try_from(length).map_or(true, |length| length > self.max_bytes)
+        }) {
             return Err(CanvasError::TooLarge(self.max_bytes));
         }
         let mut body: Vec<u8> = Vec::new();
         while let Some(chunk) = response
             .chunk()
             .await
-            .map_err(|e| CanvasError::Unreachable(http::failure(&e).to_owned()))?
+            .map_err(|error| CanvasError::Unreachable(http::failure(&error).to_owned()))?
         {
             if body.len() + chunk.len() > self.max_bytes {
                 return Err(CanvasError::TooLarge(self.max_bytes));

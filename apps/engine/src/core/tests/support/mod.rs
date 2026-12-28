@@ -33,7 +33,7 @@ pub use self::tools::{Boom, Echo, Named, Ordered, Slow};
 pub use self::trace::MemorySink;
 
 /// An agent over a scripted model, with an in-memory trace to inspect.
-pub fn agent(model: Scripted, tools: ToolSet, cfg: AgentConfig) -> (Agent, Arc<MemorySink>) {
+pub fn agent(model: Scripted, tools: ToolSet, config: AgentConfig) -> (Agent, Arc<MemorySink>) {
     let sink = Arc::new(MemorySink::default());
     let deps = AgentDeps {
         model: Arc::new(model),
@@ -48,13 +48,13 @@ pub fn agent(model: Scripted, tools: ToolSet, cfg: AgentConfig) -> (Agent, Arc<M
         sandbox: None,
         files: None,
     };
-    (Agent::new(deps, cfg, "sys"), sink)
+    (Agent::new(deps, config, "sys"), sink)
 }
 
 pub fn agent_with_store(
     model: Scripted,
     tools: ToolSet,
-    cfg: AgentConfig,
+    config: AgentConfig,
     conversations: Arc<dyn ConversationStore>,
 ) -> Agent {
     let deps = AgentDeps {
@@ -70,7 +70,7 @@ pub fn agent_with_store(
         sandbox: None,
         files: None,
     };
-    Agent::new(deps, cfg, "sys")
+    Agent::new(deps, config, "sys")
 }
 
 /// An agent that holds actions and keeps its turns, for the approval path.
@@ -101,7 +101,11 @@ pub fn ctx() -> RequestContext {
 }
 
 /// An agent that recalls memory.
-pub fn agent_recalling(model: Scripted, cfg: AgentConfig, memory: Arc<dyn MemoryStore>) -> Agent {
+pub fn agent_recalling(
+    model: Scripted,
+    config: AgentConfig,
+    memory: Arc<dyn MemoryStore>,
+) -> Agent {
     let deps = AgentDeps {
         model: Arc::new(model),
         tools: ToolSet::new(),
@@ -115,5 +119,5 @@ pub fn agent_recalling(model: Scripted, cfg: AgentConfig, memory: Arc<dyn Memory
         sandbox: None,
         files: None,
     };
-    Agent::new(deps, cfg, "sys")
+    Agent::new(deps, config, "sys")
 }

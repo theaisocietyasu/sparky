@@ -28,6 +28,6 @@ impl Discovery for PlatformDiscovery {
             .call(&Call::new(Method::POST, "/api/knowledge/discovered").body(&body))
             .await
             .map(|_| ())
-            .map_err(|e| QueryError::Store(e.to_string()))
+            .map_err(|error| QueryError::Store(error.to_string()))
     }
 }

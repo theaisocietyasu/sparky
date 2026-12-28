@@ -49,10 +49,12 @@ impl CommandLog {
 
     /// Running commands, then ended ones, newest first.
     pub(super) fn commands(&self) -> Vec<SandboxCommand> {
-        let mut out: Vec<SandboxCommand> =
-            held(&self.running).iter().map(|(_, c)| c.clone()).collect();
+        let mut out: Vec<SandboxCommand> = held(&self.running)
+            .iter()
+            .map(|(_, command)| command.clone())
+            .collect();
         out.extend(held(&self.recent).iter().rev().cloned());
-        out.sort_by_key(|c| std::cmp::Reverse(c.id));
+        out.sort_by_key(|command| std::cmp::Reverse(command.id));
         out
     }
 

@@ -15,8 +15,8 @@ use crate::routes::session::WebAuth;
 pub(crate) fn authorized(headers: &HeaderMap, token: &SecretString) -> bool {
     headers
         .get(axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
         .is_some_and(|presented| {
             same_secret(presented.as_bytes(), token.expose_secret().as_bytes())
         })
@@ -64,7 +64,7 @@ pub(crate) fn caller(
     if authorized(headers, token) {
         return Ok(Caller::Service);
     }
-    if let Some(session) = web.and_then(|w| w.session(headers)) {
+    if let Some(session) = web.and_then(|web| web.session(headers)) {
         return Ok(Caller::Web(session));
     }
     Err((

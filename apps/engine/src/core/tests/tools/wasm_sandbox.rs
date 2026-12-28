@@ -173,9 +173,9 @@ fn attached_files_are_read_in_the_engine_and_the_wording_says_wasm() {
     let root = scratch();
     let sandbox = WasmSandbox::new(limits(&root, 1), child(&root, "exit 0"));
     assert!(!sandbox.converts());
-    let cfg = SandboxSettings {
+    let config = SandboxSettings {
         runtime: WASM_RUNTIME.into(),
         ..SandboxSettings::default()
     };
-    assert_eq!(Wording::from(&cfg).description, WASM_DESCRIPTION);
+    assert_eq!(Wording::from(&config).description, WASM_DESCRIPTION);
 }

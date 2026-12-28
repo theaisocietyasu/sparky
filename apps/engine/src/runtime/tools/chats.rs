@@ -59,13 +59,13 @@ impl Tool for ChatSearchTool {
             .get("query")
             .and_then(Value::as_str)
             .map(str::trim)
-            .filter(|q| !q.is_empty())
+            .filter(|query| !query.is_empty())
             .ok_or_else(|| ToolError::InvalidArguments("query is required".into()))?;
         let hits = self
             .store
             .search(ctx, query, self.max_hits)
             .await
-            .map_err(|e| ToolError::Failed(e.to_string()))?;
+            .map_err(|error| ToolError::Failed(error.to_string()))?;
         if hits.is_empty() {
             return Ok(ToolOutput {
                 content: format!("No earlier chat mentions {query}."),

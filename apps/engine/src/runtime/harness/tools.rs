@@ -76,7 +76,7 @@ impl ToolSet {
     pub fn definitions_for(&self, visibility: Visibility) -> Vec<ToolDefinition> {
         let mut out = self.definitions();
         if visibility != Visibility::Private {
-            out.retain(|d| !d.private);
+            out.retain(|definition| !definition.private);
         }
         out
     }
@@ -85,19 +85,23 @@ impl ToolSet {
     // found" makes it guess again, a list of close names makes it fix it.
     /// The error a call to an unknown tool gets back: the names the model meant, or every name offered.
     pub fn unknown(&self, name: &str) -> String {
-        let offered: Vec<String> = self.definitions().into_iter().map(|d| d.name).collect();
+        let offered: Vec<String> = self
+            .definitions()
+            .into_iter()
+            .map(|definition| definition.name)
+            .collect();
         let wanted = bare(name);
         let mut near: Vec<&String> = offered
             .iter()
-            .filter(|o| {
-                let have = bare(o);
+            .filter(|candidate| {
+                let have = bare(candidate);
                 have.contains(&wanted) || wanted.contains(&have) || distance(&have, &wanted) <= 3
             })
             .collect();
         if near.is_empty() {
             near = offered.iter().collect();
         }
-        let names: Vec<&str> = near.iter().map(|n| n.as_str()).collect();
+        let names: Vec<&str> = near.iter().map(|name| name.as_str()).collect();
         format!(
             "error: no tool named `{name}`. Call one of these by its exact name: {}",
             names.join(", ")
@@ -108,10 +112,10 @@ impl ToolSet {
     pub fn estimated_tokens(&self, chars_per_token: usize) -> usize {
         self.definitions()
             .iter()
-            .map(|d| {
-                let schema = d.parameters.to_string();
-                estimate(&d.name, chars_per_token)
-                    + estimate(&d.description, chars_per_token)
+            .map(|definition| {
+                let schema = definition.parameters.to_string();
+                estimate(&definition.name, chars_per_token)
+                    + estimate(&definition.description, chars_per_token)
                     + estimate(&schema, chars_per_token)
             })
             .sum()
@@ -123,7 +127,7 @@ fn bare(name: &str) -> String {
     name.trim_start_matches("platform_")
         .chars()
         .filter(char::is_ascii_alphanumeric)
-        .map(|c| c.to_ascii_lowercase())
+        .map(|character| character.to_ascii_lowercase())
         .collect()
 }
 

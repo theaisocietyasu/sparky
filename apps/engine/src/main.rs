@@ -19,18 +19,23 @@ fn main() -> anyhow::Result<()> {
     if !args.is_empty() {
         anyhow::bail!("usage: engine");
     }
-    if let Err(e) = dotenvy::dotenv()
-        && !e.not_found()
+    if let Err(error) = dotenvy::dotenv()
+        && !error.not_found()
     {
-        return Err(anyhow::anyhow!(".env: {e}"));
+        return Err(anyhow::anyhow!(".env: {error}"));
     }
-    let cfg = core::config::Config::load()?;
-    let guard = core::telemetry::init(&cfg.telemetry, "engine", &cfg.app.env, &cfg.app.log_level)?;
-    tracing::info!(env = %cfg.app.env, "engine starting");
+    let config = core::config::Config::load()?;
+    let guard = core::telemetry::init(
+        &config.telemetry,
+        "engine",
+        &config.app.env,
+        &config.app.log_level,
+    )?;
+    tracing::info!(env = %config.app.env, "engine starting");
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    let done = runtime.block_on(wiring::serve(cfg));
+    let done = runtime.block_on(wiring::serve(config));
     // the order matters here. stop all the work first, then drop the guard, because the guard
     // sends out the last traces.
     drop(runtime);

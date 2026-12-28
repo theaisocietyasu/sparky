@@ -13,17 +13,17 @@ pub trait ModelProvider: Send + Sync {
     async fn generate(
         &self,
         ctx: &RequestContext,
-        req: ModelRequest,
+        request: ModelRequest,
     ) -> Result<ModelResponse, ModelError>;
 
     /// Runs one completion like generate, streaming pieces to deltas; non-streaming sends nothing.
     async fn stream(
         &self,
         ctx: &RequestContext,
-        req: ModelRequest,
+        request: ModelRequest,
         deltas: UnboundedSender<ModelDelta>,
     ) -> Result<ModelResponse, ModelError> {
         drop(deltas);
-        self.generate(ctx, req).await
+        self.generate(ctx, request).await
     }
 }

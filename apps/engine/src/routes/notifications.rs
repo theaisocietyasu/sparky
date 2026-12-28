@@ -93,7 +93,10 @@ pub async fn list(State(state): State<NotificationState>, headers: HeaderMap) ->
         .await
     {
         Ok(notifications) => {
-            let unread = notifications.iter().filter(|n| !n.read).count();
+            let unread = notifications
+                .iter()
+                .filter(|notification| !notification.read)
+                .count();
             Json(NotificationList {
                 notifications,
                 unread,
@@ -170,7 +173,7 @@ pub async fn outgoing(State(state): State<NotificationState>, headers: HeaderMap
 pub async fn sent(
     State(state): State<NotificationState>,
     headers: HeaderMap,
-    Json(req): Json<SentRequest>,
+    Json(request): Json<SentRequest>,
 ) -> Response {
     if !authorized(&headers, &state.service_token) {
         return (StatusCode::UNAUTHORIZED, "missing or wrong bearer token").into_response();
@@ -179,7 +182,7 @@ pub async fn sent(
         Ok(store) => store,
         Err(refused) => return refused,
     };
-    match store.sent(&req.ids).await {
+    match store.sent(&request.ids).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => failed(&error, "mark notifications sent"),
     }
@@ -230,18 +233,18 @@ pub async fn feedback(
     State(state): State<NotificationState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Json(req): Json<NudgeFeedback>,
+    Json(request): Json<NudgeFeedback>,
 ) -> Response {
     let (store, who) = match state.nudge_caller(&headers) {
         Ok(found) => found,
         Err(refused) => return refused,
     };
-    let kind = match store.feedback(&who, &id, req.helpful).await {
+    let kind = match store.feedback(&who, &id, request.helpful).await {
         Ok(kind) => kind,
         Err(error) => return failed(&error, "keep the feedback"),
     };
     let turned_off = match kind {
-        Some(kind) if !req.helpful => {
+        Some(kind) if !request.helpful => {
             let mut prefs = match store.prefs(&who).await {
                 Ok(prefs) => prefs.unwrap_or_else(|| state.nudge_defaults.clone()),
                 Err(error) => return failed(&error, "read nudge settings"),

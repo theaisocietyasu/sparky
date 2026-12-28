@@ -245,9 +245,9 @@ fn the_wire_form_reads_without_knowing_the_variant() {
 #[tokio::test]
 async fn a_run_with_a_listener_records_and_reports_at_once() {
     let sink = Arc::new(MemorySink::new());
-    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (progress_sender, mut received) = mpsc::unbounded_channel();
     let fanout = Fanout::new(sink.clone());
-    let listening = ctx().listening_to(tx);
+    let listening = ctx().listening_to(progress_sender);
 
     fanout.emit(&listening, started("search", json!({})));
     fanout.emit(
@@ -260,9 +260,15 @@ async fn a_run_with_a_listener_records_and_reports_at_once() {
     );
 
     assert_eq!(sink.records().len(), 2, "every event is still traced");
-    let seen = rx.try_recv().ok().map_or_default(|p: Progress| p.text);
+    let seen = received
+        .try_recv()
+        .ok()
+        .map_or_default(|p: Progress| p.text);
     assert!(seen.contains("searching"), "{seen}");
-    assert!(rx.try_recv().is_err(), "only user-visible events are sent");
+    assert!(
+        received.try_recv().is_err(),
+        "only user-visible events are sent"
+    );
 }
 
 #[tokio::test]

@@ -40,18 +40,18 @@ fn the_committed_sparky_toml_loads_and_validates() {
 
     // The committed sparky.toml loads and validates.
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../sparky.toml");
-    let cfg: Result<Config, String> = figment::Figment::new()
+    let config: Result<Config, String> = figment::Figment::new()
         .merge(Toml::string(SECRETS))
         .merge(Toml::file(file))
         .extract()
-        .map_err(|e| e.to_string());
-    match cfg {
-        Ok(cfg) => {
-            if let Err(e) = cfg.validate() {
-                unreachable!("sparky.toml does not validate: {e}")
+        .map_err(|error| error.to_string());
+    match config {
+        Ok(config) => {
+            if let Err(error) = config.validate() {
+                unreachable!("sparky.toml does not validate: {error}")
             }
         }
-        Err(e) => unreachable!("sparky.toml does not load: {e}"),
+        Err(error) => unreachable!("sparky.toml does not load: {error}"),
     }
 }
 
@@ -109,21 +109,21 @@ fn a_fresh_clone_boots_on_sparky_toml_plus_the_env_example() {
 
     // The committed settings plus .env.example with nothing filled in load and validate.
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../sparky.toml");
-    let cfg: Result<Config, String> = figment::Figment::new()
+    let config: Result<Config, String> = figment::Figment::new()
         .merge(Toml::file(file))
         .merge(Toml::string(&env_example_as_toml()))
         .extract()
-        .map_err(|e| e.to_string());
-    match cfg {
-        Ok(cfg) => {
-            if let Err(e) = cfg.validate() {
+        .map_err(|error| error.to_string());
+    match config {
+        Ok(config) => {
+            if let Err(error) = config.validate() {
                 unreachable!(
-                    "a clone that copied .env.example does not boot: {e}. \
+                    "a clone that copied .env.example does not boot: {error}. \
                      Add the setting to .env.example, or change the default it fights."
                 )
             }
         }
-        Err(e) => unreachable!("sparky.toml plus .env.example does not load: {e}"),
+        Err(error) => unreachable!("sparky.toml plus .env.example does not load: {error}"),
     }
 }
 
@@ -151,104 +151,106 @@ token = "plat_x"
 [memory]
 key = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="
 "#;
-    let cfg: Config = figment::Figment::new()
+    let config: Config = figment::Figment::new()
         .merge(Toml::string(base))
         .merge(Toml::string(extra))
         .extract()
-        .map_err(|e| e.to_string())?;
-    cfg.validate().map_err(|e| e.to_string())?;
-    Ok(cfg)
+        .map_err(|error| error.to_string())?;
+    config.validate().map_err(|error| error.to_string())?;
+    Ok(config)
 }
 
 /// The config extra produces, or a failure naming why it did not load.
 fn ok(extra: &str) -> Config {
     match load(extra) {
-        Ok(cfg) => cfg,
-        Err(e) => unreachable!("expected a valid config, got {e}"),
+        Ok(config) => config,
+        Err(error) => unreachable!("expected a valid config, got {error}"),
     }
 }
 
 /// The rejection extra produces, or a failure saying it was accepted.
-fn err(extra: &str) -> String {
+fn load_error(extra: &str) -> String {
     match load(extra) {
         Ok(_) => unreachable!("expected {extra:?} to be rejected"),
-        Err(e) => e,
+        Err(error) => error,
     }
 }
 
 #[test]
 fn a_bare_config_is_valid_and_takes_every_default() {
-    let cfg = ok("");
-    assert_eq!(cfg.agent.chars_per_token, 4);
-    assert!(cfg.trace.enabled);
-    assert_eq!(cfg.policy.write_roles, vec!["MANAGE_GUILD".to_owned()]);
+    let config = ok("");
+    assert_eq!(config.agent.chars_per_token, 4);
+    assert!(config.trace.enabled);
+    assert_eq!(config.policy.write_roles, vec!["MANAGE_GUILD".to_owned()]);
 }
 
 #[test]
 fn a_section_budget_above_the_prompt_budget_is_rejected() {
-    let e = err("[agent]\nprompt_budget_tokens = 1000\nhistory_budget_tokens = 4000\n");
-    assert!(e.contains("history_budget_tokens"), "{e}");
+    let error = load_error("[agent]\nprompt_budget_tokens = 1000\nhistory_budget_tokens = 4000\n");
+    assert!(error.contains("history_budget_tokens"), "{error}");
 }
 
 #[test]
 fn a_sample_ratio_outside_zero_to_one_is_rejected() {
-    let e = err("[telemetry]\nsample_ratio = 2.0\n");
-    assert!(e.contains("sample_ratio"), "{e}");
+    let error = load_error("[telemetry]\nsample_ratio = 2.0\n");
+    assert!(error.contains("sample_ratio"), "{error}");
 }
 
 #[test]
 fn an_empty_provider_name_is_rejected() {
-    let e = err("[telemetry]\nprovider_name = \" \"\n");
-    assert!(e.contains("provider_name"), "{e}");
+    let error = load_error("[telemetry]\nprovider_name = \" \"\n");
+    assert!(error.contains("provider_name"), "{error}");
 }
 
 #[test]
 fn an_empty_project_name_is_rejected() {
-    let e = err("[telemetry]\nproject_name = \" \"\n");
-    assert!(e.contains("project_name"), "{e}");
+    let error = load_error("[telemetry]\nproject_name = \" \"\n");
+    assert!(error.contains("project_name"), "{error}");
 }
 
 #[test]
 fn telemetry_exports_nothing_until_phoenix_is_set() {
     use secrecy::ExposeSecret;
 
-    let cfg = ok("");
-    assert!(cfg.telemetry.phoenix_url.is_none());
-    assert_eq!(cfg.telemetry.phoenix_api_key.expose_secret().len(), 0);
-    assert_eq!(cfg.telemetry.project_name, "sparky");
-    assert_eq!(cfg.telemetry.provider_name, "llama.cpp");
+    let config = ok("");
+    assert!(config.telemetry.phoenix_url.is_none());
+    assert_eq!(config.telemetry.phoenix_api_key.expose_secret().len(), 0);
+    assert_eq!(config.telemetry.project_name, "sparky");
+    assert_eq!(config.telemetry.provider_name, "llama.cpp");
 }
 
 #[test]
 fn no_mcp_server_is_configured_by_default_and_an_empty_url_is_dropped() {
     assert!(ok("").mcp.resolved_servers().is_empty());
-    let cfg = ok("[[mcp.servers]]\nname = \"a\"\nurl = \"\"\n\
+    let config = ok("[[mcp.servers]]\nname = \"a\"\nurl = \"\"\n\
                   [[mcp.servers]]\nname = \"b\"\nurl = \"http://one/mcp\"\n");
-    let servers = cfg.mcp.resolved_servers();
+    let servers = config.mcp.resolved_servers();
     assert_eq!(servers.len(), 1);
     assert_eq!(servers[0].name, "b");
 }
 
 #[test]
 fn two_servers_sharing_a_name_are_rejected() {
-    let e = err("[[mcp.servers]]\nname = \"a\"\nurl = \"http://one\"\n\
-                 [[mcp.servers]]\nname = \"a\"\nurl = \"http://two\"\n");
-    assert!(e.contains("two servers named"), "{e}");
+    let error = load_error(
+        "[[mcp.servers]]\nname = \"a\"\nurl = \"http://one\"\n\
+                 [[mcp.servers]]\nname = \"a\"\nurl = \"http://two\"\n",
+    );
+    assert!(error.contains("two servers named"), "{error}");
 }
 
 /// The provider request body built from [model], or a failure naming why it was not.
-fn params(cfg: &Config) -> serde_json::Value {
-    match cfg.model.additional_params() {
+fn params(config: &Config) -> serde_json::Value {
+    match config.model.additional_params() {
         Ok(value) => value,
-        Err(e) => unreachable!("expected a request body, got {e}"),
+        Err(error) => unreachable!("expected a request body, got {error}"),
     }
 }
 
 #[test]
 fn sampling_sends_only_what_is_set() {
     // Everything unset is left to the server defaults.
-    let cfg = ok("[model.sampling]\ntop_p = 0.9\nseed = 7\n");
-    let sent = params(&cfg);
+    let config = ok("[model.sampling]\ntop_p = 0.9\nseed = 7\n");
+    let sent = params(&config);
     assert_eq!(sent["top_p"], 0.9);
     assert_eq!(sent["seed"], 7);
     assert!(sent.get("top_k").is_none(), "unset fields are not sent");
@@ -263,38 +265,38 @@ fn thinking_is_automatic_by_default_and_takes_a_fixed_mode() {
     use crate::core::types::agent::thinking::ThinkingMode;
 
     assert_eq!(ok("").agent.thinking.mode, ThinkingMode::Auto);
-    let cfg = ok("[agent.thinking]\nmode = \"off\"\n");
-    assert_eq!(cfg.agent.thinking.mode, ThinkingMode::Off);
-    assert!(err("[agent.thinking]\nmode = \"sometimes\"\n").contains("mode"));
+    let config = ok("[agent.thinking]\nmode = \"off\"\n");
+    assert_eq!(config.agent.thinking.mode, ThinkingMode::Off);
+    assert!(load_error("[agent.thinking]\nmode = \"sometimes\"\n").contains("mode"));
 }
 
 #[test]
 fn a_prompt_estimate_headroom_out_of_range_is_rejected() {
-    let e = err("[agent]\nprompt_estimate_headroom = -0.1\n");
-    assert!(e.contains("prompt_estimate_headroom"), "{e}");
+    let error = load_error("[agent]\nprompt_estimate_headroom = -0.1\n");
+    assert!(error.contains("prompt_estimate_headroom"), "{error}");
 }
 
 #[test]
 fn a_completion_budget_of_zero_is_rejected() {
-    let e = err("[model]\nmax_tokens_without_thinking = 0\n");
-    assert!(e.contains("max_tokens_without_thinking"), "{e}");
+    let error = load_error("[model]\nmax_tokens_without_thinking = 0\n");
+    assert!(error.contains("max_tokens_without_thinking"), "{error}");
     assert_eq!(ok("").model.max_tokens_without_thinking, 1024);
 }
 
 #[test]
 fn a_thinking_cue_with_no_word_is_rejected() {
-    let e = err("[agent.thinking]\ncues = [\"why\", \" ? \"]\n");
-    assert!(e.contains("agent.thinking.cues"), "{e}");
+    let error = load_error("[agent.thinking]\ncues = [\"why\", \" ? \"]\n");
+    assert!(error.contains("agent.thinking.cues"), "{error}");
 }
 
 #[test]
 fn extra_params_json_may_not_set_thinking() {
-    let cfg = ok(
+    let config = ok(
         "[model]\nextra_params_json = \"{\\\"chat_template_kwargs\\\": {\\\"enable_thinking\\\": true}}\"\n",
     );
-    match cfg.model.additional_params() {
+    match config.model.additional_params() {
         Ok(value) => unreachable!("thinking is not a static field, got {value}"),
-        Err(e) => assert!(e.to_string().contains("agent.thinking.mode"), "{e}"),
+        Err(error) => assert!(error.to_string().contains("agent.thinking.mode"), "{error}"),
     }
     let kept = ok(
         "[model]\nextra_params_json = \"{\\\"chat_template_kwargs\\\": {\\\"custom\\\": 1}}\"\n",
@@ -304,25 +306,25 @@ fn extra_params_json_may_not_set_thinking() {
 
 #[test]
 fn extra_params_json_wins_over_sampling() {
-    let cfg = ok("[model]\nextra_params_json = \"{\\\"top_p\\\": 0.1}\"\n\
+    let config = ok("[model]\nextra_params_json = \"{\\\"top_p\\\": 0.1}\"\n\
                   [model.sampling]\ntop_p = 0.9\n");
-    assert_eq!(params(&cfg)["top_p"], 0.1);
+    assert_eq!(params(&config)["top_p"], 0.1);
 }
 
 #[test]
 fn extra_params_that_is_not_a_json_object_is_reported() {
-    let cfg = ok("[model]\nextra_params_json = \"[1,2]\"\n");
-    match cfg.model.additional_params() {
+    let config = ok("[model]\nextra_params_json = \"[1,2]\"\n");
+    match config.model.additional_params() {
         Ok(value) => unreachable!("an array is not a request body, got {value}"),
-        Err(e) => assert!(e.to_string().contains("JSON object"), "{e}"),
+        Err(error) => assert!(error.to_string().contains("JSON object"), "{error}"),
     }
 }
 
-/// The system prompt cfg resolves to, or a failure naming why it did not resolve.
-fn prompt(cfg: &Config) -> String {
-    match cfg.system_prompt("built-in") {
+/// The system prompt config resolves to, or a failure naming why it did not resolve.
+fn prompt(config: &Config) -> String {
+    match config.system_prompt("built-in") {
         Ok(text) => text,
-        Err(e) => unreachable!("expected a prompt, got {e}"),
+        Err(error) => unreachable!("expected a prompt, got {error}"),
     }
 }
 
@@ -339,19 +341,23 @@ fn the_system_prompt_falls_back_then_yields_to_config_then_to_a_file() {
     let Ok(()) = std::fs::write(&path, "from a file\n") else {
         unreachable!("could not write the prompt file")
     };
-    let cfg = ok(&format!(
+    let config = ok(&format!(
         "[prompt]\nsystem = \"inline\"\nsystem_file = \"{}\"\n",
         path.display()
     ));
-    assert_eq!(prompt(&cfg), "from a file", "the file wins over `system`");
+    assert_eq!(
+        prompt(&config),
+        "from a file",
+        "the file wins over `system`"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_missing_system_prompt_file_fails_at_boot() {
     // A named system_file that cannot be read fails the boot.
-    let cfg = ok("[prompt]\nsystem_file = \"/nonexistent/sparky-prompt.md\"\n");
-    assert!(cfg.system_prompt("built-in").is_err());
+    let config = ok("[prompt]\nsystem_file = \"/nonexistent/sparky-prompt.md\"\n");
+    assert!(config.system_prompt("built-in").is_err());
 }
 
 #[test]
@@ -360,8 +366,8 @@ fn a_setting_that_moved_sections_fails_the_boot_rather_than_being_ignored() {
     let stale = "SPARKY_AGENT__TRACE_DIR";
     match Config::reject_renamed(|key| key == stale) {
         Ok(()) => unreachable!("a moved setting must not be ignored"),
-        Err(e) => {
-            let message = e.to_string();
+        Err(error) => {
+            let message = error.to_string();
             assert!(message.contains(stale), "{message}");
             assert!(
                 message.contains("SPARKY_TRACE__DIR"),
@@ -377,34 +383,37 @@ fn a_setting_that_moved_sections_fails_the_boot_rather_than_being_ignored() {
 
 #[test]
 fn a_leftover_profile_section_still_loads() {
-    let cfg = ok("[profile]\nenabled = true\nlist_limit = 0\n[profile.detector]\nmin_words = 4\n");
-    assert_eq!(cfg.memory.max_per_user, 50);
+    let config =
+        ok("[profile]\nenabled = true\nlist_limit = 0\n[profile.detector]\nmin_words = 4\n");
+    assert_eq!(config.memory.max_per_user, 50);
 }
 
 #[test]
 fn old_search_retrieval_and_embedding_settings_still_load() {
-    let cfg = ok(
+    let config = ok(
         "[tools]\nlive_default_source = \"web\"\nstale_note = \"x\"\n\
                   [retrieval]\ndense = false\n[embedding]\nname = \"e\"\n",
     );
-    assert!(cfg.tools.search);
+    assert!(config.tools.search);
 }
 
 #[test]
 fn sandbox_egress_names_its_network_and_proxy() {
-    let e = err("[sandbox]\nenabled = true\negress = true\negress_network = \" \"\n");
-    assert!(e.contains("sandbox.egress_network"), "{e}");
-    let e = err("[sandbox]\nenabled = true\negress = true\negress_proxy_image = \"\"\n");
-    assert!(e.contains("sandbox.egress_proxy_image"), "{e}");
+    let error = load_error("[sandbox]\nenabled = true\negress = true\negress_network = \" \"\n");
+    assert!(error.contains("sandbox.egress_network"), "{error}");
+    let error = load_error("[sandbox]\nenabled = true\negress = true\negress_proxy_image = \"\"\n");
+    assert!(error.contains("sandbox.egress_proxy_image"), "{error}");
     assert!(load("[sandbox]\nenabled = true\negress = true\n").is_ok());
 }
 
 #[test]
 fn a_risk_pinned_outside_the_exposed_tools_is_rejected() {
-    let e = err("[[mcp.servers]]\nname = \"c\"\nurl = \"http://one/mcp\"\n\
+    let error = load_error(
+        "[[mcp.servers]]\nname = \"c\"\nurl = \"http://one/mcp\"\n\
                  tools = [\"list_events\"]\n\
-                 [mcp.servers.risks]\ncreate_event = \"external_write\"\n");
-    assert!(e.contains("create_event"), "{e}");
+                 [mcp.servers.risks]\ncreate_event = \"external_write\"\n",
+    );
+    assert!(error.contains("create_event"), "{error}");
     ok("[[mcp.servers]]\nname = \"c\"\nurl = \"http://one/mcp\"\n\
         [mcp.servers.risks]\ncreate_event = \"external_write\"\n");
 }
@@ -418,47 +427,47 @@ fn platform_tools_need_an_http_mcp_url() {
         ok(&with).platform.mcp_endpoint(),
         Some("http://127.0.0.1:8001/mcp")
     );
-    let e = err(&format!("{on}mcp_url = \"127.0.0.1:8001\"\n"));
-    assert!(e.contains("platform.mcp_url"), "{e}");
+    let error = load_error(&format!("{on}mcp_url = \"127.0.0.1:8001\"\n"));
+    assert!(error.contains("platform.mcp_url"), "{error}");
 }
 
 #[test]
 fn the_store_defaults_to_the_sqlite_file_with_backups_off() {
-    let cfg = ok("");
-    assert_eq!(cfg.store.path, ".sparky/sparky.db");
-    assert_eq!(cfg.store.backup_dir, "");
+    let config = ok("");
+    assert_eq!(config.store.path, ".sparky/sparky.db");
+    assert_eq!(config.store.backup_dir, "");
 }
 
 #[test]
 fn a_store_that_cannot_open_or_back_up_is_rejected() {
-    let e = err("[store]\npath = \"\"\n");
-    assert!(e.contains("store.path"), "{e}");
-    let e = err("[store]\nmax_connections = 0\n");
-    assert!(e.contains("store.max_connections"), "{e}");
-    let e = err("[store]\nbackup_dir = \"b\"\nbackups_kept = 0\n");
-    assert!(e.contains("store.backups_kept"), "{e}");
+    let error = load_error("[store]\npath = \"\"\n");
+    assert!(error.contains("store.path"), "{error}");
+    let error = load_error("[store]\nmax_connections = 0\n");
+    assert!(error.contains("store.max_connections"), "{error}");
+    let error = load_error("[store]\nbackup_dir = \"b\"\nbackups_kept = 0\n");
+    assert!(error.contains("store.backups_kept"), "{error}");
 }
 
 #[test]
 fn the_memory_key_must_be_32_bytes_of_base64() {
-    let e = err("[memory]\nkey = \"not base64!\"\n");
-    assert!(e.contains("SPARKY_MEMORY__KEY"), "{e}");
-    let e = err("[memory]\nkey = \"AAAA\"\n");
-    assert!(e.contains("32 bytes"), "{e}");
+    let error = load_error("[memory]\nkey = \"not base64!\"\n");
+    assert!(error.contains("SPARKY_MEMORY__KEY"), "{error}");
+    let error = load_error("[memory]\nkey = \"AAAA\"\n");
+    assert!(error.contains("32 bytes"), "{error}");
 }
 
 #[test]
 fn memory_limits_and_the_prune_interval_must_be_positive() {
-    let e = err("[memory]\nmax_per_user = 0\n");
-    assert!(e.contains("memory.max_per_user"), "{e}");
-    let e = err("[memory]\nmax_chars = 0\n");
-    assert!(e.contains("memory.max_chars"), "{e}");
-    let e = err("[store]\nprune_every_hours = 0\n");
-    assert!(e.contains("store.prune_every_hours"), "{e}");
-    let cfg = ok("");
-    assert_eq!(cfg.store.conversation_idle_days, 0);
-    assert!(cfg.memory.tools);
-    assert_eq!(cfg.memory.max_per_user, 50);
+    let error = load_error("[memory]\nmax_per_user = 0\n");
+    assert!(error.contains("memory.max_per_user"), "{error}");
+    let error = load_error("[memory]\nmax_chars = 0\n");
+    assert!(error.contains("memory.max_chars"), "{error}");
+    let error = load_error("[store]\nprune_every_hours = 0\n");
+    assert!(error.contains("store.prune_every_hours"), "{error}");
+    let config = ok("");
+    assert_eq!(config.store.conversation_idle_days, 0);
+    assert!(config.memory.tools);
+    assert_eq!(config.memory.max_per_user, 50);
 }
 
 #[test]
@@ -471,24 +480,31 @@ fn the_web_sign_in_needs_its_app_key_urls_and_a_listed_site() {
         )
     };
     let listed = "[http]\ncors_origins = [\"https://sparky.example.org\"]\n";
-    let cfg = ok(&on(listed));
-    assert!(cfg.web.enabled);
-    assert_eq!(cfg.web.session_hours, 12);
-    let e = err(&on(""));
-    assert!(e.contains("cors_origins must list"), "{e}");
-    let e = err(&on(
+    let config = ok(&on(listed));
+    assert!(config.web.enabled);
+    assert_eq!(config.web.session_hours, 12);
+    let error = load_error(&on(""));
+    assert!(error.contains("cors_origins must list"), "{error}");
+    let error = load_error(&on(
         "[http]\ncors_origins = [\"https://sparky.example.org\", \"*\"]\n",
     ));
-    assert!(e.contains("must not be *"), "{e}");
-    let e = err(&on(listed).replace(
+    assert!(error.contains("must not be *"), "{error}");
+    let error = load_error(&on(listed).replace(
         "discord_client_secret = \"s\"",
         "discord_client_secret = \"\"",
     ));
-    assert!(e.contains("SPARKY_WEB__DISCORD_CLIENT_SECRET"), "{e}");
-    let e = err(&on(listed).replace("https://engine", "http://engine"));
-    assert!(e.contains("SPARKY_WEB__PUBLIC_URL"), "{e}");
-    let e = err(&on(listed).replace("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=", "AAAA"));
-    assert!(e.contains("32 bytes") || e.contains("SESSION_KEY"), "{e}");
+    assert!(
+        error.contains("SPARKY_WEB__DISCORD_CLIENT_SECRET"),
+        "{error}"
+    );
+    let error = load_error(&on(listed).replace("https://engine", "http://engine"));
+    assert!(error.contains("SPARKY_WEB__PUBLIC_URL"), "{error}");
+    let error =
+        load_error(&on(listed).replace("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=", "AAAA"));
+    assert!(
+        error.contains("32 bytes") || error.contains("SESSION_KEY"),
+        "{error}"
+    );
     let numeric = ok(&on(listed).replace(
         "discord_client_id = \"1\"",
         "discord_client_id = 1302499768966185012",
@@ -503,10 +519,10 @@ fn the_web_sign_in_needs_its_app_key_urls_and_a_listed_site() {
 
 #[test]
 fn a_wasm_sandbox_has_no_egress_and_names_its_folders() {
-    let e = err("[sandbox]\nenabled = true\nruntime = \"wasm\"\negress = true\n");
-    assert!(e.contains("no network"), "{e}");
-    let e = err("[sandbox]\nenabled = true\nruntime = \"wasm\"\nwasm_work = \"\"\n");
-    assert!(e.contains("sandbox.wasm_work"), "{e}");
+    let error = load_error("[sandbox]\nenabled = true\nruntime = \"wasm\"\negress = true\n");
+    assert!(error.contains("no network"), "{error}");
+    let error = load_error("[sandbox]\nenabled = true\nruntime = \"wasm\"\nwasm_work = \"\"\n");
+    assert!(error.contains("sandbox.wasm_work"), "{error}");
     assert!(load("[sandbox]\nenabled = true\nruntime = \"wasm\"\n").is_ok());
 }
 

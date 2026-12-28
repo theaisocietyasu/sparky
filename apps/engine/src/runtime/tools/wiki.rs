@@ -80,7 +80,7 @@ impl Tool for WikiTool {
                 ("gsrlimit", "1"),
             ],
         )
-        .map_err(|e| ToolError::Failed(e.to_string()))?;
+        .map_err(|error| ToolError::Failed(error.to_string()))?;
         let response = self
             .http
             .get(url)
@@ -90,8 +90,8 @@ impl Tool for WikiTool {
             )
             .send()
             .await
-            .map_err(|e| {
-                ToolError::Failed(format!("wikipedia unreachable: {}", http::failure(&e)))
+            .map_err(|error| {
+                ToolError::Failed(format!("wikipedia unreachable: {}", http::failure(&error)))
             })?;
         if !response.status().is_success() {
             return Err(ToolError::Failed(format!(
@@ -99,8 +99,8 @@ impl Tool for WikiTool {
                 response.status().as_u16()
             )));
         }
-        let body = response.text().await.map_err(|e| {
-            ToolError::Failed(format!("wikipedia unreachable: {}", http::failure(&e)))
+        let body = response.text().await.map_err(|error| {
+            ToolError::Failed(format!("wikipedia unreachable: {}", http::failure(&error)))
         })?;
         from_json(&query, &body, self.max_chars).map_err(ToolError::Failed)
     }
@@ -108,18 +108,23 @@ impl Tool for WikiTool {
 
 /// Renders a lookup reply from a raw JSON body. Err when the body is not the expected shape.
 pub(crate) fn from_json(query: &str, body: &str, max_chars: usize) -> Result<ToolOutput, String> {
-    let found: WikiResponse =
-        serde_json::from_str(body).map_err(|e| format!("wikipedia sent an odd reply: {e}"))?;
+    let found: WikiResponse = serde_json::from_str(body)
+        .map_err(|error| format!("wikipedia sent an odd reply: {error}"))?;
     Ok(render(query, found, max_chars))
 }
 
 /// The reply for a lookup: the top page, or a note that none matched.
 fn render(query: &str, found: WikiResponse, max_chars: usize) -> ToolOutput {
-    let best = found.query.and_then(|q| {
-        q.pages
+    let best = found.query.and_then(|query| {
+        query
+            .pages
             .into_values()
-            .min_by_key(|p| p.index)
-            .filter(|p| p.extract.as_deref().is_some_and(|e| !e.trim().is_empty()))
+            .min_by_key(|page| page.index)
+            .filter(|page| {
+                page.extract
+                    .as_deref()
+                    .is_some_and(|extract| !extract.trim().is_empty())
+            })
     });
     let Some(page) = best else {
         return ToolOutput {
@@ -142,12 +147,13 @@ fn render(query: &str, found: WikiResponse, max_chars: usize) -> ToolOutput {
 }
 
 /// The Wikipedia lookup tool, when it is enabled.
-pub fn tools(cfg: &WikipediaConfig) -> Result<Vec<Arc<dyn Tool>>, String> {
-    let http = http::client(Duration::from_secs(cfg.timeout_secs)).map_err(|e| e.to_string())?;
+pub fn tools(config: &WikipediaConfig) -> Result<Vec<Arc<dyn Tool>>, String> {
+    let http = http::client(Duration::from_secs(config.timeout_secs))
+        .map_err(|error| error.to_string())?;
     let tool: Arc<dyn Tool> = Arc::new(WikiTool {
         http,
-        base_url: cfg.base_url.clone(),
-        max_chars: cfg.max_chars,
+        base_url: config.base_url.clone(),
+        max_chars: config.max_chars,
     });
     Ok(vec![tool])
 }

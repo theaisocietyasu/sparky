@@ -20,16 +20,23 @@ pub(super) struct Platform {
 }
 
 /// The platform adapters. Config::validate guarantees the url and the token.
-pub(super) fn platform(cfg: &Config) -> anyhow::Result<Platform> {
-    let (Some(url), Some(token)) = (cfg.platform.url.as_deref(), cfg.platform.token.clone()) else {
+pub(super) fn platform(config: &Config) -> anyhow::Result<Platform> {
+    let (Some(url), Some(token)) = (
+        config.platform.url.as_deref(),
+        config.platform.token.clone(),
+    ) else {
         anyhow::bail!("set SPARKY_PLATFORM__URL and SPARKY_PLATFORM__TOKEN");
     };
-    let client = PlatformClient::new(url, token, Duration::from_secs(cfg.platform.timeout_secs))
-        .map_err(|e| anyhow::anyhow!("platform client: {e}"))?;
+    let client = PlatformClient::new(
+        url,
+        token,
+        Duration::from_secs(config.platform.timeout_secs),
+    )
+    .map_err(|error| anyhow::anyhow!("platform client: {error}"))?;
     tracing::info!(url, "search is the platform's");
     Ok(Platform {
         queries: Arc::new(PlatformQueries::new(client.clone())),
-        discovery: cfg
+        discovery: config
             .read_page
             .save_pages
             .then(|| Arc::new(PlatformDiscovery::new(client.clone())) as Arc<dyn Discovery>),

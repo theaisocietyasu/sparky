@@ -68,12 +68,15 @@ impl WebAuth {
     // header, so we only accept our own site.
     /// True when the request comes from the site: its Origin is the site, or, with no Origin, the browser marks it same-origin behind the site proxy.
     pub fn is_from_site(&self, headers: &HeaderMap) -> bool {
-        match headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        match headers
+            .get(header::ORIGIN)
+            .and_then(|value| value.to_str().ok())
+        {
             Some(origin) => origin.trim_end_matches('/') == self.site,
             None => headers
                 .get(SEC_FETCH_SITE)
-                .and_then(|v| v.to_str().ok())
-                .is_some_and(|v| v == "same-origin"),
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|value| value == "same-origin"),
         }
     }
 
@@ -92,8 +95,8 @@ pub fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     headers
         .get_all(header::COOKIE)
         .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(';'))
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
         .find(|(key, _)| *key == name)
         .map(|(_, value)| value.to_owned())

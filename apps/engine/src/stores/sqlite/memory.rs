@@ -58,7 +58,7 @@ fn end_of(due: NaiveDate, offset_hours: i32) -> Option<DateTime<Utc>> {
     offset
         .from_local_datetime(&end)
         .single()
-        .map(|t| t.with_timezone(&Utc))
+        .map(|time| time.with_timezone(&Utc))
 }
 
 impl SqliteMemory {
@@ -75,7 +75,7 @@ impl SqliteMemory {
         let sensitive: bool = row.try_get("sensitive").map_err(database)?;
         let content = if sensitive {
             let nonce: Option<Vec<u8>> = row.try_get("nonce").map_err(database)?;
-            let opened = nonce.and_then(|n| self.seal.open(&n, &bytes));
+            let opened = nonce.and_then(|nonce| self.seal.open(&nonce, &bytes));
             // the key changed or the row is broken. lose this one memory, not the whole answer.
             let Some(text) = opened else {
                 tracing::warn!(memory_id = %id, "a sealed memory does not open; left out of recall");
@@ -83,12 +83,12 @@ impl SqliteMemory {
             };
             text
         } else {
-            String::from_utf8(bytes).map_err(|e| StoreError::Database(e.to_string()))?
+            String::from_utf8(bytes).map_err(|error| StoreError::Database(error.to_string()))?
         };
         let created: String = row.try_get("created_at").map_err(database)?;
         let expires: Option<String> = row.try_get("expires_at").map_err(database)?;
         Ok(Some(Memory {
-            id: Uuid::parse_str(&id).map_err(|e| StoreError::Database(e.to_string()))?,
+            id: Uuid::parse_str(&id).map_err(|error| StoreError::Database(error.to_string()))?,
             kind: MemoryKind::parse(&kind)
                 .ok_or_else(|| StoreError::Database(format!("memory kind {kind} is unknown")))?,
             content,
@@ -101,14 +101,14 @@ impl SqliteMemory {
     /// Deletes the oldest memories of the caller until one more fits under the cap.
     async fn make_room(
         &self,
-        conn: &mut SqliteConnection,
+        connection: &mut SqliteConnection,
         ctx: &RequestContext,
     ) -> Result<(), StoreError> {
         let (count,): (i64,) =
             sqlx::query_as("SELECT COUNT(*) FROM memories WHERE tenant_id = ? AND user_id = ?")
                 .bind(&ctx.tenant_id)
                 .bind(&ctx.user_id)
-                .fetch_one(&mut *conn)
+                .fetch_one(&mut *connection)
                 .await
                 .map_err(database)?;
         let cap = i64::try_from(self.limits.max_per_user).unwrap_or(i64::MAX);
@@ -127,7 +127,7 @@ impl SqliteMemory {
         .bind(&ctx.tenant_id)
         .bind(&ctx.user_id)
         .bind(over)
-        .execute(&mut *conn)
+        .execute(&mut *connection)
         .await
         .map_err(database)?;
         Ok(())
@@ -136,7 +136,7 @@ impl SqliteMemory {
 
 /// Inserts one memory for tenant and user, sealing it when it is sensitive. False if the id exists.
 pub(super) async fn insert(
-    conn: &mut SqliteConnection,
+    connection: &mut SqliteConnection,
     seal: &Seal,
     tenant_id: &str,
     user_id: &str,
@@ -164,11 +164,11 @@ pub(super) async fn insert(
     .bind(content)
     .bind(memory.sensitive)
     .bind(nonce)
-    .bind(memory.source_conversation.map(|c| c.to_string()))
+    .bind(memory.source_conversation.map(|id| id.to_string()))
     .bind(memory.source_seq)
     .bind(stamp(memory.created_at))
     .bind(memory.expires_at.map(stamp))
-    .execute(conn)
+    .execute(connection)
     .await
     .map_err(database)?;
     Ok(done.rows_affected() == 1)
@@ -216,15 +216,15 @@ impl MemoryStore for SqliteMemory {
             ),
             _ => None,
         };
-        let mut tx = self.pool.begin().await.map_err(database)?;
+        let mut transaction = self.pool.begin().await.map_err(database)?;
         let source: Option<(i64,)> = sqlx::query_as(
             "SELECT MAX(seq) FROM messages WHERE conversation_id = ? HAVING MAX(seq) IS NOT NULL",
         )
         .bind(ctx.conversation_id.to_string())
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut *transaction)
         .await
         .map_err(database)?;
-        self.make_room(&mut tx, ctx).await?;
+        self.make_room(&mut transaction, ctx).await?;
         let row = MemoryRow {
             id: Uuid::new_v4(),
             kind: memory.kind,
@@ -235,8 +235,15 @@ impl MemoryStore for SqliteMemory {
             created_at: Utc::now(),
             expires_at,
         };
-        insert(&mut tx, &self.seal, &ctx.tenant_id, &ctx.user_id, &row).await?;
-        tx.commit().await.map_err(database)?;
+        insert(
+            &mut transaction,
+            &self.seal,
+            &ctx.tenant_id,
+            &ctx.user_id,
+            &row,
+        )
+        .await?;
+        transaction.commit().await.map_err(database)?;
         Ok(Memory {
             id: row.id,
             kind: row.kind,

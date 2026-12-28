@@ -277,7 +277,7 @@ impl Default for Nudges {
 
 /// Owned copies of default lines.
 fn lines(all: &[&str]) -> Vec<String> {
-    all.iter().map(|l| (*l).to_owned()).collect()
+    all.iter().map(|line| (*line).to_owned()).collect()
 }
 
 /// Default lines of the after due check in.

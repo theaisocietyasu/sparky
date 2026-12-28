@@ -15,5 +15,5 @@ pub fn client(base_url: &str, api_key: &SecretString) -> Result<CompletionsClien
         .api_key(BearerAuth::from(api_key.expose_secret().to_owned()))
         .base_url(base_url.trim_end_matches('/'))
         .build()
-        .map_err(|e| e.to_string())
+        .map_err(|error| error.to_string())
 }

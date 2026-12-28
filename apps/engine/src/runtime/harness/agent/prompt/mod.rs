@@ -57,28 +57,28 @@ impl Default for PromptText {
 }
 
 impl From<&crate::core::config::Prompt> for PromptText {
-    fn from(cfg: &crate::core::config::Prompt) -> Self {
+    fn from(config: &crate::core::config::Prompt) -> Self {
         Self {
-            role_line: cfg.role_line.clone(),
-            role_line_no_roles: cfg.role_line_no_roles.clone(),
-            memory_header: cfg.memory_header.clone(),
-            capabilities_header: cfg.capabilities_header.clone(),
-            reply_header: cfg.reply_header.clone(),
-            result_cut_line: cfg.result_cut_line.clone(),
-            date_line: cfg.date_line.clone(),
-            answer_only_line: cfg.answer_only_line.clone(),
-            sandbox_retry_line: cfg.sandbox_retry_line.clone(),
-            upload_line: cfg.upload_line.clone(),
-            upload_raw_line: cfg.upload_raw_line.clone(),
-            upload_inline_line: cfg.upload_inline_line.clone(),
-            upload_failed_line: cfg.upload_failed_line.clone(),
-            memory_rules: cfg.memory_rules.clone(),
-            discovery_rules: cfg.discovery_rules.clone(),
-            proactive_rules: cfg.proactive_rules.clone(),
-            onboarding_rules: cfg.onboarding_rules.clone(),
-            onboarded_at: cfg.onboarded_at,
-            widget_rules: cfg.widget_rules.clone(),
-            utc_offset_hours: cfg.utc_offset_hours,
+            role_line: config.role_line.clone(),
+            role_line_no_roles: config.role_line_no_roles.clone(),
+            memory_header: config.memory_header.clone(),
+            capabilities_header: config.capabilities_header.clone(),
+            reply_header: config.reply_header.clone(),
+            result_cut_line: config.result_cut_line.clone(),
+            date_line: config.date_line.clone(),
+            answer_only_line: config.answer_only_line.clone(),
+            sandbox_retry_line: config.sandbox_retry_line.clone(),
+            upload_line: config.upload_line.clone(),
+            upload_raw_line: config.upload_raw_line.clone(),
+            upload_inline_line: config.upload_inline_line.clone(),
+            upload_failed_line: config.upload_failed_line.clone(),
+            memory_rules: config.memory_rules.clone(),
+            discovery_rules: config.discovery_rules.clone(),
+            proactive_rules: config.proactive_rules.clone(),
+            onboarding_rules: config.onboarding_rules.clone(),
+            onboarded_at: config.onboarded_at,
+            widget_rules: config.widget_rules.clone(),
+            utc_offset_hours: config.utc_offset_hours,
         }
     }
 }

@@ -36,15 +36,17 @@ impl Agent {
     /// Whether the next model call of run thinks.
     pub(super) fn thinking(&self, run: &Run<'_>) -> ThinkingChoice {
         thinking::decide(
-            &self.cfg.thinking,
+            &self.config.thinking,
             &thinking::StepSignals {
                 answer_only: run.force_answer,
-                tool_results: run.new_turns.iter().any(|m| m.role == Role::Tool),
-                tool_failed: run.tool_runs.last().is_some_and(|t| !t.ok)
-                    || run
-                        .new_turns
-                        .last()
-                        .is_some_and(|m| m.role == Role::Tool && m.content.trim().is_empty()),
+                tool_results: run
+                    .new_turns
+                    .iter()
+                    .any(|message| message.role == Role::Tool),
+                tool_failed: run.tool_runs.last().is_some_and(|run| !run.ok)
+                    || run.new_turns.last().is_some_and(|message| {
+                        message.role == Role::Tool && message.content.trim().is_empty()
+                    }),
                 input: run.input,
             },
         )
@@ -75,7 +77,7 @@ impl Agent {
         let spent = response.content.is_empty()
             && response.tool_calls.is_empty()
             && (thought.is_some() || response.finish_reason == FinishReason::Length);
-        if thinking.on && spent && self.cfg.thinking.retry_without {
+        if thinking.on && spent && self.config.thinking.retry_without {
             tracing::info!(step, "thinking left no answer; calling again without it");
             let plain = ThinkingChoice {
                 on: false,
@@ -101,7 +103,7 @@ impl Agent {
     fn traced_messages(&self, messages: &[Message]) -> Vec<Message> {
         let authenticated: HashSet<&str> = messages
             .iter()
-            .flat_map(|m| &m.tool_calls)
+            .flat_map(|message| &message.tool_calls)
             .filter(|call| {
                 self.deps
                     .tools
@@ -112,18 +114,19 @@ impl Agent {
             .collect();
         messages
             .iter()
-            .map(|m| {
-                let answers_authenticated = m.role == Role::Tool
-                    && m.tool_call_id
+            .map(|message| {
+                let answers_authenticated = message.role == Role::Tool
+                    && message
+                        .tool_call_id
                         .as_deref()
                         .is_some_and(|id| authenticated.contains(id));
                 if answers_authenticated {
                     Message {
-                        content: masked(&m.content),
-                        ..m.clone()
+                        content: masked(&message.content),
+                        ..message.clone()
                     }
                 } else {
-                    m.clone()
+                    message.clone()
                 }
             })
             .collect()
@@ -138,13 +141,13 @@ impl Agent {
         request: &ModelRequest,
         thinking: ThinkingReason,
     ) -> tracing::Span {
-        let limit = self.cfg.max_span_value_chars;
+        let limit = self.config.max_span_value_chars;
         let prompt = truncate(&json(&self.traced_messages(&request.messages)), limit);
         tracing::info_span!(
             "llm",
             "gen_ai.operation.name" = "chat",
-            "gen_ai.provider.name" = %self.cfg.provider_name,
-            "gen_ai.request.model" = %self.cfg.model_name,
+            "gen_ai.provider.name" = %self.config.provider_name,
+            "gen_ai.request.model" = %self.config.model_name,
             "gen_ai.response.model" = Empty,
             "gen_ai.request.max_tokens" = request.max_tokens,
             "gen_ai.request.temperature" = f64::from(request.temperature),
@@ -189,11 +192,11 @@ impl Agent {
                 self.deps.tools.definitions_for(ctx.visibility)
             },
             max_tokens: if thinking {
-                self.cfg.max_tokens
+                self.config.max_tokens
             } else {
-                self.cfg.max_tokens_without_thinking
+                self.config.max_tokens_without_thinking
             },
-            temperature: self.cfg.temperature,
+            temperature: self.config.temperature,
             thinking,
         }
     }
@@ -216,7 +219,7 @@ impl Agent {
         loop {
             let request = self.model_request(ctx, messages, answer_only, thinking.on);
             let started = Instant::now();
-            let limit = self.cfg.max_span_value_chars;
+            let limit = self.config.max_span_value_chars;
             let span = self.model_span(ctx, step, attempt, &request, thinking.reason);
             // select = whichever finishes first wins. the student cancels, the time runs out, or
             // the model answers.
@@ -246,7 +249,7 @@ impl Agent {
                 Err(error) => {
                     span.record("otel.status_code", "ERROR");
                     span.record("otel.status_message", error.to_string().as_str());
-                    let retry = error.is_retryable() && attempt < self.cfg.max_model_retries;
+                    let retry = error.is_retryable() && attempt < self.config.max_model_retries;
                     deps.trace.emit(
                         ctx,
                         TraceEvent::ModelError {
@@ -264,8 +267,8 @@ impl Agent {
                         attempt,
                         ctx.request_id,
                         ctx.remaining(),
-                        self.cfg.retry_base_ms,
-                        self.cfg.retry_cap_ms,
+                        self.config.retry_base_ms,
+                        self.config.retry_cap_ms,
                     ))
                     .await;
                 }

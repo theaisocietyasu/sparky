@@ -210,20 +210,20 @@ impl Config {
         Self::reject_renamed(|key| std::env::var_os(key).is_some())?;
         let path =
             std::env::var("SPARKY_CONFIG_FILE").unwrap_or_else(|_| DEFAULT_CONFIG_FILE.to_owned());
-        let cfg: Self = Figment::new()
+        let config: Self = Figment::new()
             .merge(Toml::file(path))
             .merge(Env::prefixed("SPARKY_").split("__"))
             .extract()
-            .map_err(|e| ConfigError::Load(e.to_string()))?;
-        cfg.validate()?;
-        Ok(cfg)
+            .map_err(|error| ConfigError::Load(error.to_string()))?;
+        config.validate()?;
+        Ok(config)
     }
 
     // types catch "abc" where a number should be. this catches numbers that are fine alone but
     // make no sense together.
     /// Rejects combinations that would leave the engine unable to answer.
     pub fn validate(&self) -> Result<(), ConfigError> {
-        let invalid = |m: String| Err(ConfigError::Invalid(m));
+        let invalid = |reason: String| Err(ConfigError::Invalid(reason));
         if !(-14..=14).contains(&self.prompt.utc_offset_hours) {
             return invalid(format!(
                 "prompt.utc_offset_hours must be between -14 and 14, got {}",
@@ -289,18 +289,20 @@ impl Config {
             .system_file
             .as_deref()
             .map(str::trim)
-            .filter(|p| !p.is_empty())
+            .filter(|part| !part.is_empty())
         {
             return std::fs::read_to_string(path)
-                .map(|s| s.trim().to_owned())
-                .map_err(|e| ConfigError::Invalid(format!("prompt.system_file {path}: {e}")));
+                .map(|text| text.trim().to_owned())
+                .map_err(|error| {
+                    ConfigError::Invalid(format!("prompt.system_file {path}: {error}"))
+                });
         }
         Ok(self
             .prompt
             .system
             .as_deref()
             .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .filter(|text| !text.is_empty())
             .unwrap_or(fallback)
             .to_owned())
     }
@@ -310,9 +312,9 @@ impl Config {
 const PLATFORM_MAX_TTL_SECS: u64 = 86_400;
 
 /// Rejects a platform section the engine cannot reach, or settings the platform does not accept.
-fn validate_platform(cfg: &Config) -> Result<(), ConfigError> {
-    let invalid = |m: String| Err(ConfigError::Invalid(m));
-    let platform = &cfg.platform;
+fn validate_platform(config: &Config) -> Result<(), ConfigError> {
+    let invalid = |reason: String| Err(ConfigError::Invalid(reason));
+    let platform = &config.platform;
     let url = platform.url.as_deref().map_or_default(str::trim);
     if url::Url::parse(url).is_err() || !(url.starts_with("https://") || url.starts_with("http://"))
     {
@@ -321,7 +323,7 @@ fn validate_platform(cfg: &Config) -> Result<(), ConfigError> {
     if platform
         .token
         .as_ref()
-        .is_none_or(|t| t.expose_secret().trim().is_empty())
+        .is_none_or(|token| token.expose_secret().trim().is_empty())
     {
         return invalid("set SPARKY_PLATFORM__TOKEN, the platform machine token".into());
     }
@@ -334,17 +336,21 @@ fn validate_platform(cfg: &Config) -> Result<(), ConfigError> {
     {
         return invalid("platform.mcp_url must be an http or https URL".into());
     }
-    if !(1..=PLATFORM_MAX_TTL_SECS).contains(&cfg.agent.confirmation_ttl_secs) {
+    if !(1..=PLATFORM_MAX_TTL_SECS).contains(&config.agent.confirmation_ttl_secs) {
         return invalid(format!(
             "agent.confirmation_ttl_secs must be from 1 to {PLATFORM_MAX_TTL_SECS} on the platform"
         ));
     }
-    if platform.mcp_private.iter().any(|p| p.trim().is_empty()) {
+    if platform
+        .mcp_private
+        .iter()
+        .any(|name| name.trim().is_empty())
+    {
         return invalid(
             "platform.mcp_private holds an empty prefix, which would match every tool".into(),
         );
     }
-    if platform.mcp_skip.iter().any(|p| p.trim().is_empty()) {
+    if platform.mcp_skip.iter().any(|name| name.trim().is_empty()) {
         return invalid(
             "platform.mcp_skip holds an empty prefix, which would match every tool".into(),
         );
@@ -449,7 +455,7 @@ fn validate_mcp_risks(mcp: &Mcp) -> Result<(), ConfigError> {
         if server.tools.is_empty() {
             continue;
         }
-        if let Some(name) = server.risks.keys().find(|k| !server.tools.contains(k)) {
+        if let Some(name) = server.risks.keys().find(|key| !server.tools.contains(key)) {
             return Err(ConfigError::Invalid(format!(
                 "mcp server {} pins a risk for {name}, which is not in its tools",
                 server.name
@@ -459,11 +465,11 @@ fn validate_mcp_risks(mcp: &Mcp) -> Result<(), ConfigError> {
     Ok(())
 }
 
-fn validate_integrations(cfg: &Config) -> Result<(), ConfigError> {
-    validate_canvas(cfg)?;
-    validate_upcoming(&cfg.upcoming)?;
-    validate_reminders(&cfg.reminders)?;
-    validate_nudges(&cfg.nudges)?;
+fn validate_integrations(config: &Config) -> Result<(), ConfigError> {
+    validate_canvas(config)?;
+    validate_upcoming(&config.upcoming)?;
+    validate_reminders(&config.reminders)?;
+    validate_nudges(&config.nudges)?;
     Ok(())
 }
 
@@ -472,7 +478,7 @@ fn validate_nudges(n: &Nudges) -> Result<(), ConfigError> {
     if !n.enabled {
         return Ok(());
     }
-    let invalid = |m: &str| Err(ConfigError::Invalid(format!("nudges: {m}")));
+    let invalid = |reason: &str| Err(ConfigError::Invalid(format!("nudges: {reason}")));
     if n.tick_secs == 0 || n.active_days == 0 || n.ask_timeout_secs == 0 || n.keep_days == 0 {
         return invalid(
             "tick_secs, active_days, ask_timeout_secs and keep_days must be at least 1",
@@ -490,7 +496,7 @@ fn validate_nudges(n: &Nudges) -> Result<(), ConfigError> {
         n.wins_hour,
         n.tip_hour,
     ];
-    if hours.iter().any(|h| *h > 23) {
+    if hours.iter().any(|hour| *hour > 23) {
         return invalid("every hour must be 0 to 23");
     }
     if !(1..=7).contains(&n.calendar_weekday) || !(1..=7).contains(&n.opportunity_weekday) {
@@ -534,12 +540,12 @@ fn validate_home(home: &Home) -> Result<(), ConfigError> {
     Ok(())
 }
 
-fn validate_web(cfg: &Config) -> Result<(), ConfigError> {
-    let web = &cfg.web;
+fn validate_web(config: &Config) -> Result<(), ConfigError> {
+    let web = &config.web;
     if !web.enabled {
         return Ok(());
     }
-    let invalid = |m: &str| Err(ConfigError::Invalid(format!("web: {m}")));
+    let invalid = |reason: &str| Err(ConfigError::Invalid(format!("web: {reason}")));
     if web
         .discord_client_id
         .as_deref()
@@ -547,27 +553,27 @@ fn validate_web(cfg: &Config) -> Result<(), ConfigError> {
         || web
             .discord_client_secret
             .as_ref()
-            .is_none_or(|s| s.expose_secret().trim().is_empty())
+            .is_none_or(|text| text.expose_secret().trim().is_empty())
     {
         return invalid("set SPARKY_WEB__DISCORD_CLIENT_ID and SPARKY_WEB__DISCORD_CLIENT_SECRET");
     }
     web.key()?;
-    let https = |u: &str| url::Url::parse(u).is_ok() && u.starts_with("https://");
+    let https = |url: &str| url::Url::parse(url).is_ok() && url.starts_with("https://");
     if !https(web.public()) {
         return invalid("set SPARKY_WEB__PUBLIC_URL, the https URL of this engine");
     }
     if !https(web.site()) {
         return invalid("set SPARKY_WEB__SITE_URL, the https origin of the page");
     }
-    if !cfg
+    if !config
         .http
         .cors_origins
         .iter()
-        .any(|o| o.trim_end_matches('/') == web.site())
+        .any(|origin| origin.trim_end_matches('/') == web.site())
     {
         return invalid("http.cors_origins must list SPARKY_WEB__SITE_URL");
     }
-    if cfg.http.cors_origins.iter().any(|o| o == "*") {
+    if config.http.cors_origins.iter().any(|origin| origin == "*") {
         return invalid("http.cors_origins must not be * while the web sign-in is on");
     }
     if web.session_hours == 0 || web.timeout_secs == 0 || web.cookie_name.trim().is_empty() {
@@ -611,13 +617,13 @@ fn validate_upcoming(upcoming: &Upcoming) -> Result<(), ConfigError> {
     Ok(())
 }
 
-fn validate_canvas(cfg: &Config) -> Result<(), ConfigError> {
-    let canvas = &cfg.canvas;
+fn validate_canvas(config: &Config) -> Result<(), ConfigError> {
+    let canvas = &config.canvas;
     if !canvas.enabled {
         return Ok(());
     }
-    let invalid = |m: &str| Err(ConfigError::Invalid(format!("canvas: {m}")));
-    if canvas.hosts.is_empty() || canvas.hosts.iter().any(|h| h.trim().is_empty()) {
+    let invalid = |reason: &str| Err(ConfigError::Invalid(format!("canvas: {reason}")));
+    if canvas.hosts.is_empty() || canvas.hosts.iter().any(|hour| hour.trim().is_empty()) {
         return invalid("hosts must name at least one host and no empty one");
     }
     if canvas.timeout_secs == 0 || canvas.max_bytes == 0 || canvas.max_items == 0 {
@@ -631,7 +637,7 @@ fn validate_canvas(cfg: &Config) -> Result<(), ConfigError> {
 
 /// Rejects telemetry settings that cannot export.
 fn validate_telemetry(telemetry: &Telemetry) -> Result<(), ConfigError> {
-    let invalid = |m: String| Err(ConfigError::Invalid(m));
+    let invalid = |reason: String| Err(ConfigError::Invalid(reason));
     if !(0.0..=1.0).contains(&telemetry.sample_ratio) {
         return invalid(format!(
             "telemetry.sample_ratio must be between 0 and 1, got {}",

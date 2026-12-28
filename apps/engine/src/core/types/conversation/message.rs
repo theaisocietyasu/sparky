@@ -148,7 +148,7 @@ impl Message {
         let call_chars: usize = self
             .tool_calls
             .iter()
-            .map(|c| c.name.len() + c.arguments.to_string().len())
+            .map(|call| call.name.len() + call.arguments.to_string().len())
             .sum();
         crate::core::types::model::tokens::estimate(&self.content, chars_per_token)
             + call_chars / chars_per_token.max(1)

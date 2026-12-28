@@ -129,12 +129,12 @@ pub struct WebLists {
 // the request says who it is from, but this one came from a browser, so we throw that away and
 // take it from the session.
 /// Rewrites a turn to run as the signed-in student in their private web chat.
-fn as_web(req: &mut ChatRequest, session: Session) {
-    req.user_id = session.user_id;
-    req.roles = session.roles;
-    req.tenant_id = None;
-    req.visibility = Visibility::Private;
-    WEB_CHANNEL.clone_into(&mut req.channel_id);
+fn as_web(request: &mut ChatRequest, session: Session) {
+    request.user_id = session.user_id;
+    request.roles = session.roles;
+    request.tenant_id = None;
+    request.visibility = Visibility::Private;
+    WEB_CHANNEL.clone_into(&mut request.channel_id);
 }
 
 /// Parses a W3C traceparent header into a remote parent context.
@@ -153,13 +153,13 @@ pub fn parse_traceparent(value: &str) -> Option<opentelemetry::Context> {
 
 /// The span a request runs under, carrying attributes both trace UIs read. Records answer, outcome.
 macro_rules! route_span {
-    ($name:literal, $req:expr) => {
+    ($name:literal, $request:expr) => {
         tracing::info_span!(
             $name,
             "openinference.span.kind" = "CHAIN",
-            "input.value" = %$req.message,
+            "input.value" = %$request.message,
             "output.value" = Empty,
-            "user.id" = %$req.user_id,
+            "user.id" = %$request.user_id,
             "session.id" = Empty,
             "otel.status_code" = Empty,
             "otel.status_message" = Empty,
@@ -176,8 +176,8 @@ fn adopt_parent(span: &tracing::Span, headers: &HeaderMap) {
         tracing::debug!("traceparent unreadable; ignored");
         return;
     };
-    if let Err(e) = span.set_parent(parent) {
-        tracing::debug!(error = %e, "traceparent ignored");
+    if let Err(error) = span.set_parent(parent) {
+        tracing::debug!(%error, "traceparent ignored");
     }
 }
 
@@ -220,23 +220,25 @@ fn record_outcome(span: &tracing::Span, outcome: &Result<ChatResponse, Failure>)
 pub async fn chat(
     State(state): State<ChatState>,
     headers: HeaderMap,
-    Json(mut req): Json<ChatRequest>,
+    Json(mut request): Json<ChatRequest>,
 ) -> Response {
     match caller(&headers, &state.service_token, state.web.as_ref()) {
         Ok(Caller::Service) => {}
-        Ok(Caller::Web(session)) => as_web(&mut req, session),
+        Ok(Caller::Web(session)) => as_web(&mut request, session),
         Err(refused) => return refused,
     }
-    if !state.rate_limit.allow(&req.user_id) {
-        return too_many(&req.user_id);
+    if !state.rate_limit.allow(&request.user_id) {
+        return too_many(&request.user_id);
     }
     // Before the span records the message, so a pasted feed link is never traced.
     if let Some(pasted) = &state.canvas {
-        pasted.take(&req.user_id, &mut req.message).await;
+        pasted.take(&request.user_id, &mut request.message).await;
     }
-    let span = route_span!("http.chat", req);
+    let span = route_span!("http.chat", request);
     adopt_parent(&span, &headers);
-    let outcome = run_turn(state, req, None).instrument(span.clone()).await;
+    let outcome = run_turn(state, request, None)
+        .instrument(span.clone())
+        .await;
     record_outcome(&span, &outcome);
     match outcome {
         Ok(answer) => Json(answer).into_response(),
@@ -251,44 +253,45 @@ pub async fn chat(
 pub async fn stream(
     State(state): State<ChatState>,
     headers: HeaderMap,
-    Json(mut req): Json<ChatRequest>,
+    Json(mut request): Json<ChatRequest>,
 ) -> Response {
     match caller(&headers, &state.service_token, state.web.as_ref()) {
         Ok(Caller::Service) => {}
-        Ok(Caller::Web(session)) => as_web(&mut req, session),
+        Ok(Caller::Web(session)) => as_web(&mut request, session),
         Err(refused) => return refused,
     }
-    if !state.rate_limit.allow(&req.user_id) {
-        return too_many(&req.user_id);
+    if !state.rate_limit.allow(&request.user_id) {
+        return too_many(&request.user_id);
     }
     // Before the span records the message, so a pasted feed link is never traced.
     if let Some(pasted) = &state.canvas {
-        pasted.take(&req.user_id, &mut req.message).await;
+        pasted.take(&request.user_id, &mut request.message).await;
     }
-    let span = route_span!("http.chat.stream", req);
+    let span = route_span!("http.chat.stream", request);
     adopt_parent(&span, &headers);
 
-    let (progress_tx, progress_rx) = mpsc::unbounded_channel();
-    let (answer_tx, answer_rx) = oneshot::channel();
+    let (progress_sender, progress_receiver) = mpsc::unbounded_channel();
+    let (answer_sender, answer_receiver) = oneshot::channel();
     let outcome_span = span.clone();
     tokio::spawn(
         async move {
-            let outcome = run_turn(state, req, Some(progress_tx)).await;
+            let outcome = run_turn(state, request, Some(progress_sender)).await;
             record_outcome(&outcome_span, &outcome);
             // The receiver is gone only when the client has disconnected.
-            let _ = answer_tx.send(outcome);
+            let _ = answer_sender.send(outcome);
         }
         .instrument(span),
     );
 
-    let progress = UnboundedReceiverStream::new(progress_rx).map(|p| sse("progress", &p));
+    let progress =
+        UnboundedReceiverStream::new(progress_receiver).map(|progress| sse("progress", &progress));
     let tail = stream::once(async move {
-        match answer_rx.await {
+        match answer_receiver.await {
             Ok(Ok(answer)) => sse("answer", &answer),
             Ok(Err(failure)) => sse("error", failure.body()),
-            Err(e) => {
-                tracing::error!(error = %e, "the turn ended without an answer");
-                sse("error", &json!({ "error": e.to_string() }))
+            Err(error) => {
+                tracing::error!(%error, "the turn ended without an answer");
+                sse("error", &json!({ "error": error.to_string() }))
             }
         }
     })
@@ -301,8 +304,8 @@ pub async fn stream(
 fn sse<T: Serialize>(name: &str, body: &T) -> Event {
     match serde_json::to_string(body) {
         Ok(json) => Event::default().event(name).data(json),
-        Err(e) => {
-            tracing::error!(error = %e, event = name, "could not serialise a stream event");
+        Err(error) => {
+            tracing::error!(%error, event = name, "could not serialise a stream event");
             Event::default()
                 .event("error")
                 .data(json!({ "error": "internal serialisation failure" }).to_string())
@@ -313,19 +316,19 @@ fn sse<T: Serialize>(name: &str, body: &T) -> Event {
 /// One turn, with the progress channel the caller wants events on, if any.
 async fn run_turn(
     state: ChatState,
-    req: ChatRequest,
+    request: ChatRequest,
     watcher: Option<UnboundedSender<Progress>>,
 ) -> Result<ChatResponse, Failure> {
-    let mut req = req;
-    if req.message.trim().is_empty() {
-        if req.images.is_empty() && req.files.is_empty() {
+    let mut request = request;
+    if request.message.trim().is_empty() {
+        if request.images.is_empty() && request.files.is_empty() {
             return Err(Failure::new(
                 StatusCode::BAD_REQUEST,
                 Uuid::nil(),
                 "message is empty",
             ));
         }
-        req.message.clone_from(&state.attachments_only_input);
+        request.message.clone_from(&state.attachments_only_input);
     }
     // the http layer cant count these for us: for a stream it thinks the request is over once the
     // headers are out.
@@ -340,19 +343,19 @@ async fn run_turn(
             "busy answering other questions; ask again in a minute",
         ));
     };
-    let tenant = req
+    let tenant = request
         .tenant_id
         .unwrap_or_else(|| state.default_tenant.clone());
-    let parent = req.parent.filter(|_| req.conversation_id.is_none());
-    let attached = !req.images.is_empty() || !req.files.is_empty();
-    let ctx = RequestContext::new(tenant, req.user_id, state.request_budget)
-        .with_widgets(req.channel_id == WEB_CHANNEL)
-        .with_roles(req.roles)
-        .with_visibility(req.visibility)
-        .replying_to(req.reply_to)
-        .with_images(Attachment::accepted(req.images, state.max_images))
+    let parent = request.parent.filter(|_| request.conversation_id.is_none());
+    let attached = !request.images.is_empty() || !request.files.is_empty();
+    let ctx = RequestContext::new(tenant, request.user_id, state.request_budget)
+        .with_widgets(request.channel_id == WEB_CHANNEL)
+        .with_roles(request.roles)
+        .with_visibility(request.visibility)
+        .replying_to(request.reply_to)
+        .with_images(Attachment::accepted(request.images, state.max_images))
         .with_files(FileAttachment::accepted(
-            req.files,
+            request.files,
             state.max_files,
             state.max_file_bytes,
         ));
@@ -361,9 +364,9 @@ async fn run_turn(
     let mut ctx = open(
         &state,
         ctx,
-        req.conversation_id,
-        req.continue_channel,
-        &req.channel_id,
+        request.conversation_id,
+        request.continue_channel,
+        &request.channel_id,
     )
     .await?;
     if let (Some(parent), Some(store)) = (parent, &state.conversations)
@@ -371,16 +374,16 @@ async fn run_turn(
     {
         tracing::warn!(%error, "could not make the conversation a thread");
     }
-    if !attached && req.channel_id == WEB_CHANNEL {
-        ctx = thread_for_new_topic(&state, ctx, &req.message).await;
+    if !attached && request.channel_id == WEB_CHANNEL {
+        ctx = thread_for_new_topic(&state, ctx, &request.message).await;
     }
-    if let Some(tx) = watcher {
-        ctx = ctx.listening_to(tx);
+    if let Some(progress_sender) = watcher {
+        ctx = ctx.listening_to(progress_sender);
     }
     let id = ctx.request_id;
     state
         .agent
-        .run(&ctx, &req.message)
+        .run(&ctx, &request.message)
         .await
         .map(|answer| chat_response(id, ctx.conversation_id, answer))
         .map_err(|error| Failure::from_agent(id, error))
@@ -430,8 +433,8 @@ async fn open(
         match store.latest(&ctx, channel_id).await {
             Ok(Some(id)) => ctx = ctx.with_conversation(id),
             Ok(None) => {}
-            Err(e) => {
-                tracing::error!(error = %e, "conversation store unavailable");
+            Err(error) => {
+                tracing::error!(%error, "conversation store unavailable");
                 return Err(Failure::new(
                     StatusCode::SERVICE_UNAVAILABLE,
                     ctx.request_id,
@@ -450,8 +453,8 @@ async fn open(
                 NO_SUCH_CONVERSATION,
             ))
         }
-        Err(e) => {
-            tracing::error!(error = %e, "conversation store unavailable");
+        Err(error) => {
+            tracing::error!(%error, "conversation store unavailable");
             Err(Failure::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 ctx.request_id,
@@ -473,8 +476,8 @@ async fn check_owner(state: &ChatState, ctx: &RequestContext) -> Result<(), Fail
             ctx.request_id,
             NO_SUCH_CONVERSATION,
         )),
-        Err(e) => {
-            tracing::error!(error = %e, "conversation store failed");
+        Err(error) => {
+            tracing::error!(%error, "conversation store failed");
             Err(Failure::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 ctx.request_id,
@@ -488,14 +491,14 @@ async fn check_owner(state: &ChatState, ctx: &RequestContext) -> Result<(), Fail
 pub async fn confirm(
     State(state): State<ChatState>,
     headers: HeaderMap,
-    Json(mut req): Json<ConfirmRequest>,
+    Json(mut request): Json<ConfirmRequest>,
 ) -> Response {
     match caller(&headers, &state.service_token, state.web.as_ref()) {
         Ok(Caller::Service) => {}
         Ok(Caller::Web(session)) => {
-            req.user_id = session.user_id;
-            req.tenant_id = None;
-            req.visibility = Visibility::Private;
+            request.user_id = session.user_id;
+            request.tenant_id = None;
+            request.visibility = Visibility::Private;
         }
         Err(refused) => return refused,
     }
@@ -506,20 +509,20 @@ pub async fn confirm(
         )
             .into_response();
     };
-    let tenant = req
+    let tenant = request
         .tenant_id
         .unwrap_or_else(|| state.default_tenant.clone());
-    let ctx = RequestContext::new(tenant, req.user_id, state.request_budget)
-        .with_conversation(req.conversation_id)
-        .with_visibility(req.visibility);
+    let ctx = RequestContext::new(tenant, request.user_id, state.request_budget)
+        .with_conversation(request.conversation_id)
+        .with_visibility(request.visibility);
     if let Err(refused) = check_owner(&state, &ctx).await {
         return refused.into_response();
     }
 
-    let claimed = match store.claim(&ctx, req.token, req.approve).await {
+    let claimed = match store.claim(&ctx, request.token, request.approve).await {
         Ok(claimed) => claimed,
-        Err(e) => {
-            tracing::error!(error = %e, "confirmation store failed");
+        Err(error) => {
+            tracing::error!(%error, "confirmation store failed");
             return Failure::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 ctx.request_id,
@@ -537,7 +540,7 @@ pub async fn confirm(
         )
         .into_response();
     };
-    if !req.approve {
+    if !request.approve {
         return Json(json!({
             "request_id": ctx.request_id,
             "conversation_id": ctx.conversation_id,

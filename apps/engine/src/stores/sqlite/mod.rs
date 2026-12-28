@@ -73,8 +73,9 @@ impl SqliteStore {
             if let Some(parent) = Path::new(&options.path).parent()
                 && !parent.as_os_str().is_empty()
             {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| StoreError::Database(format!("{}: {e}", parent.display())))?;
+                std::fs::create_dir_all(parent).map_err(|error| {
+                    StoreError::Database(format!("{}: {error}", parent.display()))
+                })?;
             }
             SqliteConnectOptions::new()
                 .filename(&options.path)
@@ -97,7 +98,7 @@ impl SqliteStore {
         sqlx::migrate!("./migrations")
             .run(&pool)
             .await
-            .map_err(|e| StoreError::Database(e.to_string()))?;
+            .map_err(|error| StoreError::Database(error.to_string()))?;
         Ok(Self { pool })
     }
 
@@ -149,8 +150,8 @@ impl SqliteStore {
 
 /// Maps a driver error to a StoreError.
 #[allow(clippy::needless_pass_by_value)]
-fn database(e: sqlx::Error) -> StoreError {
-    StoreError::Database(e.to_string())
+fn database(error: sqlx::Error) -> StoreError {
+    StoreError::Database(error.to_string())
 }
 
 // times are stored as text. works because this format sorts alphabetically in the same order as
@@ -164,6 +165,6 @@ fn stamp(at: DateTime<Utc>) -> String {
 /// A stored time.
 fn parse_stamp(text: &str) -> Result<DateTime<Utc>, StoreError> {
     DateTime::parse_from_rfc3339(text)
-        .map(|t| t.with_timezone(&Utc))
-        .map_err(|e| StoreError::Database(format!("time {text}: {e}")))
+        .map(|time| time.with_timezone(&Utc))
+        .map_err(|error| StoreError::Database(format!("time {text}: {error}")))
 }

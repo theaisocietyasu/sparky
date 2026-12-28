@@ -34,7 +34,7 @@ fn router() -> axum::Router {
 async fn status(request: Request<Body>) -> StatusCode {
     match router().oneshot(request).await {
         Ok(response) => response.status(),
-        Err(e) => unreachable!("the router answered with {e}"),
+        Err(error) => unreachable!("the router answered with {error}"),
     }
 }
 
@@ -52,7 +52,7 @@ fn build(method: &str, path: &str, token: Option<&str>, body: Body) -> Request<B
         .body(body)
     {
         Ok(request) => request,
-        Err(e) => unreachable!("the request could not be built: {e}"),
+        Err(error) => unreachable!("the request could not be built: {error}"),
     }
 }
 

@@ -39,9 +39,9 @@ fn live(sink: &MemorySink) -> Vec<TraceEvent> {
     sink.records()
         .into_iter()
         .map(|r| r.event)
-        .filter(|e| {
+        .filter(|event| {
             matches!(
-                e,
+                event,
                 TraceEvent::ModelReasoning { .. }
                     | TraceEvent::ModelThought { .. }
                     | TraceEvent::AnswerDraft { .. }
@@ -162,17 +162,17 @@ async fn a_streamed_run_shows_the_reasoning_then_the_answer_block_by_block() {
     let events = live(&sink);
     let reasoning = events
         .iter()
-        .position(|e| matches!(e, TraceEvent::ModelReasoning { .. }));
+        .position(|event| matches!(event, TraceEvent::ModelReasoning { .. }));
     let thought = events
         .iter()
-        .position(|e| matches!(e, TraceEvent::ModelThought { .. }));
+        .position(|event| matches!(event, TraceEvent::ModelThought { .. }));
     let draft = events
         .iter()
-        .position(|e| matches!(e, TraceEvent::AnswerDraft { .. }));
+        .position(|event| matches!(event, TraceEvent::AnswerDraft { .. }));
     assert!(reasoning < thought && thought < draft, "{events:?}");
     let drafts: Vec<&str> = events
         .iter()
-        .filter_map(|e| match e {
+        .filter_map(|event| match event {
             TraceEvent::AnswerDraft { text, .. } => Some(text.as_str()),
             _ => None,
         })
@@ -181,7 +181,7 @@ async fn a_streamed_run_shows_the_reasoning_then_the_answer_block_by_block() {
     assert!(
         !events
             .iter()
-            .any(|e| matches!(e, TraceEvent::AnswerDraftCleared { .. }))
+            .any(|event| matches!(event, TraceEvent::AnswerDraftCleared { .. }))
     );
 }
 
@@ -201,10 +201,10 @@ async fn text_written_on_the_way_to_a_tool_call_is_withdrawn_as_a_draft() {
     let events = live(&sink);
     let cleared = events
         .iter()
-        .position(|e| matches!(e, TraceEvent::AnswerDraftCleared { step: 1 }));
+        .position(|event| matches!(event, TraceEvent::AnswerDraftCleared { step: 1 }));
     let drafted = events
         .iter()
-        .position(|e| matches!(e, TraceEvent::AnswerDraft { step: 1, .. }));
+        .position(|event| matches!(event, TraceEvent::AnswerDraft { step: 1, .. }));
     assert!(drafted.is_some() && cleared > drafted, "{events:?}");
 }
 
@@ -242,7 +242,7 @@ async fn a_draft_the_guardrail_refuses_is_withdrawn_and_never_shown_again() {
     assert_eq!(answer.map(|a| a.text), Some("blocked".into()));
     let drafts: Vec<String> = live(&sink)
         .into_iter()
-        .filter_map(|e| match e {
+        .filter_map(|event| match event {
             TraceEvent::AnswerDraft { text, .. } => Some(text),
             _ => None,
         })
@@ -255,7 +255,7 @@ async fn a_draft_the_guardrail_refuses_is_withdrawn_and_never_shown_again() {
     assert!(
         live(&sink)
             .iter()
-            .any(|e| matches!(e, TraceEvent::AnswerDraftCleared { .. }))
+            .any(|event| matches!(event, TraceEvent::AnswerDraftCleared { .. }))
     );
 }
 
@@ -295,7 +295,7 @@ async fn a_protected_term_is_redacted_in_a_streamed_draft() {
     );
     let drafts: Vec<String> = live(&sink)
         .into_iter()
-        .filter_map(|e| match e {
+        .filter_map(|event| match event {
             TraceEvent::AnswerDraft { text, .. } => Some(text),
             _ => None,
         })
@@ -326,7 +326,7 @@ async fn with_streaming_off_nothing_is_shown_before_the_call_returns() {
     assert!(
         events
             .iter()
-            .all(|e| matches!(e, TraceEvent::ModelThought { .. })),
+            .all(|event| matches!(event, TraceEvent::ModelThought { .. })),
         "only the finished thought, {events:?}"
     );
 }

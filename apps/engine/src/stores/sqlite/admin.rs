@@ -35,7 +35,7 @@ fn change(row: &SqliteRow) -> Result<AdminChange, StoreError> {
             .ok_or_else(|| StoreError::Database(format!("admin change kind {kind}")))?,
         key: row.try_get("key").map_err(database)?,
         value: serde_json::from_str(&value)
-            .map_err(|e| StoreError::Database(format!("admin change value: {e}")))?,
+            .map_err(|error| StoreError::Database(format!("admin change value: {error}")))?,
         actor: row.try_get("actor_user_id").map_err(database)?,
         created_at: row.try_get("created_at").map_err(database)?,
     })
@@ -46,8 +46,8 @@ const COLUMNS: &str = "id, kind, key, value, actor_user_id, created_at";
 #[async_trait]
 impl AdminStore for SqliteAdmin {
     async fn record(&self, new: NewChange) -> Result<AdminChange, StoreError> {
-        let value =
-            serde_json::to_string(&new.value).map_err(|e| StoreError::Database(e.to_string()))?;
+        let value = serde_json::to_string(&new.value)
+            .map_err(|error| StoreError::Database(error.to_string()))?;
         let row = sqlx::query(&format!(
             "INSERT INTO admin_changes (tenant_id, kind, key, value, actor_user_id, created_at) \
              VALUES (?, ?, ?, ?, ?, ?) RETURNING {COLUMNS}"

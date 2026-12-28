@@ -96,11 +96,11 @@ impl PlatformClient {
     /// Builds a client for the platform at root with token, each call bounded by timeout.
     pub fn new(root: &str, token: SecretString, timeout: Duration) -> Result<Self, PlatformError> {
         let root = Url::parse(root.trim().trim_end_matches('/'))
-            .map_err(|e| PlatformError::Transport(format!("platform url: {e}")))?;
+            .map_err(|error| PlatformError::Transport(format!("platform url: {error}")))?;
         let http = reqwest::Client::builder()
             .timeout(timeout)
             .build()
-            .map_err(|e| PlatformError::Transport(e.to_string()))?;
+            .map_err(|error| PlatformError::Transport(error.to_string()))?;
         Ok(Self {
             http,
             root,
@@ -135,11 +135,11 @@ impl PlatformClient {
         if let Some(body) = call.body {
             request = request.json(body);
         }
-        let failed = |e: reqwest::Error| {
-            if e.is_timeout() {
+        let failed = |error: reqwest::Error| {
+            if error.is_timeout() {
                 PlatformError::Timeout(budget)
             } else {
-                PlatformError::Transport(e.without_url().to_string())
+                PlatformError::Transport(error.without_url().to_string())
             }
         };
         let response = request.send().await.map_err(failed)?;
@@ -153,7 +153,7 @@ impl PlatformClient {
             // a 502 comes with an html page and not with json. thats fine, the status already
             // tells us what we need, dont complain about the body on top.
             Err(_) if !status.is_success() => Ok((status, Value::Null)),
-            Err(e) => Err(PlatformError::Body(e.to_string())),
+            Err(error) => Err(PlatformError::Body(error.to_string())),
         }
     }
 
@@ -181,5 +181,5 @@ pub(super) fn field<T: DeserializeOwned>(value: &Value, name: &str) -> Result<T,
         .get(name)
         .cloned()
         .ok_or_else(|| PlatformError::Body(format!("{name} is missing")))?;
-    serde_json::from_value(found).map_err(|e| PlatformError::Body(format!("{name}: {e}")))
+    serde_json::from_value(found).map_err(|error| PlatformError::Body(format!("{name}: {error}")))
 }

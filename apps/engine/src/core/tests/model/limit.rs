@@ -64,7 +64,7 @@ async fn call_all(limited: Arc<Limited>, n: usize) -> Vec<Result<ModelResponse, 
     for h in handles {
         out.push(
             h.await
-                .unwrap_or_else(|e| Err(ModelError::Transport(e.to_string()))),
+                .unwrap_or_else(|error| Err(ModelError::Transport(error.to_string()))),
         );
     }
     out

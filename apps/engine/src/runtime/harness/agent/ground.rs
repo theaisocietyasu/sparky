@@ -39,7 +39,7 @@ impl Grounding {
 pub fn needs_look(verdict: &str) -> bool {
     verdict
         .trim()
-        .trim_start_matches(|c: char| !c.is_ascii_alphabetic())
+        .trim_start_matches(|character: char| !character.is_ascii_alphabetic())
         .to_ascii_uppercase()
         .starts_with("LOOK")
 }
@@ -57,7 +57,11 @@ impl Agent {
             return false;
         };
         let line = grounding.retry_line.trim();
-        let offered = self.deps.tools.get(SEARCH).is_some_and(|t| t.available());
+        let offered = self
+            .deps
+            .tools
+            .get(SEARCH)
+            .is_some_and(|tool| tool.available());
         if line.is_empty()
             || run.force_answer
             || run.sent_to_search
@@ -77,7 +81,7 @@ impl Agent {
         let verdict = match grounding.task.run(run.ctx, &input).await {
             Ok(verdict) => verdict,
             Err(error) => {
-                tracing::warn!(error = %error, "grounding check failed; the answer stands");
+                tracing::warn!(%error, "grounding check failed; the answer stands");
                 return false;
             }
         };
@@ -89,7 +93,7 @@ impl Agent {
             .last()
             // take its first answer out of the turn. if we leave it there the model reads its own
             // guess and just repeats it with more confidence.
-            .is_some_and(|m| m.role == Role::Assistant && m.tool_calls.is_empty())
+            .is_some_and(|message| message.role == Role::Assistant && message.tool_calls.is_empty())
         {
             run.new_turns.pop();
         }

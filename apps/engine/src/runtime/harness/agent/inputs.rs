@@ -12,7 +12,7 @@ use crate::runtime::harness::agent::run::Inputs;
 fn cost(turns: &[Stored], chars_per_token: usize) -> usize {
     turns
         .iter()
-        .map(|s| s.message.estimated_tokens(chars_per_token))
+        .map(|stored| stored.message.estimated_tokens(chars_per_token))
         .sum()
 }
 
@@ -33,7 +33,7 @@ fn tail_start(turns: &[Stored], keep: usize, chars_per_token: usize) -> usize {
     }
     while turns
         .get(start)
-        .is_some_and(|s| s.message.role != Role::User)
+        .is_some_and(|stored| stored.message.role != Role::User)
     {
         start += 1;
     }
@@ -47,7 +47,7 @@ impl Agent {
             return Ok(Vec::new());
         };
         let loaded = store
-            .load(ctx, self.cfg.history_turns)
+            .load(ctx, self.config.history_turns)
             .await
             .map_err(|error| AgentError::Store(error.to_string()))?;
         Ok(self.compacted(ctx, loaded).await)
@@ -64,23 +64,23 @@ impl Agent {
     /// Replaces older turns with one summary once history is over budget; returns prompt history.
     async fn compacted(&self, ctx: &RequestContext, turns: Vec<Stored>) -> Vec<Message> {
         let Some(compactor) = &self.deps.compactor else {
-            return turns.into_iter().map(|s| s.message).collect();
+            return turns.into_iter().map(|stored| stored.message).collect();
         };
-        let cpt = self.cfg.budget.chars_per_token;
-        if cost(&turns, cpt) <= self.cfg.budget.history {
-            return turns.into_iter().map(|s| s.message).collect();
+        let cpt = self.config.budget.chars_per_token;
+        if cost(&turns, cpt) <= self.config.budget.history {
+            return turns.into_iter().map(|stored| stored.message).collect();
         }
-        let overflow = tail_start(&turns, self.cfg.history_keep, cpt);
+        let overflow = tail_start(&turns, self.config.history_keep, cpt);
         let Some(covers) = overflow
             .checked_sub(1)
             .and_then(|last| turns.get(last))
-            .map(|s| s.position)
+            .map(|stored| stored.position)
         else {
-            return turns.into_iter().map(|s| s.message).collect();
+            return turns.into_iter().map(|stored| stored.message).collect();
         };
         let replaced: Vec<Message> = turns[..overflow]
             .iter()
-            .map(|s| s.message.clone())
+            .map(|stored| stored.message.clone())
             .collect();
         self.deps.trace.emit(
             ctx,
@@ -91,19 +91,24 @@ impl Agent {
         let summary = match compactor.compact(ctx, &replaced).await {
             Ok(summary) => summary,
             Err(error) => {
-                tracing::warn!(error = %error, "compaction failed; history is trimmed instead");
-                return turns.into_iter().map(|s| s.message).collect();
+                tracing::warn!(%error, "compaction failed; history is trimmed instead");
+                return turns.into_iter().map(|stored| stored.message).collect();
             }
         };
         if let Some(store) = &self.deps.conversations
             && let Err(error) = store.append_summary(ctx, &summary, covers).await
         {
             // The prompt still gets the summary.
-            tracing::warn!(error = %error, "compacted turn was not stored");
+            tracing::warn!(%error, "compacted turn was not stored");
         }
         let mut out = Vec::with_capacity(turns.len() - overflow + 1);
         out.push(summary);
-        out.extend(turns.into_iter().skip(overflow).map(|s| s.message));
+        out.extend(
+            turns
+                .into_iter()
+                .skip(overflow)
+                .map(|stored| stored.message),
+        );
         out
     }
 
@@ -120,7 +125,7 @@ impl Agent {
                 Some(store) => match store.recall(ctx).await {
                     Ok(memories) => memories,
                     Err(error) => {
-                        tracing::error!(error = %error, "memory recall failed; none is recalled");
+                        tracing::error!(%error, "memory recall failed; none is recalled");
                         Vec::new()
                     }
                 },

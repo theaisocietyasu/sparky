@@ -59,21 +59,25 @@ impl JsonlSink {
         let mut removed = 0;
         for entry in std::fs::read_dir(&self.dir)? {
             let entry = entry?;
-            if entry.path().extension().is_none_or(|e| e != "jsonl") {
+            if entry
+                .path()
+                .extension()
+                .is_none_or(|extension| extension != "jsonl")
+            {
                 continue;
             }
             let stale = entry
                 .metadata()
-                .and_then(|m| m.modified())
+                .and_then(|metadata| metadata.modified())
                 .is_ok_and(|modified| modified < cutoff);
             if !stale {
                 continue;
             }
             match std::fs::remove_file(entry.path()) {
                 Ok(()) => removed += 1,
-                Err(e) => {
+                Err(error) => {
                     tracing::warn!(
-                        error = %e,
+                        %error,
                         path = %entry.path().display(),
                         "stale trace not removed"
                     );
@@ -92,9 +96,9 @@ impl TraceSink for JsonlSink {
         }
         let line = match serde_json::to_string(&record(ctx, event)) {
             Ok(line) => line,
-            Err(e) => {
+            Err(error) => {
                 tracing::warn!(
-                    error = %e,
+                    %error,
                     request_id = %ctx.request_id,
                     "trace event would not serialize"
                 );
@@ -106,17 +110,17 @@ impl TraceSink for JsonlSink {
             .create(true)
             .append(true)
             .open(&path)
-            .and_then(|mut f| {
+            .and_then(|mut file| {
                 // a trace should never be the thing that fills the disk or breaks a turn. so
                 // everything here only warns when it fails.
                 // Past the cap, later events are dropped.
-                if self.max_file_bytes > 0 && f.metadata()?.len() >= self.max_file_bytes {
+                if self.max_file_bytes > 0 && file.metadata()?.len() >= self.max_file_bytes {
                     return Ok(());
                 }
-                writeln!(f, "{line}")
+                writeln!(file, "{line}")
             });
-        if let Err(e) = result {
-            tracing::warn!(error = %e, path = %path.display(), "trace write failed");
+        if let Err(error) = result {
+            tracing::warn!(%error, path = %path.display(), "trace write failed");
         }
     }
 }
@@ -189,11 +193,11 @@ impl JsonlTraces {
             usage,
             duration_ms,
             ..
-        }) = records.last().map(|r| &r.event)
+        }) = records.last().map(|record| &record.event)
         {
             summary.status = serde_json::to_value(status)
                 .ok()
-                .and_then(|v| v.as_str().map(str::to_owned));
+                .and_then(|value| value.as_str().map(str::to_owned));
             summary.steps = *steps;
             summary.tokens = usage.prompt_tokens.saturating_add(usage.completion_tokens);
             summary.duration_ms = *duration_ms;
@@ -208,16 +212,19 @@ impl TraceReader for JsonlTraces {
         for entry in std::fs::read_dir(&self.dir)? {
             let entry = entry?;
             let path = entry.path();
-            if path.extension().is_none_or(|e| e != "jsonl") {
+            if path
+                .extension()
+                .is_none_or(|extension| extension != "jsonl")
+            {
                 continue;
             }
             let modified = entry
                 .metadata()
-                .and_then(|m| m.modified())
+                .and_then(|metadata| metadata.modified())
                 .unwrap_or(SystemTime::UNIX_EPOCH);
             files.push((modified, path));
         }
-        files.sort_by_key(|f| std::cmp::Reverse(f.0));
+        files.sort_by_key(|file| std::cmp::Reverse(file.0));
         let mut out = Vec::new();
         for (_, path) in files {
             if out.len() >= limit {
@@ -225,7 +232,7 @@ impl TraceReader for JsonlTraces {
             }
             match Self::records(&path) {
                 Ok(records) => out.extend(Self::summary(&records, tenant)),
-                Err(e) => tracing::warn!(error = %e, path = %path.display(), "trace not read"),
+                Err(error) => tracing::warn!(%error, path = %path.display(), "trace not read"),
             }
         }
         Ok(out)
@@ -235,8 +242,8 @@ impl TraceReader for JsonlTraces {
         let path = self.dir.join(format!("{request_id}.jsonl"));
         let records = match Self::records(&path) {
             Ok(records) => records,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
         };
         if Self::summary(&records, tenant).is_none() {
             return Ok(None);
@@ -280,11 +287,11 @@ impl Fanout {
 
 impl TraceSink for Fanout {
     fn emit(&self, ctx: &RequestContext, event: TraceEvent) {
-        if let Some(tx) = &ctx.progress
+        if let Some(progress_sender) = &ctx.progress
             && let Some(progress) = Progress::of(&event, self.style)
         {
             // A closed receiver means the caller stopped watching.
-            let _ = tx.send(progress);
+            let _ = progress_sender.send(progress);
         }
         self.inner.emit(ctx, event);
     }

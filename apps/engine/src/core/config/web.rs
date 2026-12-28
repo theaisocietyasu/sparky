@@ -69,7 +69,7 @@ impl Default for Web {
 impl Web {
     /// The decoded session key.
     pub fn key(&self) -> Result<[u8; WEB_SESSION_KEY_BYTES], ConfigError> {
-        let invalid = |m: &str| ConfigError::Invalid(m.to_owned());
+        let invalid = |reason: &str| ConfigError::Invalid(reason.to_owned());
         let Some(key) = self.session_key.as_ref() else {
             return Err(invalid(
                 "set SPARKY_WEB__SESSION_KEY, base64 of 32 random bytes (openssl rand -base64 32)",

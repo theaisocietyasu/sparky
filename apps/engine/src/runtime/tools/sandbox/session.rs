@@ -160,19 +160,19 @@ impl ContainerSandbox {
             .kill_on_drop(true)
             .output()
             .await
-            .map_err(|e| {
-                SandboxError::Runtime(format!("{} did not start: {e}", self.limits.runtime))
+            .map_err(|error| {
+                SandboxError::Runtime(format!("{} did not start: {error}", self.limits.runtime))
             })?;
-        let why = String::from_utf8_lossy(&out.stderr);
+        let stderr = String::from_utf8_lossy(&out.stderr);
         // Another request started the same session between the check and here.
-        if out.status.success() || why.contains("already in use") {
+        if out.status.success() || stderr.contains("already in use") {
             self.note_used(name, session, false);
             return Ok(());
         }
         held(&self.sessions).remove(name);
         Err(SandboxError::Runtime(format!(
             "could not start the session: {}",
-            why.trim()
+            stderr.trim()
         )))
     }
 }

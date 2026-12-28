@@ -29,7 +29,7 @@ impl Background for AgentBackground {
             .agent
             .run(ctx, instruction)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|error| error.to_string())?;
         match answer.status {
             RunStatus::Answered => Ok(answer.text),
             other => Err(format!("the run ended {other:?}")),
@@ -38,17 +38,17 @@ impl Background for AgentBackground {
 }
 
 /// Quiet time and kinds for a student who set nothing.
-pub(super) fn defaults(cfg: &Config) -> NudgePrefs {
+pub(super) fn defaults(config: &Config) -> NudgePrefs {
     NudgePrefs {
-        quiet_start: cfg.nudges.quiet_start,
-        quiet_end: cfg.nudges.quiet_end,
+        quiet_start: config.nudges.quiet_start,
+        quiet_end: config.nudges.quiet_end,
         off: Vec::new(),
     }
 }
 
 /// Starts the nudge loop when nudges are on and the local store holds them.
 pub(super) fn start(
-    cfg: &Config,
+    config: &Config,
     agent: &Agent,
     stores: &Stores,
     sources: Vec<Arc<dyn UpcomingSource>>,
@@ -56,8 +56,8 @@ pub(super) fn start(
     let Some(store) = stores.nudges.clone() else {
         return Ok(());
     };
-    let n = &cfg.nudges;
-    let offset = FixedOffset::east_opt(cfg.prompt.utc_offset_hours * 3600)
+    let n = &config.nudges;
+    let offset = FixedOffset::east_opt(config.prompt.utc_offset_hours * 3600)
         .ok_or_else(|| anyhow::anyhow!("prompt.utc_offset_hours is out of range"))?;
     let settings = Settings {
         rules: Rules {
@@ -66,13 +66,17 @@ pub(super) fn start(
             week_plan_hour: n.week_plan_hour,
             due_soon_hours: n.due_soon_hours,
             start_early_days: n.start_early_days,
-            big_work: n.big_work.iter().map(|w| w.to_lowercase()).collect(),
+            big_work: n.big_work.iter().map(|word| word.to_lowercase()).collect(),
             new_item_days: n.new_item_days,
             follow_up_days: n.follow_up_days,
             follow_up_max_days: n.follow_up_max_days,
             after_due_hours: n.after_due_hours,
             after_due_lines: n.after_due_lines.clone(),
-            exam_words: n.exam_words.iter().map(|w| w.to_lowercase()).collect(),
+            exam_words: n
+                .exam_words
+                .iter()
+                .map(|word| word.to_lowercase())
+                .collect(),
             exam_week_min: n.exam_week_min,
             exam_week_lines: n.exam_week_lines.clone(),
             wins_hour: n.wins_hour,
@@ -84,7 +88,7 @@ pub(super) fn start(
         },
         active_days: i64::from(n.active_days),
         daily_cap: n.daily_cap,
-        defaults: defaults(cfg),
+        defaults: defaults(config),
         offset,
         event_hour: n.event_hour,
         study_hour: n.study_hour,
@@ -105,7 +109,7 @@ pub(super) fn start(
         // shouldnt be able to change anything.
         agent: agent.background(),
     });
-    let labels: Vec<&str> = sources.iter().map(|s| s.label()).collect();
+    let labels: Vec<&str> = sources.iter().map(|source| source.label()).collect();
     tracing::info!(sources = %labels.join(", "), "nudges on");
     let nudger = Nudger::new(
         store,

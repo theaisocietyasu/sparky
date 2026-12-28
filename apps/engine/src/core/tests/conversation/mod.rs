@@ -72,7 +72,7 @@ fn headers() -> HeaderMap {
     headers
 }
 
-async fn body(response: Response) -> (StatusCode, Value) {
+async fn read_body(response: Response) -> (StatusCode, Value) {
     let status = response.status();
     let Ok(bytes) = axum::body::to_bytes(response.into_body(), usize::MAX).await else {
         unreachable!("a readable body")
@@ -83,11 +83,11 @@ async fn body(response: Response) -> (StatusCode, Value) {
     )
 }
 
-async fn send(state: &ChatState, request: Value) -> (StatusCode, Value) {
-    let Ok(req) = serde_json::from_value::<ChatRequest>(request) else {
+async fn send(state: &ChatState, body: Value) -> (StatusCode, Value) {
+    let Ok(request) = serde_json::from_value::<ChatRequest>(body) else {
         unreachable!("a chat request")
     };
-    body(chat(State(state.clone()), headers(), Json(req)).await).await
+    read_body(chat(State(state.clone()), headers(), Json(request)).await).await
 }
 
 fn conversation(answer: &Value) -> String {
@@ -99,21 +99,22 @@ fn conversation(answer: &Value) -> String {
 
 #[test]
 fn a_chat_request_defaults_to_public_and_a_new_conversation() {
-    let Ok(req) = serde_json::from_value::<ChatRequest>(json!({"user_id": "u", "message": "hi"}))
+    let Ok(request) =
+        serde_json::from_value::<ChatRequest>(json!({"user_id": "u", "message": "hi"}))
     else {
         unreachable!("a chat request")
     };
-    assert_eq!(req.visibility, Visibility::Public);
-    assert!(!req.continue_channel);
-    assert!(req.conversation_id.is_none());
+    assert_eq!(request.visibility, Visibility::Public);
+    assert!(!request.continue_channel);
+    assert!(request.conversation_id.is_none());
 
-    let Ok(req) = serde_json::from_value::<ChatRequest>(json!({
+    let Ok(request) = serde_json::from_value::<ChatRequest>(json!({
         "user_id": "u", "message": "hi", "visibility": "private", "continue_channel": true
     })) else {
         unreachable!("a chat request")
     };
-    assert_eq!(req.visibility, Visibility::Private);
-    assert!(req.continue_channel);
+    assert_eq!(request.visibility, Visibility::Private);
+    assert!(request.continue_channel);
 }
 
 #[tokio::test]
@@ -215,7 +216,7 @@ async fn a_reset_ends_the_channel_and_the_next_turn_starts_over() {
     )
     .await;
 
-    let (status, ended) = body(
+    let (status, ended) = read_body(
         reset(
             State(state.clone()),
             headers(),
@@ -278,16 +279,16 @@ async fn confirming_in_another_users_conversation_reads_as_missing() {
 
 #[test]
 fn a_reset_request_reads_the_wire_names() {
-    let Ok(req) = serde_json::from_value::<ResetRequest>(json!({
+    let Ok(request) = serde_json::from_value::<ResetRequest>(json!({
         "user_id": "u", "channel_id": "c", "tenant_id": "t"
     })) else {
         unreachable!("a reset request")
     };
     assert_eq!(
         (
-            req.user.as_str(),
-            req.channel.as_str(),
-            req.tenant.as_deref()
+            request.user.as_str(),
+            request.channel.as_str(),
+            request.tenant.as_deref()
         ),
         ("u", "c", Some("t"))
     );
@@ -446,14 +447,14 @@ async fn a_signed_in_browser_turn_runs_as_the_cookie_user_in_the_web_channel() {
     };
     let state = state_with_web(Arc::new(Rooms::default()), Some(web));
     let request = || {
-        let Ok(req) = serde_json::from_value::<ChatRequest>(json!({
+        let Ok(request) = serde_json::from_value::<ChatRequest>(json!({
             "user_id": "someone-else", "channel_id": "c1", "tenant_id": "other", "message": "hi"
         })) else {
             unreachable!("a chat request")
         };
-        req
+        request
     };
-    let (status, _) = body(
+    let (status, _) = read_body(
         chat(
             State(state.clone()),
             browser(SITE, &sealed),
@@ -477,7 +478,7 @@ async fn a_signed_in_browser_turn_runs_as_the_cookie_user_in_the_web_channel() {
         tenant: None,
         channel: channel.into(),
     };
-    let (_, theirs) = body(
+    let (_, theirs) = read_body(
         reset(
             State(state.clone()),
             headers(),
@@ -487,7 +488,8 @@ async fn a_signed_in_browser_turn_runs_as_the_cookie_user_in_the_web_channel() {
     )
     .await;
     assert_eq!(theirs, json!({"ended": 0}));
-    let (_, mine) = body(reset(State(state), headers(), Json(ended("111", "web"))).await).await;
+    let (_, mine) =
+        read_body(reset(State(state), headers(), Json(ended("111", "web"))).await).await;
     assert_eq!(mine, json!({"ended": 1}));
 }
 
@@ -528,14 +530,15 @@ async fn a_signed_in_student_lists_reads_and_deletes_only_their_web_chats() {
     state.conversations = Some(store);
     let id = mine.conversation_id.to_string();
 
-    let (status, listed) = body(list(State(state.clone()), browser(SITE, &sealed)).await).await;
+    let (status, listed) =
+        read_body(list(State(state.clone()), browser(SITE, &sealed)).await).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(listed[0]["id"], json!(id));
     assert_eq!(listed[0]["title"], json!("when is my next exam"));
-    let (_, none) = body(list(State(state.clone()), browser(SITE, &theirs)).await).await;
+    let (_, none) = read_body(list(State(state.clone()), browser(SITE, &theirs)).await).await;
     assert_eq!(none, json!([]));
 
-    let (_, chat) = body(
+    let (_, chat) = read_body(
         read(
             State(state.clone()),
             browser(SITE, &sealed),
@@ -578,7 +581,7 @@ async fn a_signed_in_student_lists_reads_and_deletes_only_their_web_chats() {
 
     let gone = delete(State(state.clone()), browser(SITE, &sealed), Path(id)).await;
     assert_eq!(gone.status(), StatusCode::OK);
-    let (_, empty) = body(list(State(state), browser(SITE, &sealed)).await).await;
+    let (_, empty) = read_body(list(State(state), browser(SITE, &sealed)).await).await;
     assert_eq!(empty, json!([]));
 }
 
@@ -622,16 +625,17 @@ async fn a_signed_in_student_has_one_home_that_holds_what_sparky_sent() {
     let mut state = state_with_web(Arc::new(Rooms::default()), Some(web));
     state.conversations = Some(Arc::new(sqlite.conversations()));
 
-    let (status, first) = body(home(State(state.clone()), browser(SITE, &sealed)).await).await;
+    let (status, first) = read_body(home(State(state.clone()), browser(SITE, &sealed)).await).await;
     assert_eq!(status, StatusCode::OK);
-    let (_, again) = body(home(State(state.clone()), browser(SITE, &sealed)).await).await;
+    let (_, again) = read_body(home(State(state.clone()), browser(SITE, &sealed)).await).await;
     assert_eq!(first, again);
     let id = first["id"].as_str().unwrap_or_default().to_owned();
-    let (_, turns) = body(read(State(state.clone()), browser(SITE, &sealed), Path(id)).await).await;
+    let (_, turns) =
+        read_body(read(State(state.clone()), browser(SITE, &sealed), Path(id)).await).await;
     assert_eq!(turns[0]["role"], json!("assistant"));
     assert_eq!(turns[0]["text"], json!("Two things due today."));
     assert_eq!(turns[0]["notice"]["kind"], json!("brief"));
-    let (_, listed) = body(list(State(state.clone()), browser(SITE, &sealed)).await).await;
+    let (_, listed) = read_body(list(State(state.clone()), browser(SITE, &sealed)).await).await;
     assert_eq!(listed, json!([]));
     let anonymous = home(State(state), HeaderMap::new()).await;
     assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
@@ -686,10 +690,10 @@ async fn a_new_student_finds_one_welcome_in_home() {
     use axum::extract::Path;
 
     let (state, sealed) = home_state(None).await;
-    let (_, first) = body(home(State(state.clone()), browser(SITE, &sealed)).await).await;
+    let (_, first) = read_body(home(State(state.clone()), browser(SITE, &sealed)).await).await;
     let _ = home(State(state.clone()), browser(SITE, &sealed)).await;
     let id = first["id"].as_str().unwrap_or_default().to_owned();
-    let (_, turns) = body(read(State(state), browser(SITE, &sealed), Path(id)).await).await;
+    let (_, turns) = read_body(read(State(state), browser(SITE, &sealed), Path(id)).await).await;
     assert_eq!(turns.as_array().map(Vec::len), Some(1), "{turns}");
     assert_eq!(turns[0]["role"], json!("assistant"));
     assert_eq!(
@@ -703,15 +707,15 @@ async fn ask_home(state: &ChatState, sealed: &str, message: &str) -> (String, St
     use crate::core::tests::http::web::{SITE, browser};
     use crate::routes::conversation::home;
 
-    let (_, found) = body(home(State(state.clone()), browser(SITE, sealed)).await).await;
+    let (_, found) = read_body(home(State(state.clone()), browser(SITE, sealed)).await).await;
     let home_id = found["id"].as_str().unwrap_or_default().to_owned();
-    let Ok(req) = serde_json::from_value::<ChatRequest>(json!({
+    let Ok(request) = serde_json::from_value::<ChatRequest>(json!({
         "user_id": "111", "channel_id": "web", "message": message, "conversation_id": home_id
     })) else {
         unreachable!("a chat request")
     };
     let (status, answer) =
-        body(chat(State(state.clone()), browser(SITE, sealed), Json(req)).await).await;
+        read_body(chat(State(state.clone()), browser(SITE, sealed), Json(request)).await).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     (
         answer["conversation_id"]
@@ -732,7 +736,7 @@ async fn a_new_topic_asked_in_home_is_answered_in_a_thread_off_that_message() {
     let (answered_in, home_id) = ask_home(&state, &sealed, "does CSE 310 have open seats").await;
     assert_ne!(answered_in, home_id, "the answer comes back in a thread");
 
-    let (_, home_turns) = body(
+    let (_, home_turns) = read_body(
         read(
             State(state.clone()),
             browser(SITE, &sealed),
@@ -750,13 +754,13 @@ async fn a_new_topic_asked_in_home_is_answered_in_a_thread_off_that_message() {
         "home keeps the question only"
     );
 
-    let (_, listed) = body(list(State(state.clone()), browser(SITE, &sealed)).await).await;
+    let (_, listed) = read_body(list(State(state.clone()), browser(SITE, &sealed)).await).await;
     assert_eq!(listed[0]["id"], json!(answered_in), "{listed}");
     assert_eq!(listed[0]["parent"]["conversation_id"], json!(home_id));
     assert_eq!(listed[0]["parent"]["position"], asked["position"]);
 
     let (_, thread) =
-        body(read(State(state), browser(SITE, &sealed), Path(answered_in)).await).await;
+        read_body(read(State(state), browser(SITE, &sealed), Path(answered_in)).await).await;
     assert_eq!(thread[0]["text"], json!("does CSE 310 have open seats"));
     assert_eq!(thread[1]["text"], json!("CSE 310 has 12 open seats."));
 }

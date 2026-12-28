@@ -35,7 +35,7 @@ use crate::stores::discord::DiscordOAuth;
 
 /// What the chat routes need, gathered from the settings that describe it.
 pub(super) fn chat_state(
-    cfg: &Config,
+    config: &Config,
     agent: Agent,
     conversations: Arc<dyn ConversationStore>,
     confirmations: Arc<dyn ConfirmationStore>,
@@ -47,81 +47,85 @@ pub(super) fn chat_state(
         confirmations: Some(confirmations),
         agent,
         conversations: Some(conversations),
-        request_budget: Duration::from_secs(cfg.agent.request_timeout_secs),
-        default_tenant: cfg.discord.guild_id.to_string(),
-        max_images: cfg.agent.max_images,
-        max_files: cfg.agent.max_files,
-        max_file_bytes: cfg.agent.max_file_bytes,
-        turns: Arc::new(tokio::sync::Semaphore::new(cfg.agent.max_turns.max(1))),
-        turn_wait: Duration::from_secs(cfg.agent.turn_queue_wait_secs),
-        attachments_only_input: cfg.prompt.attachments_only_input.clone(),
-        service_token: cfg.engine.service_token.clone(),
-        rate_limit: RateLimiter::new(cfg.http.rate_limit_per_min),
+        request_budget: Duration::from_secs(config.agent.request_timeout_secs),
+        default_tenant: config.discord.guild_id.to_string(),
+        max_images: config.agent.max_images,
+        max_files: config.agent.max_files,
+        max_file_bytes: config.agent.max_file_bytes,
+        turns: Arc::new(tokio::sync::Semaphore::new(config.agent.max_turns.max(1))),
+        turn_wait: Duration::from_secs(config.agent.turn_queue_wait_secs),
+        attachments_only_input: config.prompt.attachments_only_input.clone(),
+        service_token: config.engine.service_token.clone(),
+        rate_limit: RateLimiter::new(config.http.rate_limit_per_min),
         web,
         web_lists: WebLists {
-            conversations: cfg.web.conversation_list,
-            turns: cfg.web.conversation_turns,
-            title_chars: cfg.web.title_chars,
+            conversations: config.web.conversation_list,
+            turns: config.web.conversation_turns,
+            title_chars: config.web.title_chars,
         },
         home,
         canvas: feeds
-            .filter(|_| cfg.canvas.enabled)
+            .filter(|_| config.canvas.enabled)
             .map(|feeds| PastedFeeds {
                 feeds,
-                hosts: cfg.canvas.hosts.clone(),
-                saved_line: cfg.canvas.saved_line.clone(),
-                save_failed_line: cfg.canvas.save_failed_line.clone(),
+                hosts: config.canvas.hosts.clone(),
+                saved_line: config.canvas.saved_line.clone(),
+                save_failed_line: config.canvas.save_failed_line.clone(),
             }),
     }
 }
 
 /// The session reader, when the web sign-in is on.
-pub(super) fn web_auth(cfg: &Config) -> anyhow::Result<Option<WebAuth>> {
-    if !cfg.web.enabled {
+pub(super) fn web_auth(config: &Config) -> anyhow::Result<Option<WebAuth>> {
+    if !config.web.enabled {
         return Ok(None);
     }
-    let key = cfg.web.key()?;
+    let key = config.web.key()?;
     Ok(Some(WebAuth::new(
         &key,
-        &cfg.web.cookie_name,
-        cfg.web.site(),
+        &config.web.cookie_name,
+        config.web.site(),
     )))
 }
 
 /// The sign-in routes and the Discord client behind them, when the web sign-in is on.
-pub(super) fn web_state(cfg: &Config, auth: Option<WebAuth>) -> anyhow::Result<Option<WebState>> {
+pub(super) fn web_state(
+    config: &Config,
+    auth: Option<WebAuth>,
+) -> anyhow::Result<Option<WebState>> {
     let Some(auth) = auth else {
         return Ok(None);
     };
-    let client_id = cfg.web.discord_client_id.clone().unwrap_or_default();
-    let secret = cfg
+    let client_id = config.web.discord_client_id.clone().unwrap_or_default();
+    let secret = config
         .web
         .discord_client_secret
         .clone()
         .ok_or_else(|| anyhow::anyhow!("SPARKY_WEB__DISCORD_CLIENT_SECRET is not set"))?;
     let identity = DiscordOAuth::new(
-        &cfg.web.discord_api,
+        &config.web.discord_api,
         &client_id,
         secret,
-        Duration::from_secs(cfg.web.timeout_secs),
+        Duration::from_secs(config.web.timeout_secs),
     )
-    .map_err(|e| anyhow::anyhow!("web sign-in: {e}"))?;
-    tracing::info!(site = %cfg.web.site(), "web sign-in on");
+    .map_err(|error| anyhow::anyhow!("web sign-in: {error}"))?;
+    tracing::info!(site = %config.web.site(), "web sign-in on");
     Ok(Some(WebState {
         identity: Arc::new(identity) as Arc<dyn DiscordIdentity>,
         auth,
         client_id,
-        authorize_url: cfg.web.discord_authorize_url.clone(),
-        public_url: cfg.web.public().to_owned(),
-        guild_id: cfg.discord.guild_id.to_string(),
-        capability: capability(cfg),
-        session_secs: i64::try_from(cfg.web.session_hours.saturating_mul(3600)).unwrap_or(i64::MAX),
+        authorize_url: config.web.discord_authorize_url.clone(),
+        public_url: config.web.public().to_owned(),
+        guild_id: config.discord.guild_id.to_string(),
+        capability: capability(config),
+        session_secs: i64::try_from(config.web.session_hours.saturating_mul(3600))
+            .unwrap_or(i64::MAX),
     }))
 }
 
 /// What the admin routes need: the store, the agent they change, and who may call them.
 pub(super) fn admin_state(
-    cfg: &Config,
+    config: &Config,
     agent: Agent,
     store: Option<Arc<dyn crate::core::traits::admin::AdminStore>>,
     queries: Option<Arc<dyn crate::core::traits::knowledge::query::SourceQueries>>,
@@ -130,27 +134,27 @@ pub(super) fn admin_state(
     AdminState {
         store,
         agent,
-        tenant: cfg.discord.guild_id.to_string(),
-        service_token: cfg.engine.service_token.clone(),
+        tenant: config.discord.guild_id.to_string(),
+        service_token: config.engine.service_token.clone(),
         web,
-        capability: capability(cfg),
+        capability: capability(config),
         limits: AdminLimits {
-            max_turns: cfg.agent.max_turns,
-            model_slots: cfg.agent.model_slots,
-            rate_limit_per_min: cfg.http.rate_limit_per_min,
-            memory_max_per_user: cfg.memory.max_per_user,
-            conversation_idle_days: cfg.store.conversation_idle_days,
+            max_turns: config.agent.max_turns,
+            model_slots: config.agent.model_slots,
+            rate_limit_per_min: config.http.rate_limit_per_min,
+            memory_max_per_user: config.memory.max_per_user,
+            conversation_idle_days: config.store.conversation_idle_days,
         },
-        max_instructions_chars: cfg.admin.max_instructions_chars,
-        history_limit: cfg.admin.history_limit,
-        traces: cfg
+        max_instructions_chars: config.admin.max_instructions_chars,
+        history_limit: config.admin.history_limit,
+        traces: config
             .trace
             .enabled
-            .then(|| Arc::new(JsonlTraces::new(&cfg.trace.dir)) as Arc<dyn TraceReader>),
-        traces_limit: cfg.admin.traces_limit,
+            .then(|| Arc::new(JsonlTraces::new(&config.trace.dir)) as Arc<dyn TraceReader>),
+        traces_limit: config.admin.traces_limit,
         queries,
-        guardrails: guardrails(cfg),
-        phoenix_ui_url: cfg
+        guardrails: guardrails(config),
+        phoenix_ui_url: config
             .telemetry
             .phoenix_ui_url
             .as_deref()
@@ -161,8 +165,8 @@ pub(super) fn admin_state(
 }
 
 /// The guardrail and policy settings as GET /admin/guardrails shows them.
-fn guardrails(cfg: &Config) -> AdminGuardrails {
-    let g = &cfg.guardrail;
+fn guardrails(config: &Config) -> AdminGuardrails {
+    let g = &config.guardrail;
     AdminGuardrails {
         enabled: g.enabled,
         denied_phrases: g.denied_phrases.clone(),
@@ -170,18 +174,19 @@ fn guardrails(cfg: &Config) -> AdminGuardrails {
         redaction: g.redaction.clone(),
         max_answer_chars: g.max_answer_chars,
         replacement: g.replacement.clone(),
-        write_roles: cfg.policy.write_roles.clone(),
-        allow_authenticated_reads: cfg.policy.allow_authenticated_reads,
-        confirm_from: serde_json::to_value(cfg.policy.confirm_from)
+        write_roles: config.policy.write_roles.clone(),
+        allow_authenticated_reads: config.policy.allow_authenticated_reads,
+        confirm_from: serde_json::to_value(config.policy.confirm_from)
             .ok()
-            .and_then(|v| v.as_str().map(str::to_owned))
+            .and_then(|value| value.as_str().map(str::to_owned))
             .unwrap_or_default(),
     }
 }
 
 /// The role a session needs for the write side: the first write role.
-fn capability(cfg: &Config) -> String {
-    cfg.policy
+fn capability(config: &Config) -> String {
+    config
+        .policy
         .write_roles
         .first()
         .cloned()
@@ -190,83 +195,83 @@ fn capability(cfg: &Config) -> String {
 
 /// What the memory routes need: the store, the clock offset, and the chat rate limit.
 pub(super) fn memory_state(
-    cfg: &Config,
+    config: &Config,
     store: Arc<dyn MemoryStore>,
     rate_limit: RateLimiter,
     web: Option<WebAuth>,
 ) -> MemoryState {
     MemoryState {
         store,
-        request_budget: Duration::from_secs(cfg.memory.request_timeout_secs),
-        utc_offset_hours: cfg.prompt.utc_offset_hours,
+        request_budget: Duration::from_secs(config.memory.request_timeout_secs),
+        utc_offset_hours: config.prompt.utc_offset_hours,
         rate_limit,
-        default_tenant: cfg.discord.guild_id.to_string(),
-        service_token: cfg.engine.service_token.clone(),
+        default_tenant: config.discord.guild_id.to_string(),
+        service_token: config.engine.service_token.clone(),
         web,
     }
 }
 
 /// What the sandbox routes read and drive.
 pub(super) fn sandbox_state(
-    cfg: &Config,
+    config: &Config,
     sandbox: Option<Arc<dyn Sandbox>>,
 ) -> crate::routes::sandbox::SandboxState {
     crate::routes::sandbox::SandboxState {
         sandbox,
-        service_token: cfg.engine.service_token.clone(),
+        service_token: config.engine.service_token.clone(),
     }
 }
 
 /// The state the Canvas feed link routes read: the link store when Canvas is on.
 pub(super) fn canvas_state(
-    cfg: &Config,
+    config: &Config,
     feeds: Option<Arc<dyn CanvasFeeds>>,
     web: Option<WebAuth>,
 ) -> CanvasState {
     CanvasState {
-        feeds: feeds.filter(|_| cfg.canvas.enabled),
-        hosts: cfg.canvas.hosts.clone(),
-        service_token: cfg.engine.service_token.clone(),
+        feeds: feeds.filter(|_| config.canvas.enabled),
+        hosts: config.canvas.hosts.clone(),
+        service_token: config.engine.service_token.clone(),
         web,
     }
 }
 
 /// The state the reminder and notification routes read: the store when reminders are on.
 pub(super) fn notification_state(
-    cfg: &Config,
+    config: &Config,
     store: Option<Arc<dyn ReminderStore>>,
     nudges: Option<Arc<dyn NudgeStore>>,
     web: Option<WebAuth>,
 ) -> NotificationState {
     NotificationState {
-        store: store.filter(|_| cfg.reminders.enabled),
-        nudges: nudges.filter(|_| cfg.nudges.enabled),
-        nudge_defaults: background::defaults(cfg),
-        default_tenant: cfg.discord.guild_id.to_string(),
-        list_limit: cfg.reminders.list_limit,
-        service_token: cfg.engine.service_token.clone(),
+        store: store.filter(|_| config.reminders.enabled),
+        nudges: nudges.filter(|_| config.nudges.enabled),
+        nudge_defaults: background::defaults(config),
+        default_tenant: config.discord.guild_id.to_string(),
+        list_limit: config.reminders.list_limit,
+        service_token: config.engine.service_token.clone(),
         web,
     }
 }
 
 /// The whole HTTP surface, with the state each group of routes reads.
 pub(super) fn http_router(
-    cfg: &Config,
+    config: &Config,
     agent: Agent,
     stores: Stores,
     sandbox: Option<Arc<dyn Sandbox>>,
     home: HomeRules,
 ) -> anyhow::Result<axum::Router> {
-    let web = web_auth(cfg)?;
+    let web = web_auth(config)?;
     let admin = admin_state(
-        cfg,
+        config,
         agent.clone(),
         stores.admin,
         Some(Arc::clone(&stores.queries)),
         web.clone(),
     );
     let state = chat_state(
-        cfg,
+        config,
         agent,
         stores.conversations,
         stores.confirmations,
@@ -275,33 +280,33 @@ pub(super) fn http_router(
         stores.canvas.clone(),
     );
     let memories = memory_state(
-        cfg,
+        config,
         Arc::clone(&stores.memory),
         state.rate_limit.clone(),
         web.clone(),
     );
     let health = HealthState {
         probes: stores.probes,
-        model_base_url: cfg.model.base_url.clone(),
-        model_api_key: cfg.model.api_key.clone(),
+        model_base_url: config.model.base_url.clone(),
+        model_api_key: config.model.api_key.clone(),
     };
     let limits = Limits {
-        max_body_bytes: cfg.http.max_body_bytes,
-        concurrency: cfg.http.concurrency_limit,
+        max_body_bytes: config.http.max_body_bytes,
+        concurrency: config.http.concurrency_limit,
     };
     let states = crate::routes::States {
         chat: state,
         health,
         memories,
-        sandbox: sandbox_state(cfg, sandbox),
-        canvas: canvas_state(cfg, stores.canvas, web.clone()),
-        notifications: notification_state(cfg, stores.reminders, stores.nudges, web.clone()),
-        web: web_state(cfg, web)?,
+        sandbox: sandbox_state(config, sandbox),
+        canvas: canvas_state(config, stores.canvas, web.clone()),
+        notifications: notification_state(config, stores.reminders, stores.nudges, web.clone()),
+        web: web_state(config, web)?,
         admin,
     };
     Ok(crate::routes::router(
         states,
         limits,
-        &cfg.http.cors_origins,
+        &config.http.cors_origins,
     ))
 }

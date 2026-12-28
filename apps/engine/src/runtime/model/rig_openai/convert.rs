@@ -139,7 +139,7 @@ pub(crate) fn from_rig(choice: Vec<AssistantContent>) -> (String, String, Vec<To
                 let id = call
                     .provider
                     .as_ref()
-                    .map_or_else(|| call.id.to_string(), |p| p.call_id.clone());
+                    .map_or_else(|| call.id.to_string(), |provider| provider.call_id.clone());
                 calls.push(ToolCall {
                     id,
                     name: call.function.name,
@@ -165,9 +165,9 @@ pub(crate) fn from_rig(choice: Vec<AssistantContent>) -> (String, String, Vec<To
 }
 
 /// The ModelError a Rig completion error maps to.
-pub(super) fn map_error(e: CompletionError) -> ModelError {
+pub(super) fn map_error(error: CompletionError) -> ModelError {
     use ::rig_core::http_client::Error as Http;
-    match e {
+    match error {
         CompletionError::HttpError(http) => match http {
             Http::InvalidStatusCode(status) => ModelError::Status {
                 status: status.as_u16(),
@@ -186,7 +186,7 @@ pub(super) fn map_error(e: CompletionError) -> ModelError {
                 }
             }
         },
-        CompletionError::JsonError(err) => ModelError::Malformed(err.to_string()),
+        CompletionError::JsonError(json) => ModelError::Malformed(json.to_string()),
         CompletionError::ResponseError(text) | CompletionError::ProviderError(text) => {
             ModelError::Transport(text)
         }

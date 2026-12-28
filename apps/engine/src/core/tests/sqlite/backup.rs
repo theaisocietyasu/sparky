@@ -33,7 +33,7 @@ async fn a_backup_writes_a_copy_and_keeps_only_the_newest() {
     assert!(copy.exists());
     let mut names: Vec<String> = std::fs::read_dir(&dir).map_or_default(|d| {
         d.filter_map(Result::ok)
-            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .collect()
     });
     names.sort();

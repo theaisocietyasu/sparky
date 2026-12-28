@@ -92,5 +92,5 @@ pub(crate) fn redact(value: &Value) -> Value {
 /// JSON for a span attribute. A value that will not serialize is recorded as unserializable.
 pub(crate) fn json<T: serde::Serialize>(value: &T) -> String {
     serde_json::to_string(value)
-        .unwrap_or_else(|e| format!("{{\"unserializable\":{:?}}}", e.to_string()))
+        .unwrap_or_else(|error| format!("{{\"unserializable\":{:?}}}", error.to_string()))
 }

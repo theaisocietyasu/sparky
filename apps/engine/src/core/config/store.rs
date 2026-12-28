@@ -68,7 +68,7 @@ pub struct MemorySettings {
 
 impl Default for MemorySettings {
     fn default() -> Self {
-        let terms = |t: &[&str]| t.iter().map(|s| (*s).to_owned()).collect();
+        let terms = |terms: &[&str]| terms.iter().map(|term| (*term).to_owned()).collect();
         Self {
             key: None,
             tools: true,
@@ -88,7 +88,7 @@ pub const MEMORY_KEY_BYTES: usize = 32;
 impl MemorySettings {
     /// The decoded key, or why it is unusable.
     pub fn bytes(&self) -> Result<[u8; MEMORY_KEY_BYTES], ConfigError> {
-        let invalid = |m: &str| ConfigError::Invalid(m.to_owned());
+        let invalid = |reason: &str| ConfigError::Invalid(reason.to_owned());
         let Some(key) = self.key.as_ref() else {
             return Err(invalid(
                 "set SPARKY_MEMORY__KEY, base64 of 32 random bytes (openssl rand -base64 32)",
@@ -105,7 +105,7 @@ impl MemorySettings {
 
 /// Rejects a store that cannot open or back up, and a missing or malformed key.
 pub fn validate_store(store: &Store, memory: &MemorySettings) -> Result<(), ConfigError> {
-    let invalid = |m: &str| Err(ConfigError::Invalid(m.to_owned()));
+    let invalid = |reason: &str| Err(ConfigError::Invalid(reason.to_owned()));
     if memory.max_per_user == 0 {
         return invalid("memory.max_per_user must be at least 1");
     }

@@ -157,10 +157,10 @@ async fn a_denied_phrase_beats_a_protected_term() {
 
 #[test]
 fn the_default_rules_come_from_configuration() {
-    let cfg = config::Guardrail::default();
+    let config = config::Guardrail::default();
     let r = Rules::default();
-    assert_eq!(r.max_answer_chars, cfg.max_answer_chars);
-    assert_eq!(r.replacement, cfg.replacement);
+    assert_eq!(r.max_answer_chars, config.max_answer_chars);
+    assert_eq!(r.replacement, config.replacement);
     assert_eq!(r.denied_phrases.len(), 0);
 }
 

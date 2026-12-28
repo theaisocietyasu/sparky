@@ -14,7 +14,7 @@ use crate::core::types::store::StoreError;
 /// Writes text as a message of Sparky in the home conversation of the student, made when missing.
 /// Leaves updated_at as it was.
 pub(super) async fn deliver(
-    tx: &mut Transaction<'_, Sqlite>,
+    transaction: &mut Transaction<'_, Sqlite>,
     tenant: &str,
     user: &str,
     notice: Notice,
@@ -35,11 +35,11 @@ pub(super) async fn deliver(
     .bind(Visibility::Private.as_str())
     .bind(&at)
     .bind(&at)
-    .execute(&mut **tx)
+    .execute(&mut **transaction)
     .await
     .map_err(database)?;
     let body = serde_json::to_string(&Message::notice(text, notice))
-        .map_err(|e| StoreError::Database(e.to_string()))?;
+        .map_err(|error| StoreError::Database(error.to_string()))?;
     sqlx::query(
         "INSERT INTO messages (conversation_id, role, content, covers, created_at) \
          VALUES (?, 'assistant', ?, NULL, ?)",
@@ -47,7 +47,7 @@ pub(super) async fn deliver(
     .bind(&id)
     .bind(body)
     .bind(&at)
-    .execute(&mut **tx)
+    .execute(&mut **transaction)
     .await
     .map_err(database)?;
     Ok(())

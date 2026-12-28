@@ -29,12 +29,18 @@ impl SqliteNudges {
 
 /// The off column: kind values joined by commas.
 fn off_column(off: &[NudgeKind]) -> String {
-    off.iter().map(|k| k.as_str()).collect::<Vec<_>>().join(",")
+    off.iter()
+        .map(|kind| kind.as_str())
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// Hour columns as stored, out of range values moved to 0.
 fn hour(value: i64) -> u8 {
-    u8::try_from(value).ok().filter(|h| *h < 24).unwrap_or(0)
+    u8::try_from(value)
+        .ok()
+        .filter(|hour| *hour < 24)
+        .unwrap_or(0)
 }
 
 #[async_trait]
@@ -136,7 +142,7 @@ impl NudgeStore for SqliteNudges {
 
     async fn mark(&self, who: &Person, kind: NudgeKind, keys: &[String]) -> Result<(), StoreError> {
         let now = stamp(Utc::now());
-        let mut tx = self.pool.begin().await.map_err(database)?;
+        let mut transaction = self.pool.begin().await.map_err(database)?;
         for key in keys {
             sqlx::query(
                 "INSERT OR IGNORE INTO nudges_sent (tenant_id, user_id, key, kind, created_at) \
@@ -147,11 +153,11 @@ impl NudgeStore for SqliteNudges {
             .bind(key)
             .bind(kind.as_str())
             .bind(&now)
-            .execute(&mut *tx)
+            .execute(&mut *transaction)
             .await
             .map_err(database)?;
         }
-        tx.commit().await.map_err(database)
+        transaction.commit().await.map_err(database)
     }
 
     async fn count_since(&self, who: &Person, since: DateTime<Utc>) -> Result<usize, StoreError> {
@@ -209,7 +215,7 @@ impl NudgeStore for SqliteNudges {
         let at = Utc::now();
         let now = stamp(at);
         let id = Uuid::new_v4().simple().to_string();
-        let mut tx = self.pool.begin().await.map_err(database)?;
+        let mut transaction = self.pool.begin().await.map_err(database)?;
         sqlx::query(
             "INSERT INTO notifications (id, tenant_id, user_id, nonce, sealed, created_at, kind) \
              VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -221,14 +227,22 @@ impl NudgeStore for SqliteNudges {
         .bind(sealed)
         .bind(&now)
         .bind(nudge.kind.as_str())
-        .execute(&mut *tx)
+        .execute(&mut *transaction)
         .await
         .map_err(database)?;
         let notice = Notice {
             id,
             kind: nudge.kind.as_str().to_owned(),
         };
-        home::deliver(&mut tx, &who.tenant, &who.user, notice, &nudge.text, at).await?;
+        home::deliver(
+            &mut transaction,
+            &who.tenant,
+            &who.user,
+            notice,
+            &nudge.text,
+            at,
+        )
+        .await?;
         for key in &nudge.keys {
             sqlx::query(
                 "INSERT OR IGNORE INTO nudges_sent (tenant_id, user_id, key, kind, created_at) \
@@ -239,11 +253,11 @@ impl NudgeStore for SqliteNudges {
             .bind(key)
             .bind(nudge.kind.as_str())
             .bind(&now)
-            .execute(&mut *tx)
+            .execute(&mut *transaction)
             .await
             .map_err(database)?;
         }
-        tx.commit().await.map_err(database)
+        transaction.commit().await.map_err(database)
     }
 
     async fn feedback(

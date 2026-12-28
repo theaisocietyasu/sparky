@@ -29,13 +29,13 @@ pub struct BackupPlan {
 /// Writes one copy with VACUUM INTO, then removes all but the newest plan.kept. Returns the copy.
 pub async fn backup_once(pool: &SqlitePool, plan: &BackupPlan) -> Result<PathBuf, StoreError> {
     std::fs::create_dir_all(&plan.dir)
-        .map_err(|e| StoreError::Database(format!("{}: {e}", plan.dir.display())))?;
+        .map_err(|error| StoreError::Database(format!("{}: {error}", plan.dir.display())))?;
     let name = format!("{PREFIX}{}.db", Utc::now().format("%Y%m%dT%H%M%SZ"));
     let target = plan.dir.join(name);
     // VACUUM INTO refuses an existing file.
     if target.exists() {
         std::fs::remove_file(&target)
-            .map_err(|e| StoreError::Database(format!("{}: {e}", target.display())))?;
+            .map_err(|error| StoreError::Database(format!("{}: {error}", target.display())))?;
     }
     sqlx::query("VACUUM INTO ?")
         .bind(target.to_string_lossy().into_owned())
@@ -49,16 +49,16 @@ pub async fn backup_once(pool: &SqlitePool, plan: &BackupPlan) -> Result<PathBuf
 /// Removes every backup copy in dir but the newest kept.
 fn prune(dir: &Path, kept: usize) -> Result<(), StoreError> {
     let read = std::fs::read_dir(dir)
-        .map_err(|e| StoreError::Database(format!("{}: {e}", dir.display())))?;
+        .map_err(|error| StoreError::Database(format!("{}: {error}", dir.display())))?;
     let mut copies: Vec<PathBuf> = read
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .filter(|path| {
             let named = path
                 .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with(PREFIX));
-            named && path.extension().is_some_and(|e| e == "db")
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(PREFIX));
+            named && path.extension().is_some_and(|extension| extension == "db")
         })
         .collect();
     // The names sort by time.
@@ -66,7 +66,7 @@ fn prune(dir: &Path, kept: usize) -> Result<(), StoreError> {
     let extra = copies.len().saturating_sub(kept);
     for old in copies.into_iter().take(extra) {
         std::fs::remove_file(&old)
-            .map_err(|e| StoreError::Database(format!("{}: {e}", old.display())))?;
+            .map_err(|error| StoreError::Database(format!("{}: {error}", old.display())))?;
     }
     Ok(())
 }

@@ -62,16 +62,16 @@ pub(crate) struct Personal {
 // an integration also says if it has dates, and then it shows up in "upcoming" too.
 /// Every tool the model may call, with tools.disabled removed at registration.
 pub(crate) async fn build_tools(
-    cfg: &Config,
+    config: &Config,
     queries: Arc<dyn SourceQueries>,
     sandbox: Option<Arc<dyn Sandbox>>,
     personal: Personal,
 ) -> anyhow::Result<(ToolSet, Vec<String>, Vec<Arc<dyn UpcomingSource>>)> {
-    let disabled = |name: &str| cfg.tools.disabled.iter().any(|d| d == name);
+    let disabled = |name: &str| config.tools.disabled.iter().any(|off| off == name);
     let mut tools = ToolSet::new();
     let mut mcp_names = Vec::new();
-    if cfg.tools.search {
-        let tool = search_tool(cfg, queries).await?;
+    if config.tools.search {
+        let tool = search_tool(config, queries).await?;
         if !disabled(&tool.definition().name) {
             tools = tools.with(tool);
         }
@@ -79,29 +79,31 @@ pub(crate) async fn build_tools(
     if let Some(sandbox) = sandbox {
         let tool: Arc<dyn Tool> = Arc::new(SandboxTool::new(
             sandbox,
-            cfg.sandbox.risk,
-            SandboxWording::from(&cfg.sandbox),
+            config.sandbox.risk,
+            SandboxWording::from(&config.sandbox),
         ));
         if !disabled(&tool.definition().name) {
             tracing::info!(
-                runtime = %cfg.sandbox.runtime,
-                image = %cfg.sandbox.image,
+                runtime = %config.sandbox.runtime,
+                image = %config.sandbox.image,
                 "sandbox registered"
             );
             tools = tools.with(tool);
         }
     }
-    for server in cfg.mcp.resolved_servers() {
+    for server in config.mcp.resolved_servers() {
         let limits = McpLimits {
             required_props_only: server
                 .required_props_only
-                .unwrap_or(cfg.mcp.required_props_only),
+                .unwrap_or(config.mcp.required_props_only),
             tool_timeout_secs: server.tool_timeout_secs,
-            ..McpLimits::from(&cfg.mcp)
+            ..McpLimits::from(&config.mcp)
         };
         let remote = mcp::connect(&server.url, &server.tools, &server.risks, &limits)
             .await
-            .map_err(|e| anyhow::anyhow!("mcp server {} at {}: {e}", server.name, server.url))?;
+            .map_err(|error| {
+                anyhow::anyhow!("mcp server {} at {}: {error}", server.name, server.url)
+            })?;
         let mut registered = 0;
         for tool in remote {
             if disabled(&tool.definition().name) {
@@ -118,17 +120,20 @@ pub(crate) async fn build_tools(
             "mcp tools registered"
         );
     }
-    if let (Some(url), Some(token)) = (cfg.platform.mcp_endpoint(), cfg.platform.token.as_ref()) {
+    if let (Some(url), Some(token)) = (
+        config.platform.mcp_endpoint(),
+        config.platform.token.as_ref(),
+    ) {
         let remote = mcp::connect_platform(
             url,
             token.expose_secret(),
-            &cfg.platform.mcp_tools,
-            &cfg.platform.mcp_private,
-            &cfg.platform.mcp_skip,
-            &McpLimits::from(&cfg.mcp),
+            &config.platform.mcp_tools,
+            &config.platform.mcp_private,
+            &config.platform.mcp_skip,
+            &McpLimits::from(&config.mcp),
         )
         .await
-        .map_err(|e| anyhow::anyhow!("platform mcp at {url}: {e}"))?;
+        .map_err(|error| anyhow::anyhow!("platform mcp at {url}: {error}"))?;
         let mut registered = 0;
         for tool in remote {
             if disabled(&tool.definition().name) {
@@ -141,21 +146,21 @@ pub(crate) async fn build_tools(
         tracing::info!(url = %url, count = registered, "platform mcp tools registered");
     }
     let mut personal = personal;
-    if cfg.settings.enabled {
-        let stores = settings_stores(cfg, personal.canvas.as_ref(), personal.nudges.take());
+    if config.settings.enabled {
+        let stores = settings_stores(config, personal.canvas.as_ref(), personal.nudges.take());
         tools = register(tools, settings::tools(stores), &disabled, "settings");
     }
     let mut sources: Vec<Arc<dyn UpcomingSource>> = Vec::new();
-    for (integration, enabled, build) in integrations(cfg, personal) {
+    for (integration, enabled, build) in integrations(config, personal) {
         if !enabled {
             continue;
         }
-        let built = build().map_err(|e| anyhow::anyhow!("{integration}: {e}"))?;
+        let built = build().map_err(|error| anyhow::anyhow!("{integration}: {error}"))?;
         sources.extend(built.upcoming);
         tools = register(tools, built.tools, &disabled, integration);
     }
-    sources.retain(|s| !disabled(s.tool()));
-    if let Some(tool) = upcoming(cfg, sources.clone())? {
+    sources.retain(|source| !disabled(source.tool()));
+    if let Some(tool) = upcoming(config, sources.clone())? {
         tools = register(tools, vec![tool], &disabled, "upcoming");
     }
     tracing::info!(tools = ?tools, "tool set");
@@ -164,26 +169,26 @@ pub(crate) async fn build_tools(
 
 /// The upcoming tool over the sources, when it is on and has at least one source.
 fn upcoming(
-    cfg: &Config,
+    config: &Config,
     sources: Vec<Arc<dyn UpcomingSource>>,
 ) -> anyhow::Result<Option<Arc<dyn Tool>>> {
-    if !cfg.upcoming.enabled || sources.is_empty() {
+    if !config.upcoming.enabled || sources.is_empty() {
         return Ok(None);
     }
-    let offset = FixedOffset::east_opt(cfg.prompt.utc_offset_hours * 3600)
+    let offset = FixedOffset::east_opt(config.prompt.utc_offset_hours * 3600)
         .ok_or_else(|| anyhow::anyhow!("prompt.utc_offset_hours is out of range"))?;
     let window = UpcomingWindow {
-        default_days: cfg.upcoming.default_days,
-        max_days: cfg.upcoming.max_days,
-        max_items: cfg.upcoming.max_items,
+        default_days: config.upcoming.default_days,
+        max_days: config.upcoming.max_days,
+        max_items: config.upcoming.max_items,
     };
-    let labels: Vec<&str> = sources.iter().map(|s| s.label()).collect();
+    let labels: Vec<&str> = sources.iter().map(|source| source.label()).collect();
     tracing::info!(sources = %labels.join(", "), "upcoming sources");
     Ok(Some(Arc::new(UpcomingTool::new(sources, window, offset))))
 }
 
 /// Every integration that adds tools, in registration order.
-fn integrations(cfg: &Config, personal: Personal) -> Vec<Integration<'_>> {
+fn integrations(config: &Config, personal: Personal) -> Vec<Integration<'_>> {
     let Personal {
         canvas: canvas_feeds,
         reminders,
@@ -201,7 +206,7 @@ fn integrations(cfg: &Config, personal: Personal) -> Vec<Integration<'_>> {
                 let Some((store, trace)) = memory else {
                     return Ok(Built::default());
                 };
-                let rules = MemoryRules::new(&cfg.memory, cfg.prompt.utc_offset_hours);
+                let rules = MemoryRules::new(&config.memory, config.prompt.utc_offset_hours);
                 Ok(Built {
                     tools: memory::tools(&store, &trace, rules),
                     upcoming: vec![Arc::new(MemoryTasks::new(store))],
@@ -210,16 +215,16 @@ fn integrations(cfg: &Config, personal: Personal) -> Vec<Integration<'_>> {
         ),
         (
             "reminders",
-            cfg.reminders.enabled && reminders.is_some(),
+            config.reminders.enabled && reminders.is_some(),
             Box::new(move || {
                 let Some(store) = reminders else {
                     return Ok(Built::default());
                 };
-                let offset = FixedOffset::east_opt(cfg.prompt.utc_offset_hours * 3600)
+                let offset = FixedOffset::east_opt(config.prompt.utc_offset_hours * 3600)
                     .ok_or("prompt.utc_offset_hours is out of range")?;
                 let rules = RemindRules {
-                    max_chars: cfg.reminders.max_chars,
-                    max_days_ahead: cfg.reminders.max_days_ahead,
+                    max_chars: config.reminders.max_chars,
+                    max_days_ahead: config.reminders.max_days_ahead,
                     offset,
                 };
                 Ok(remind::tools(&store, rules))
@@ -227,40 +232,40 @@ fn integrations(cfg: &Config, personal: Personal) -> Vec<Integration<'_>> {
         ),
         (
             "canvas",
-            cfg.canvas.enabled && canvas_feeds.is_some(),
+            config.canvas.enabled && canvas_feeds.is_some(),
             Box::new(move || match canvas_feeds {
-                Some(feeds) => canvas::tools(&cfg.canvas, feeds, cfg.prompt.utc_offset_hours),
+                Some(feeds) => canvas::tools(&config.canvas, feeds, config.prompt.utc_offset_hours),
                 None => Ok(Built::default()),
             }),
         ),
         (
             "papers",
-            cfg.papers.enabled,
-            Box::new(move || papers::tools(&cfg.papers).map(Built::from)),
+            config.papers.enabled,
+            Box::new(move || papers::tools(&config.papers).map(Built::from)),
         ),
         (
             "search_chats",
-            cfg.chat_search.enabled && chats.is_some(),
+            config.chat_search.enabled && chats.is_some(),
             Box::new(move || {
                 Ok(chats.map_or_default(|store| {
-                    Built::from(chats::tools(store, cfg.chat_search.max_hits))
+                    Built::from(chats::tools(store, config.chat_search.max_hits))
                 }))
             }),
         ),
         (
             "calculate",
-            cfg.calculate.enabled,
-            Box::new(move || calculate::tools(cfg.prompt.utc_offset_hours).map(Built::from)),
+            config.calculate.enabled,
+            Box::new(move || calculate::tools(config.prompt.utc_offset_hours).map(Built::from)),
         ),
         (
             "read_page",
-            cfg.read_page.enabled,
-            Box::new(move || Ok(Built::from(page::tools(&cfg.read_page, pages)))),
+            config.read_page.enabled,
+            Box::new(move || Ok(Built::from(page::tools(&config.read_page, pages)))),
         ),
         (
             "wikipedia",
-            cfg.wikipedia.enabled,
-            Box::new(move || wiki::tools(&cfg.wikipedia).map(Built::from)),
+            config.wikipedia.enabled,
+            Box::new(move || wiki::tools(&config.wikipedia).map(Built::from)),
         ),
     ]);
     all
@@ -268,14 +273,14 @@ fn integrations(cfg: &Config, personal: Personal) -> Vec<Integration<'_>> {
 
 /// What the settings tools read and change: check-ins and the Canvas link.
 fn settings_stores(
-    cfg: &Config,
+    config: &Config,
     canvas: Option<&Arc<dyn CanvasFeeds>>,
     nudges: Option<(Arc<dyn NudgeStore>, NudgePrefs)>,
 ) -> SettingsStores {
     SettingsStores {
         nudge_defaults: nudges.as_ref().map(|(_, defaults)| defaults.clone()),
         nudges: nudges.map(|(store, _)| store),
-        canvas: canvas.filter(|_| cfg.canvas.enabled).cloned(),
+        canvas: canvas.filter(|_| config.canvas.enabled).cloned(),
     }
 }
 
@@ -300,28 +305,32 @@ fn register(
 
 /// The search tool, as Platform describes it.
 async fn search_tool(
-    cfg: &Config,
+    config: &Config,
     queries: Arc<dyn SourceQueries>,
 ) -> anyhow::Result<Arc<dyn Tool>> {
     let spec = queries
         .spec()
         .await
-        .map_err(|e| anyhow::anyhow!("search tool: {e}"))?;
+        .map_err(|error| anyhow::anyhow!("search tool: {error}"))?;
     tracing::info!("search tool registered");
-    Ok(Arc::new(Search::new(queries, spec, cfg.query.timeout_secs)))
+    Ok(Arc::new(Search::new(
+        queries,
+        spec,
+        config.query.timeout_secs,
+    )))
 }
 
 /// The sandbox, when it is enabled and its runtime answers. Starts the session sweeper.
-pub(super) async fn sandbox(cfg: &Config) -> anyhow::Result<Option<Arc<dyn Sandbox>>> {
-    if !cfg.sandbox.enabled {
+pub(super) async fn sandbox(config: &Config) -> anyhow::Result<Option<Arc<dyn Sandbox>>> {
+    if !config.sandbox.enabled {
         return Ok(None);
     }
-    if cfg.sandbox.runtime == WASM_RUNTIME {
-        return wasm_sandbox(cfg).await;
+    if config.sandbox.runtime == WASM_RUNTIME {
+        return wasm_sandbox(config).await;
     }
-    let sandbox = ContainerSandbox::new(SandboxLimits::from(&cfg.sandbox));
+    let sandbox = ContainerSandbox::new(SandboxLimits::from(&config.sandbox));
     if let Err(error) = sandbox.probe().await {
-        if cfg.sandbox.required {
+        if config.sandbox.required {
             anyhow::bail!(
                 "sandbox.enabled is on but the container runtime is unreachable: {error}. \
                  Give the engine a runtime, or set sandbox.required = false to run without it."
@@ -331,7 +340,7 @@ pub(super) async fn sandbox(cfg: &Config) -> anyhow::Result<Option<Arc<dyn Sandb
         return Ok(None);
     }
     // The sweep interval is the idle budget: a session lives at most twice it.
-    let every = Duration::from_secs(cfg.sandbox.session_idle_secs.max(1));
+    let every = Duration::from_secs(config.sandbox.session_idle_secs.max(1));
     // Session containers a previous engine left running are nobody's to reap but this one's.
     sandbox.remove_orphans().await;
     tokio::spawn(reap_sessions(sandbox.clone(), every));
@@ -339,11 +348,11 @@ pub(super) async fn sandbox(cfg: &Config) -> anyhow::Result<Option<Arc<dyn Sandb
 }
 
 /// The wasm sandbox, when its packages are in place. The child it runs is this engine binary.
-async fn wasm_sandbox(cfg: &Config) -> anyhow::Result<Option<Arc<dyn Sandbox>>> {
+async fn wasm_sandbox(config: &Config) -> anyhow::Result<Option<Arc<dyn Sandbox>>> {
     let program = std::env::current_exe()?;
-    let sandbox = WasmSandbox::new(WasmLimits::from(&cfg.sandbox), program);
+    let sandbox = WasmSandbox::new(WasmLimits::from(&config.sandbox), program);
     if let Err(error) = sandbox.probe().await {
-        if cfg.sandbox.required {
+        if config.sandbox.required {
             anyhow::bail!(
                 "sandbox.runtime is wasm but its packages are missing: {error}. \
                  Put them in sandbox.wasm_packages, or set sandbox.required = false."

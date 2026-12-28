@@ -38,8 +38,9 @@ const OTLP_TRACES_PATH: &str = "/v1/traces";
 const PROJECT_NAME: &str = "openinference.project.name";
 
 /// The Phoenix traces endpoint, or None when phoenix_url is unset or empty.
-pub fn phoenix_url(cfg: &Telemetry) -> Option<String> {
-    cfg.phoenix_url
+pub fn phoenix_url(config: &Telemetry) -> Option<String> {
+    config
+        .phoenix_url
         .as_deref()
         .map(|url| url.trim().trim_end_matches('/'))
         .filter(|url| !url.is_empty())
@@ -47,15 +48,15 @@ pub fn phoenix_url(cfg: &Telemetry) -> Option<String> {
 }
 
 /// Why export is off, or None when Phoenix is configured.
-fn disabled(cfg: &Telemetry) -> Option<&'static str> {
-    phoenix_url(cfg)
+fn disabled(config: &Telemetry) -> Option<&'static str> {
+    phoenix_url(config)
         .is_none()
         .then_some("telemetry.phoenix_url is unset; trace export is off")
 }
 
 /// The bearer header, empty when phoenix_api_key is empty.
-fn headers(cfg: &Telemetry) -> HashMap<String, String> {
-    let key = cfg.phoenix_api_key.expose_secret().trim();
+fn headers(config: &Telemetry) -> HashMap<String, String> {
+    let key = config.phoenix_api_key.expose_secret().trim();
     if key.is_empty() {
         return HashMap::new();
     }
@@ -63,65 +64,69 @@ fn headers(cfg: &Telemetry) -> HashMap<String, String> {
 }
 
 /// One OTLP/HTTP protobuf exporter to url.
-fn exporter(cfg: &Telemetry, url: String) -> anyhow::Result<SpanExporter> {
+fn exporter(config: &Telemetry, url: String) -> anyhow::Result<SpanExporter> {
     Ok(SpanExporter::builder()
         .with_http()
         .with_protocol(Protocol::HttpBinary)
         .with_endpoint(url)
-        .with_headers(headers(cfg))
-        .with_timeout(Duration::from_secs(cfg.export_timeout_secs))
+        .with_headers(headers(config))
+        .with_timeout(Duration::from_secs(config.export_timeout_secs))
         .build()?)
 }
 
 /// The resource every exported span carries: service, environment, and Phoenix project.
-pub fn resource(cfg: &Telemetry, service: &str, env: &str) -> Resource {
+pub fn resource(config: &Telemetry, service: &str, env: &str) -> Resource {
     Resource::builder()
         .with_service_name(service.to_owned())
         .with_attribute(KeyValue::new("deployment.environment", env.to_owned()))
-        .with_attribute(KeyValue::new(PROJECT_NAME, cfg.project_name.clone()))
+        .with_attribute(KeyValue::new(PROJECT_NAME, config.project_name.clone()))
         .build()
 }
 
 /// The tracer provider exporting every span to Phoenix, or None when it is not configured.
 pub fn provider(
-    cfg: &Telemetry,
+    config: &Telemetry,
     service: &str,
     env: &str,
 ) -> anyhow::Result<Option<SdkTracerProvider>> {
-    let Some(url) = phoenix_url(cfg) else {
+    let Some(url) = phoenix_url(config) else {
         return Ok(None);
     };
     let provider = SdkTracerProvider::builder()
-        .with_batch_exporter(exporter(cfg, url)?)
+        .with_batch_exporter(exporter(config, url)?)
         .with_sampler(Sampler::ParentBased(Box::new(Sampler::TraceIdRatioBased(
-            cfg.sample_ratio,
+            config.sample_ratio,
         ))))
-        .with_resource(resource(cfg, service, env))
+        .with_resource(resource(config, service, env))
         .build();
     Ok(Some(provider))
 }
 
 /// Installs the global tracing subscriber with fmt and an optional OTLP layer; call outside tokio.
-pub fn init(cfg: &Telemetry, service: &str, env: &str, log_level: &str) -> anyhow::Result<Guard> {
-    let service = cfg
+pub fn init(
+    config: &Telemetry,
+    service: &str,
+    env: &str,
+    log_level: &str,
+) -> anyhow::Result<Guard> {
+    let service = config
         .service_name
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .filter(|value| !value.is_empty())
         .unwrap_or(service)
         .to_owned();
     let service = service.as_str();
-    let otel = provider(cfg, service, env)?;
+    let otel = provider(config, service, env)?;
     if let Some(p) = &otel {
         opentelemetry::global::set_tracer_provider(p.clone());
     }
 
     let filter = match std::env::var("RUST_LOG") {
-        Ok(spec) => {
-            EnvFilter::try_new(&spec).map_err(|e| anyhow::anyhow!("RUST_LOG {spec:?}: {e}"))?
-        }
+        Ok(spec) => EnvFilter::try_new(&spec)
+            .map_err(|error| anyhow::anyhow!("RUST_LOG {spec:?}: {error}"))?,
         Err(_) => EnvFilter::try_new(log_level)
-            .map_err(|e| anyhow::anyhow!("app.log_level {log_level:?}: {e}"))?,
+            .map_err(|error| anyhow::anyhow!("app.log_level {log_level:?}: {error}"))?,
     };
     let fmt = if env == "development" {
         tracing_subscriber::fmt::layer().pretty().boxed()
@@ -131,17 +136,17 @@ pub fn init(cfg: &Telemetry, service: &str, env: &str, log_level: &str) -> anyho
     // the http libraries make spans too, hundreds of them per question, and ours would drown in
     // there.
     // Export only the spans of this crate.
-    let prefix = cfg
+    let prefix = config
         .span_target_prefix
         .as_deref()
         .map(str::trim)
-        .filter(|p| !p.is_empty())
+        .filter(|provider| !provider.is_empty())
         .unwrap_or("engine")
         .to_owned();
     let own_spans = filter_fn(move |meta| meta.target().starts_with(&prefix));
-    let otel_layer = otel.as_ref().map(|p| {
+    let otel_layer = otel.as_ref().map(|provider| {
         tracing_opentelemetry::layer()
-            .with_tracer(p.tracer(service.to_owned()))
+            .with_tracer(provider.tracer(service.to_owned()))
             .with_filter(own_spans)
     });
 
@@ -150,7 +155,7 @@ pub fn init(cfg: &Telemetry, service: &str, env: &str, log_level: &str) -> anyho
         .with(fmt)
         .with(otel_layer)
         .init();
-    if let Some(reason) = disabled(cfg) {
+    if let Some(reason) = disabled(config) {
         tracing::warn!("{reason}");
     }
 

@@ -64,7 +64,7 @@ impl TraceEvent {
 
 /// The words a tool is shown with.
 fn action(tool: &str, arguments: &Value) -> Action {
-    let query = text_arg(arguments, "query").map(|q| quoted(&q));
+    let query = text_arg(arguments, "query").map(|query| quoted(&query));
     let simple = |running: &str, done: &str, place: &str| Action {
         running: running.to_owned(),
         done: done.to_owned(),
@@ -148,7 +148,7 @@ fn text_arg(arguments: &Value, key: &str) -> Option<String> {
         .get(key)
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|v| !v.is_empty())
+        .filter(|value| !value.is_empty())
         .map(str::to_owned)
 }
 

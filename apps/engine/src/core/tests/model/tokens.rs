@@ -38,17 +38,17 @@ fn a_zero_divisor_does_not_divide_by_zero() {
 fn the_loop_config_carries_the_agent_settings_unchanged() {
     // The loop config defaults match the agent settings defaults.
     let settings = Agent::default();
-    let cfg = AgentConfig::default();
-    assert_eq!(cfg.max_steps, settings.max_steps);
-    assert_eq!(cfg.max_model_retries, settings.max_model_retries);
-    assert!((cfg.temperature - settings.temperature).abs() < f32::EPSILON);
-    assert_eq!(cfg.history_turns, settings.history_turns);
-    assert_eq!(cfg.retry_base_ms, settings.retry_base_ms);
-    assert_eq!(cfg.retry_cap_ms, settings.retry_cap_ms);
-    assert_eq!(cfg.max_span_value_chars, settings.max_span_value_chars);
-    assert_eq!(cfg.tool_timeout.as_secs(), settings.tool_timeout_secs);
+    let config = AgentConfig::default();
+    assert_eq!(config.max_steps, settings.max_steps);
+    assert_eq!(config.max_model_retries, settings.max_model_retries);
+    assert!((config.temperature - settings.temperature).abs() < f32::EPSILON);
+    assert_eq!(config.history_turns, settings.history_turns);
+    assert_eq!(config.retry_base_ms, settings.retry_base_ms);
+    assert_eq!(config.retry_cap_ms, settings.retry_cap_ms);
+    assert_eq!(config.max_span_value_chars, settings.max_span_value_chars);
+    assert_eq!(config.tool_timeout.as_secs(), settings.tool_timeout_secs);
     assert_eq!(
-        cfg.confirmation_ttl.as_secs(),
+        config.confirmation_ttl.as_secs(),
         settings.confirmation_ttl_secs
     );
 }

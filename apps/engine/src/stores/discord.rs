@@ -69,7 +69,7 @@ impl DiscordOAuth {
             .timeout(timeout)
             .redirect(Policy::none())
             .build()
-            .map_err(|e| IdentityError::Unreachable(failure(&e)))?;
+            .map_err(|error| IdentityError::Unreachable(failure(&error)))?;
         Ok(Self {
             http,
             api: api.trim_end_matches('/').to_owned(),
@@ -90,14 +90,14 @@ impl DiscordOAuth {
             .bearer_auth(token)
             .send()
             .await
-            .map_err(|e| IdentityError::Unreachable(failure(&e)))?;
+            .map_err(|error| IdentityError::Unreachable(failure(&error)))?;
         if !response.status().is_success() {
             return Err(IdentityError::Refused(response.status().as_u16()));
         }
         response
             .json()
             .await
-            .map_err(|e| IdentityError::Malformed(failure(&e)))
+            .map_err(|error| IdentityError::Malformed(failure(&error)))
     }
 }
 
@@ -121,14 +121,14 @@ impl DiscordIdentity for DiscordOAuth {
             .body(form)
             .send()
             .await
-            .map_err(|e| IdentityError::Unreachable(failure(&e)))?;
+            .map_err(|error| IdentityError::Unreachable(failure(&error)))?;
         if !response.status().is_success() {
             return Err(IdentityError::Refused(response.status().as_u16()));
         }
         let token: TokenResponse = response
             .json()
             .await
-            .map_err(|e| IdentityError::Malformed(failure(&e)))?;
+            .map_err(|error| IdentityError::Malformed(failure(&error)))?;
         let user: RawUser = self.get("/users/@me", &token.access_token).await?;
         let guilds: Vec<RawGuild> = self.get("/users/@me/guilds", &token.access_token).await?;
         Ok(DiscordUser {
@@ -136,9 +136,9 @@ impl DiscordIdentity for DiscordOAuth {
             name: user.global_name.unwrap_or(user.username),
             guilds: guilds
                 .into_iter()
-                .map(|g| GuildAccess {
-                    id: g.id,
-                    permissions: g.permissions.parse().unwrap_or(0),
+                .map(|guild| GuildAccess {
+                    id: guild.id,
+                    permissions: guild.permissions.parse().unwrap_or(0),
                 })
                 .collect(),
         })

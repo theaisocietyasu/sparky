@@ -50,7 +50,7 @@ pub(super) async fn bounded_input(
     let stderr = child.stderr.take();
     // all three at once on purpose. a pipe holds only ~64 KB, so if nobody reads stderr while we
     // wait on stdout, the process blocks and we both wait forever.
-    let (out, err, status) = tokio::join!(
+    let (out, error, status) = tokio::join!(
         read_bounded(stdout, cap),
         read_bounded(stderr, cap),
         child.wait()
@@ -58,7 +58,7 @@ pub(super) async fn bounded_input(
     Ok(Bounded {
         status: status?,
         stdout: out,
-        stderr: err,
+        stderr: error,
     })
 }
 
@@ -75,13 +75,13 @@ async fn read_bounded<R: tokio::io::AsyncRead + Unpin>(stream: Option<R>, cap: u
     let mut head: Vec<u8> = Vec::new();
     let mut tail: VecDeque<u8> = VecDeque::new();
     let mut dropped: usize = 0;
-    let mut buf = vec![0u8; 8192];
+    let mut buffer = vec![0u8; 8192];
     loop {
-        let n = match stream.read(&mut buf).await {
+        let n = match stream.read(&mut buffer).await {
             Ok(0) | Err(_) => break,
             Ok(n) => n,
         };
-        let chunk = buf.get(..n).unwrap_or_default();
+        let chunk = buffer.get(..n).unwrap_or_default();
         let room = cap.saturating_sub(head.len()).min(chunk.len());
         let (first, rest) = chunk.split_at(room);
         head.extend_from_slice(first);

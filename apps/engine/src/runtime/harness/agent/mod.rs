@@ -113,7 +113,7 @@ fn record_outcome(span: &tracing::Span, result: &Result<Answer, AgentError>, lim
 #[derive(Clone)]
 pub struct Agent {
     deps: Arc<AgentDeps>,
-    cfg: AgentConfig,
+    config: AgentConfig,
     system_prompt: Arc<str>,
     /// Instructions an operator set in place of system_prompt, shared by every clone.
     // an admin can rewrite the instructions while sparky is running. every clone of the agent
@@ -137,10 +137,10 @@ enum StepOutcome {
 
 impl Agent {
     /// Builds an agent over its dependencies, with the default prompt wording.
-    pub fn new(deps: AgentDeps, cfg: AgentConfig, system_prompt: impl Into<Arc<str>>) -> Self {
+    pub fn new(deps: AgentDeps, config: AgentConfig, system_prompt: impl Into<Arc<str>>) -> Self {
         Self {
             deps: Arc::new(deps),
-            cfg,
+            config,
             system_prompt: system_prompt.into(),
             instructions: Arc::default(),
             prompt: Arc::new(PromptText::default()),
@@ -230,7 +230,7 @@ impl Agent {
 
     /// Runs one user message to completion; one CHAIN span per request, conversation as session.
     pub async fn run(&self, ctx: &RequestContext, input: &str) -> Result<Answer, AgentError> {
-        let asked = truncate(input, self.cfg.max_span_value_chars);
+        let asked = truncate(input, self.config.max_span_value_chars);
         let span = tracing::info_span!(
             "agent.run",
             "gen_ai.operation.name" = "invoke_agent",
@@ -250,7 +250,7 @@ impl Agent {
             "otel.status_message" = Empty,
         );
         let result = self.run_inner(ctx, input).instrument(span.clone()).await;
-        record_outcome(&span, &result, self.cfg.max_span_value_chars);
+        record_outcome(&span, &result, self.config.max_span_value_chars);
         result
     }
 
@@ -282,7 +282,7 @@ impl Agent {
             .resume_inner(ctx, pending)
             .instrument(span.clone())
             .await;
-        record_outcome(&span, &result, self.cfg.max_span_value_chars);
+        record_outcome(&span, &result, self.config.max_span_value_chars);
         result
     }
 
@@ -412,9 +412,13 @@ impl Agent {
         {
             return false;
         }
-        let failed = run.tool_runs.iter().any(|t| !t.ok);
-        let used = run.tool_runs.iter().any(|t| t.tool == SANDBOX);
-        let offered = self.deps.tools.get(SANDBOX).is_some_and(|t| t.available());
+        let failed = run.tool_runs.iter().any(|run| !run.ok);
+        let used = run.tool_runs.iter().any(|run| run.tool == SANDBOX);
+        let offered = self
+            .deps
+            .tools
+            .get(SANDBOX)
+            .is_some_and(|tool| tool.available());
         if !failed || used || !offered {
             return false;
         }
@@ -433,20 +437,24 @@ impl Agent {
     // would leave nothing to search with.
     /// The time a request keeps for its final answer: the configured reserve, at most a quarter of what is left.
     fn reserve_for(&self, ctx: &RequestContext) -> Duration {
-        self.cfg.answer_reserve.min(ctx.remaining() / 4)
+        self.config.answer_reserve.min(ctx.remaining() / 4)
     }
 
     // if no tool has run yet theres nothing to wrap up, so we let it be. otherwise any one of the
     // three limits is enough to say okay stop reading, start answering.
     /// Makes the next step answer once tools have run and the last step, the reserve or the call cap is reached.
     fn wrap_up(&self, run: &mut Run<'_>) {
-        let gathered = run.new_turns.iter().any(|m| m.role == Role::Tool);
+        let gathered = run
+            .new_turns
+            .iter()
+            .any(|message| message.role == Role::Tool);
         if run.force_answer || !gathered {
             return;
         }
-        let last_step = run.steps + 1 >= self.cfg.max_steps;
+        let last_step = run.steps + 1 >= self.config.max_steps;
         let late = run.ctx.remaining() <= run.reserve;
-        let spent = self.cfg.max_tool_calls > 0 && run.tool_runs.len() >= self.cfg.max_tool_calls;
+        let spent =
+            self.config.max_tool_calls > 0 && run.tool_runs.len() >= self.config.max_tool_calls;
         if last_step || late || spent {
             tracing::info!(
                 steps = run.steps,
@@ -466,7 +474,7 @@ impl Agent {
             Some(RunStatus::Cancelled)
         } else if run.ctx.remaining().is_zero() {
             Some(RunStatus::Deadline)
-        } else if run.steps >= self.cfg.max_steps {
+        } else if run.steps >= self.config.max_steps {
             Some(RunStatus::StepLimit)
         } else {
             None
@@ -475,8 +483,8 @@ impl Agent {
 
     /// The dollar cost of usage at the configured rates.
     fn cost(&self, usage: Usage) -> f64 {
-        (f64::from(usage.prompt_tokens) * self.cfg.usd_per_m_prompt
-            + f64::from(usage.completion_tokens) * self.cfg.usd_per_m_completion)
+        (f64::from(usage.prompt_tokens) * self.config.usd_per_m_prompt
+            + f64::from(usage.completion_tokens) * self.config.usd_per_m_completion)
             / 1_000_000.0
     }
 }

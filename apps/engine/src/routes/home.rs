@@ -53,8 +53,8 @@ pub async fn opens_topic(
         .unwrap_or_default()
         .into_iter()
         .rev()
-        .find(|s| s.message.role == Role::Assistant)
-        .map_or_default(|s| s.message.content);
+        .find(|stored| stored.message.role == Role::Assistant)
+        .map_or_default(|stored| stored.message.content);
     let input = format!("Sparky's last message:\n{last}\n\nThe student's message:\n{message}");
     match router.run(ctx, &input).await {
         Ok(answer) => answer.trim().to_uppercase().starts_with("THREAD"),
@@ -76,7 +76,7 @@ pub async fn branch(
         .load(ctx, 1)
         .await?
         .last()
-        .map(|s| s.position)
+        .map(|stored| stored.position)
         .ok_or_else(|| StoreError::Database("the home message was not kept".into()))?;
     let thread = ctx.clone().with_conversation(Uuid::new_v4());
     store.ensure(&thread, WEB_CHANNEL).await?;

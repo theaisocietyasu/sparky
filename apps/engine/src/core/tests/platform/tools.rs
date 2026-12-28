@@ -34,8 +34,8 @@ token = "plat_x"
 
 fn config() -> Config {
     match Figment::new().merge(Toml::string(BASE)).extract() {
-        Ok(cfg) => cfg,
-        Err(e) => unreachable!("the test config parses: {e}"),
+        Ok(config) => config,
+        Err(error) => unreachable!("the test config parses: {error}"),
     }
 }
 
@@ -50,15 +50,19 @@ fn registry(keys: &[&str]) -> Vec<QuerySourceInfo> {
         .collect()
 }
 
-/// Every tool definition the engine registers for cfg over a registry of keys.
-async fn registered(cfg: &Config, keys: &[&str]) -> Vec<ToolDefinition> {
-    registered_with(cfg, keys, Personal::default()).await
+/// Every tool definition the engine registers for config over a registry of keys.
+async fn registered(config: &Config, keys: &[&str]) -> Vec<ToolDefinition> {
+    registered_with(config, keys, Personal::default()).await
 }
 
-/// Every tool definition the engine registers for cfg over a registry of keys and personal stores.
-async fn registered_with(cfg: &Config, keys: &[&str], personal: Personal) -> Vec<ToolDefinition> {
+/// Every tool definition the engine registers for config over a registry of keys and personal stores.
+async fn registered_with(
+    config: &Config,
+    keys: &[&str],
+    personal: Personal,
+) -> Vec<ToolDefinition> {
     let built = build_tools(
-        cfg,
+        config,
         Arc::new(FakeQueries::new(registry(keys))),
         None,
         personal,
@@ -66,7 +70,7 @@ async fn registered_with(cfg: &Config, keys: &[&str], personal: Personal) -> Vec
     .await;
     match built {
         Ok((tools, _, _)) => tools.definitions(),
-        Err(e) => unreachable!("the tools build: {e}"),
+        Err(error) => unreachable!("the tools build: {error}"),
     }
 }
 
@@ -109,8 +113,8 @@ async fn upcoming_is_registered_only_with_a_source_and_follows_its_switch() {
             .merge(Toml::string(&format!("{BASE}{extra}")))
             .extract()
         {
-            Ok(cfg) => cfg,
-            Err(e) => unreachable!("the test config parses: {e}"),
+            Ok(config) => config,
+            Err(error) => unreachable!("the test config parses: {error}"),
         }
     };
     let tasks = || Personal {

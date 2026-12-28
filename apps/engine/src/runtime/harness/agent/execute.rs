@@ -104,7 +104,7 @@ impl Agent {
             self.deps
                 .tools
                 .get(&call.name)
-                .is_some_and(|t| t.definition().sequential)
+                .is_some_and(|tool| tool.definition().sequential)
         });
         if sequential {
             let mut out = Vec::with_capacity(calls.len());
@@ -135,7 +135,7 @@ impl Agent {
         tool: &str,
         content: String,
     ) -> String {
-        let limit = self.cfg.tool_result_to_file_chars;
+        let limit = self.config.tool_result_to_file_chars;
         if limit == 0 || content.chars().count() <= limit {
             return content;
         }
@@ -225,7 +225,7 @@ impl Agent {
                                 request.token,
                                 &pending,
                                 &request.payload_hash,
-                                self.cfg.confirmation_ttl,
+                                self.config.confirmation_ttl,
                             )
                             .await
                             .map_err(|error| HeldError::Store(error.to_string()))?;
@@ -265,7 +265,7 @@ impl Agent {
         let declared = tool
             .definition()
             .timeout_secs
-            .map_or(self.cfg.tool_timeout, Duration::from_secs);
+            .map_or(self.config.tool_timeout, Duration::from_secs);
         // a slow tool can ask for more time than the default, but never more than the turn has
         // left.
         let limit = declared.min(room);

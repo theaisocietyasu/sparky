@@ -62,7 +62,7 @@ fn answered(response: &ModelResponse, content: &str, force_answer: bool) -> Step
 /// Whether text is a tool call written out as JSON rather than an answer.
 fn is_call_text(text: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(text.trim())
-        .is_ok_and(|v| v.get("name").is_some() && v.get("arguments").is_some())
+        .is_ok_and(|value| value.get("name").is_some() && value.get("arguments").is_some())
 }
 
 impl Agent {
@@ -137,12 +137,12 @@ impl Agent {
             .new_turns
             .get(run.appended_by_assembly..)
             .unwrap_or_default();
-        let cpt = self.cfg.budget.chars_per_token;
+        let cpt = self.config.budget.chars_per_token;
         // Tool schemas ride along with every request and come out of the same budget.
         // easy to forget: the tool schemas are sent with every single call and they eat the same
         // context window as the chat. so we subtract them first and give the prompt whats left.
         let tool_tokens = self.deps.tools.estimated_tokens(cpt);
-        let mut budget = self.cfg.budget;
+        let mut budget = self.config.budget;
         budget.total = budget.total.saturating_sub(tool_tokens);
         // The memory rules go only where the memory tools are offered.
         let mut templates = self.prompt.templates();
@@ -176,7 +176,7 @@ impl Agent {
             .memory
             .iter()
             .take(assembled.memory_used)
-            .map(|m| m.content.clone())
+            .map(|message| message.content.clone())
             .collect();
         self.deps.trace.emit(
             ctx,
@@ -212,7 +212,7 @@ impl Agent {
             ctx,
             TraceEvent::ModelThought {
                 step,
-                text: truncate(&text, self.cfg.max_span_value_chars),
+                text: truncate(&text, self.config.max_span_value_chars),
             },
         );
         true

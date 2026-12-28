@@ -25,8 +25,8 @@ impl PlatformQueries {
 }
 
 /// Maps a platform error: a refusal of the arguments goes back to the model, the rest are failures.
-fn query_error(e: PlatformError) -> QueryError {
-    match e {
+fn query_error(error: PlatformError) -> QueryError {
+    match error {
         PlatformError::Timeout(budget) => QueryError::Timeout(budget),
         PlatformError::Status {
             status: 400 | 404 | 422,
@@ -56,16 +56,16 @@ fn transient(error: &PlatformError) -> bool {
 /// The tool named name in a GET /api/tools answer.
 fn spec_in(listing: &Value, name: &str) -> Result<SearchSpec, QueryError> {
     let tools: Vec<Value> =
-        field(listing, "tools").map_err(|e| QueryError::Store(e.to_string()))?;
+        field(listing, "tools").map_err(|error| QueryError::Store(error.to_string()))?;
     let tool = tools
         .into_iter()
-        .find(|t| t.get("name").and_then(Value::as_str) == Some(name))
+        .find(|tool| tool.get("name").and_then(Value::as_str) == Some(name))
         .ok_or_else(|| {
             QueryError::Store(format!(
                 "Platform offers no {name} tool to this token; it needs knowledge:read and the knowledge module on"
             ))
         })?;
-    serde_json::from_value(tool).map_err(|e| QueryError::Store(format!("{name} tool: {e}")))
+    serde_json::from_value(tool).map_err(|error| QueryError::Store(format!("{name} tool: {error}")))
 }
 
 #[async_trait]
@@ -76,7 +76,7 @@ impl SourceQueries for PlatformQueries {
             .call(&Call::new(Method::GET, "/api/asu/queries"))
             .await
             .map_err(query_error)?;
-        field(&value, "queries").map_err(|e| QueryError::Store(e.to_string()))
+        field(&value, "queries").map_err(|error| QueryError::Store(error.to_string()))
     }
 
     async fn spec(&self) -> Result<SearchSpec, QueryError> {
@@ -120,6 +120,7 @@ impl SourceQueries for PlatformQueries {
                 Err(error) => return Err(query_error(error)),
             }
         };
-        field(&value, "result").map_err(|e| QueryError::Store(format!("search result: {e}")))
+        field(&value, "result")
+            .map_err(|error| QueryError::Store(format!("search result: {error}")))
     }
 }

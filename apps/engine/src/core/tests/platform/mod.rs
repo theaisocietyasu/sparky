@@ -157,7 +157,7 @@ async fn client_with(fake: &Fake, token: &str) -> PlatformClient {
         Duration::from_secs(5),
     ) {
         Ok(client) => client,
-        Err(e) => unreachable!("the client builds: {e}"),
+        Err(error) => unreachable!("the client builds: {error}"),
     }
 }
 
