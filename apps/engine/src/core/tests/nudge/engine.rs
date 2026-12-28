@@ -12,7 +12,8 @@ use crate::core::traits::tools::upcoming::UpcomingSource;
 use crate::core::types::agent::context::RequestContext;
 use crate::core::types::nudge::{NudgeKind, NudgePrefs, Person};
 use crate::core::types::tools::upcoming::UpcomingItem;
-use crate::runtime::nudge::rules::{CANVAS_TOOL, Rules};
+use crate::runtime::nudge::rules::Rules;
+use crate::runtime::nudge::rules::deadlines::CANVAS_TOOL;
 use crate::runtime::nudge::{Nudger, Settings};
 use crate::stores::sqlite::{ReminderLimits, Seal, SqliteStore, StoreOptions};
 
@@ -171,8 +172,8 @@ fn nudger(
 async fn a_deadline_is_said_once_across_passes() {
     let store = open().await;
     let n = nudger(&store, vec![due_in(5, "Lab 4")], None, 10);
-    let _ = n.person(&me(), Utc::now()).await;
-    let _ = n.person(&me(), Utc::now()).await;
+    let _ = n.nudge_person(&me(), Utc::now()).await;
+    let _ = n.nudge_person(&me(), Utc::now()).await;
     let due = kinds(&store)
         .await
         .iter()
@@ -186,8 +187,8 @@ async fn the_daily_cap_holds_back_the_rest() {
     let store = open().await;
     let items = vec![due_in(2, "Lab 4"), due_in(3, "Lab 5"), due_in(4, "Lab 6")];
     let n = nudger(&store, items, None, 2);
-    let _ = n.person(&me(), Utc::now()).await;
-    let _ = n.person(&me(), Utc::now()).await;
+    let _ = n.nudge_person(&me(), Utc::now()).await;
+    let _ = n.nudge_person(&me(), Utc::now()).await;
     assert_eq!(kinds(&store).await.len(), 2);
 }
 
@@ -202,7 +203,7 @@ async fn quiet_time_and_switched_off_kinds_send_nothing() {
     };
     let _ = nudges.set_prefs(&me(), &off).await;
     let n = nudger(&store, vec![due_in(5, "Lab 4")], None, 10);
-    assert_eq!(n.person(&me(), Utc::now()).await.ok(), Some(0));
+    assert_eq!(n.nudge_person(&me(), Utc::now()).await.ok(), Some(0));
     let quiet = NudgePrefs {
         quiet_start: 0,
         quiet_end: 23,
@@ -216,7 +217,7 @@ async fn quiet_time_and_switched_off_kinds_send_nothing() {
     let Some(late) = late else {
         unreachable!("a valid time")
     };
-    assert_eq!(n.person(&me(), late).await.ok(), Some(0));
+    assert_eq!(n.nudge_person(&me(), late).await.ok(), Some(0));
 }
 
 #[tokio::test]
@@ -233,10 +234,10 @@ async fn a_background_none_sends_nothing_and_is_not_asked_again() {
         Some(Arc::clone(&bg)),
         10,
     );
-    let _ = n.person(&me(), noon).await;
+    let _ = n.nudge_person(&me(), noon).await;
     let first = bg.runs.lock().map_or(0, |r| *r);
     assert!(first >= 1, "the study check runs before a deadline");
-    let _ = n.person(&me(), noon).await;
+    let _ = n.nudge_person(&me(), noon).await;
     assert_eq!(
         bg.runs.lock().map_or(0, |r| *r),
         first,
@@ -259,6 +260,6 @@ async fn a_background_answer_is_sent_as_its_kind() {
         Some(bg),
         10,
     );
-    let _ = n.person(&me(), noon).await;
+    let _ = n.nudge_person(&me(), noon).await;
     assert!(kinds(&store).await.iter().any(|k| k == "study"));
 }

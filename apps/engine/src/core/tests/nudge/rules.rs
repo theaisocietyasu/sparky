@@ -8,9 +8,9 @@ use uuid::Uuid;
 use crate::core::types::memory::{Memory, MemoryKind};
 use crate::core::types::nudge::NudgeKind;
 use crate::core::types::tools::upcoming::UpcomingItem;
-use crate::runtime::nudge::rules::{
-    self, Action, CANVAS_TOOL, Facts, Rules, day_key, item_key, when,
-};
+use crate::runtime::nudge::rules::deadlines::CANVAS_TOOL;
+use crate::runtime::nudge::rules::keys::item_key;
+use crate::runtime::nudge::rules::{self, Action, Facts, Rules, day_key, when};
 
 fn phoenix() -> FixedOffset {
     FixedOffset::west_opt(7 * 3600).unwrap_or_else(|| unreachable!("a valid offset"))
@@ -312,7 +312,7 @@ fn two_exams_in_a_week_make_an_exam_week_and_one_does_not() {
     let r = rules();
     let sent = HashSet::new();
     let one = [(CANVAS_TOOL, item("Midterm", at(9, 9)))];
-    assert!(!rules::exam_week_on(
+    assert!(!rules::is_exam_week(
         &facts(at(5, 12), &one, &[], &sent),
         &r
     ));
@@ -321,7 +321,7 @@ fn two_exams_in_a_week_make_an_exam_week_and_one_does_not() {
         (CANVAS_TOOL, item("Quiz 4", at(10, 9))),
     ];
     let f = facts(at(5, 12), &two, &[], &sent);
-    assert!(rules::exam_week_on(&f, &r));
+    assert!(rules::is_exam_week(&f, &r));
     let said = rules::exam_week(&f, &r);
     assert_eq!(sent_kinds(&said), vec![NudgeKind::ExamWeek]);
     assert!(texts(&said)[0].contains("2 coming up"));

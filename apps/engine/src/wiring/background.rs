@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use chrono::FixedOffset;
 
 use super::Stores;
-use crate::core::config::Config;
+use crate::core::config::{Config, Nudges};
 use crate::core::traits::nudge::Background;
 use crate::core::traits::tools::upcoming::UpcomingSource;
 use crate::core::types::agent::context::RequestContext;
@@ -56,40 +56,35 @@ pub(super) fn start(
     let Some(store) = stores.nudges.clone() else {
         return Ok(());
     };
+    let settings = settings(config)?;
+    let background: Arc<dyn Background> = Arc::new(AgentBackground {
+        // the background agent only gets tools that read. nobody is watching when it runs, so it
+        // shouldnt be able to change anything.
+        agent: agent.background(),
+    });
+    let labels: Vec<&str> = sources.iter().map(|source| source.label()).collect();
+    tracing::info!(sources = %labels.join(", "), "nudges on");
+    let nudger = Nudger::new(
+        store,
+        sources,
+        Some(Arc::clone(&stores.memory)),
+        Some(background),
+        settings,
+    );
+    tokio::spawn(run_nudges(
+        Arc::new(nudger),
+        Duration::from_secs(config.nudges.tick_secs),
+    ));
+    Ok(())
+}
+
+/// The settings of the loop, from the configuration.
+fn settings(config: &Config) -> anyhow::Result<Settings> {
     let nudges = &config.nudges;
     let offset = FixedOffset::east_opt(config.prompt.utc_offset_hours * 3600)
         .ok_or_else(|| anyhow::anyhow!("prompt.utc_offset_hours is out of range"))?;
-    let settings = Settings {
-        rules: Rules {
-            brief_hour: nudges.brief_hour,
-            brief_days: nudges.brief_days,
-            week_plan_hour: nudges.week_plan_hour,
-            due_soon_hours: nudges.due_soon_hours,
-            start_early_days: nudges.start_early_days,
-            big_work: nudges
-                .big_work
-                .iter()
-                .map(|word| word.to_lowercase())
-                .collect(),
-            new_item_days: nudges.new_item_days,
-            follow_up_days: nudges.follow_up_days,
-            follow_up_max_days: nudges.follow_up_max_days,
-            after_due_hours: nudges.after_due_hours,
-            after_due_lines: nudges.after_due_lines.clone(),
-            exam_words: nudges
-                .exam_words
-                .iter()
-                .map(|word| word.to_lowercase())
-                .collect(),
-            exam_week_min: nudges.exam_week_min,
-            exam_week_lines: nudges.exam_week_lines.clone(),
-            wins_hour: nudges.wins_hour,
-            wins_min: nudges.wins_min,
-            wins_lines: nudges.wins_lines.clone(),
-            tips_days: nudges.tips_days,
-            tip_hour: nudges.tip_hour,
-            tips: nudges.tips.clone(),
-        },
+    Ok(Settings {
+        rules: rules(nudges),
         active_days: i64::from(nudges.active_days),
         daily_cap: nudges.daily_cap,
         defaults: defaults(config),
@@ -107,24 +102,36 @@ pub(super) fn start(
         opportunity_weekday: nudges.opportunity_weekday,
         opportunity_hour: nudges.opportunity_hour,
         opportunity_prompt: nudges.opportunity_prompt.clone(),
-    };
-    let background: Arc<dyn Background> = Arc::new(AgentBackground {
-        // the background agent only gets tools that read. nobody is watching when it runs, so it
-        // shouldnt be able to change anything.
-        agent: agent.background(),
-    });
-    let labels: Vec<&str> = sources.iter().map(|source| source.label()).collect();
-    tracing::info!(sources = %labels.join(", "), "nudges on");
-    let nudger = Nudger::new(
-        store,
-        sources,
-        Some(Arc::clone(&stores.memory)),
-        Some(background),
-        settings,
-    );
-    tokio::spawn(run_nudges(
-        Arc::new(nudger),
-        Duration::from_secs(nudges.tick_secs),
-    ));
-    Ok(())
+    })
+}
+
+/// The settings of the rules, from the configuration.
+fn rules(nudges: &Nudges) -> Rules {
+    Rules {
+        brief_hour: nudges.brief_hour,
+        brief_days: nudges.brief_days,
+        week_plan_hour: nudges.week_plan_hour,
+        due_soon_hours: nudges.due_soon_hours,
+        start_early_days: nudges.start_early_days,
+        big_work: lowercase(&nudges.big_work),
+        new_item_days: nudges.new_item_days,
+        follow_up_days: nudges.follow_up_days,
+        follow_up_max_days: nudges.follow_up_max_days,
+        after_due_hours: nudges.after_due_hours,
+        after_due_lines: nudges.after_due_lines.clone(),
+        exam_words: lowercase(&nudges.exam_words),
+        exam_week_min: nudges.exam_week_min,
+        exam_week_lines: nudges.exam_week_lines.clone(),
+        wins_hour: nudges.wins_hour,
+        wins_min: nudges.wins_min,
+        wins_lines: nudges.wins_lines.clone(),
+        tips_days: nudges.tips_days,
+        tip_hour: nudges.tip_hour,
+        tips: nudges.tips.clone(),
+    }
+}
+
+/// Words in lower case, the way titles are compared with them.
+fn lowercase(words: &[String]) -> Vec<String> {
+    words.iter().map(|word| word.to_lowercase()).collect()
 }
