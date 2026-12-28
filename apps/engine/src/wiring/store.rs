@@ -52,7 +52,7 @@ pub(super) struct Stores {
 pub(super) async fn open_stores(config: &Config, platform: Platform) -> anyhow::Result<Stores> {
     let sqlite = open_sqlite(config).await?;
     // Config::validate guarantees the key.
-    let seal = Seal::new(&config.memory.bytes()?);
+    let seal = Seal::new(&config.memory.decode_key()?);
     let memory_limits = MemoryLimits {
         max_per_user: config.memory.max_per_user,
         task_soon_days: config.memory.task_soon_days,

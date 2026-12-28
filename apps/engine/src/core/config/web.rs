@@ -1,14 +1,10 @@
 //! Discord sign-in for the web page: switches, cookie names, and the keys from the environment.
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use serde::Deserialize;
 
-use crate::core::config::ConfigError;
-
-/// Length of the session key in bytes.
-pub const WEB_SESSION_KEY_BYTES: usize = 32;
+use super::ConfigError;
+use super::text::{KEY_BYTES, decode_key};
 
 /// The web sign-in. Off by default; the keys and URLs come from .env.
 #[derive(Debug, Deserialize)]
@@ -67,39 +63,25 @@ impl Default for Web {
 }
 
 impl Web {
-    /// The decoded session key.
-    pub fn key(&self) -> Result<[u8; WEB_SESSION_KEY_BYTES], ConfigError> {
-        let invalid = |reason: &str| ConfigError::Invalid(reason.to_owned());
-        let Some(key) = self.session_key.as_ref() else {
-            return Err(invalid(
-                "set SPARKY_WEB__SESSION_KEY, base64 of 32 random bytes (openssl rand -base64 32)",
-            ));
-        };
-        let decoded = STANDARD
-            .decode(key.expose_secret().trim())
-            .map_err(|_| invalid("SPARKY_WEB__SESSION_KEY is not base64"))?;
-        decoded
-            .try_into()
-            .map_err(|_| invalid("SPARKY_WEB__SESSION_KEY must decode to 32 bytes"))
+    /// The key the session cookie is sealed with, or why it is unusable.
+    pub fn decode_key(&self) -> Result<[u8; KEY_BYTES], ConfigError> {
+        decode_key("SPARKY_WEB__SESSION_KEY", self.session_key.as_ref())
     }
 
     /// The public URL without a trailing slash.
     pub fn public(&self) -> &str {
-        self.public_url
-            .as_deref()
-            .unwrap_or_default()
-            .trim()
-            .trim_end_matches('/')
+        without_slash(self.public_url.as_deref())
     }
 
     /// The site origin without a trailing slash.
     pub fn site(&self) -> &str {
-        self.site_url
-            .as_deref()
-            .unwrap_or_default()
-            .trim()
-            .trim_end_matches('/')
+        without_slash(self.site_url.as_deref())
     }
+}
+
+/// A URL setting without its trailing slash, empty when it is not set.
+fn without_slash(url: Option<&str>) -> &str {
+    url.unwrap_or_default().trim().trim_end_matches('/')
 }
 
 /// An application id as text, read from a string or from the number an env var parses to.

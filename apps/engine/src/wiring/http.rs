@@ -72,7 +72,7 @@ fn web_auth(config: &Config) -> anyhow::Result<Option<WebAuth>> {
     if !config.web.enabled {
         return Ok(None);
     }
-    let key = config.web.key()?;
+    let key = config.web.decode_key()?;
     let auth = WebAuth::new(&key, &config.web.cookie_name, config.web.site());
     Ok(Some(auth))
 }

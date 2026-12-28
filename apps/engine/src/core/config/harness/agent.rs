@@ -1,11 +1,16 @@
 //! Settings that shape the agent loop and the prompt it assembles.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use chrono::{FixedOffset, Offset, Utc};
 use serde::Deserialize;
 
-use crate::core::config::ConfigError;
+use super::Compaction;
+use crate::core::config::Telemetry;
+use crate::core::types::agent::AgentConfig;
 use crate::core::types::agent::assemble::{self, Budget};
-use crate::core::types::agent::thinking::{ThinkingMode, ThinkingRules, words};
+use crate::core::types::agent::thinking::{ThinkingMode, ThinkingRules};
 use crate::core::types::trace::progress::{self, ProgressStyle};
 
 /// Agent loop limits and prompt budgets.
@@ -167,8 +172,9 @@ impl Agent {
     /// the capabilities section and the tool schemas. The memory, reply and history budgets are
     /// added to them, and one tool result of up to tool_result_to_file_chars must still fit.
     pub fn turn_room(&self, measured: &[(&str, usize)]) -> Result<usize, String> {
-        let cpt = self.chars_per_token.max(1);
-        let one_result = self.tool_result_to_file_chars.div_ceil(cpt);
+        let one_result = self
+            .tool_result_to_file_chars
+            .div_ceil(self.chars_per_token.max(1));
         let parts: Vec<(&str, usize)> = measured
             .iter()
             .copied()
@@ -199,6 +205,49 @@ impl Agent {
     }
 }
 
+/// Default budgets. Every field comes from the agent section.
+impl Default for Budget {
+    fn default() -> Self {
+        Agent::default().budget()
+    }
+}
+
+/// Default loop settings. Every field comes from the agent section.
+impl Default for AgentConfig {
+    fn default() -> Self {
+        let agent = Agent::default();
+        Self {
+            provider_name: Telemetry::default().provider_name.into(),
+            model_name: Arc::from(""),
+            max_steps: agent.max_steps,
+            max_model_retries: agent.max_model_retries,
+            tool_timeout: Duration::from_secs(agent.tool_timeout_secs),
+            answer_reserve: Duration::from_secs(agent.answer_reserve_secs),
+            max_tool_calls: agent.max_tool_calls,
+            tool_result_to_file_chars: agent.tool_result_to_file_chars,
+            confirmation_ttl: Duration::from_secs(agent.confirmation_ttl_secs),
+            temperature: agent.temperature,
+            upload_preview_chars: agent.upload_preview_chars,
+            upload_match_chars: agent.upload_match_chars,
+            upload_ocr_pages: agent.upload_ocr_pages,
+            history_turns: agent.history_turns,
+            history_keep: Compaction::default().keep_tokens(agent.history_budget_tokens),
+            retry_base_ms: agent.retry_base_ms,
+            retry_cap_ms: agent.retry_cap_ms,
+            max_span_value_chars: agent.max_span_value_chars,
+            budget: agent.budget(),
+            stream: agent.stream,
+            stream_block_chars: agent.stream_block_chars,
+            thinking: agent.thinking,
+            // The model section has no defaults; these are fixed values.
+            max_tokens: 1024,
+            max_tokens_without_thinking: 1024,
+            usd_per_m_prompt: 0.0,
+            usd_per_m_completion: 0.0,
+        }
+    }
+}
+
 impl Default for ThinkingRules {
     fn default() -> Self {
         Self {
@@ -221,37 +270,6 @@ impl Default for ThinkingRules {
             .to_vec(),
             retry_without: true,
         }
-    }
-}
-
-/// Rejects loop limits and budgets that leave the loop unable to run.
-pub fn validate_agent(agent: &Agent) -> Result<(), ConfigError> {
-    let invalid = |reason: &str| Err(ConfigError::Invalid(reason.into()));
-    if agent.chars_per_token == 0 {
-        return invalid("agent.chars_per_token must be at least 1");
-    }
-    if agent.prompt_budget_tokens == 0 {
-        return invalid("agent.prompt_budget_tokens must be at least 1");
-    }
-    if agent.max_steps == 0 {
-        return invalid("agent.max_steps must be at least 1");
-    }
-    if agent.answer_reserve_secs >= agent.request_timeout_secs {
-        return invalid("agent.answer_reserve_secs must be below agent.request_timeout_secs");
-    }
-    if !(0.0..=2.0).contains(&agent.prompt_estimate_headroom) {
-        return invalid("agent.prompt_estimate_headroom must be between 0 and 2");
-    }
-    Ok(())
-}
-
-/// Rejects a thinking cue that holds no word to match.
-pub fn validate_thinking(rules: &ThinkingRules) -> Result<(), ConfigError> {
-    match rules.cues.iter().find(|cue| words(cue).is_empty()) {
-        Some(cue) => Err(ConfigError::Invalid(format!(
-            "agent.thinking.cues holds {cue:?}, which has no word to match"
-        ))),
-        None => Ok(()),
     }
 }
 

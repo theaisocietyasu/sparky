@@ -11,10 +11,18 @@ use opentelemetry::{KeyValue, trace::TracerProvider as _};
 use opentelemetry_otlp::{Protocol, SpanExporter, WithExportConfig, WithHttpConfig};
 use opentelemetry_sdk::{Resource, trace::Sampler, trace::SdkTracerProvider};
 use secrecy::ExposeSecret;
+use tracing::Subscriber;
 use tracing_subscriber::filter::filter_fn;
+use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::{EnvFilter, Layer, layer::SubscriberExt, util::SubscriberInitExt};
 
-use crate::core::config::Telemetry;
+use crate::core::config::{Telemetry, non_empty};
+
+/// The OTLP/HTTP traces path, fixed by the protocol. Phoenix serves it under phoenix_url.
+const OTLP_TRACES_PATH: &str = "/v1/traces";
+
+/// Resource attribute naming the Phoenix project a span belongs to.
+const PROJECT_NAME: &str = "openinference.project.name";
 
 /// Keeps the OTLP exporter alive; flushes on drop. Drop it outside a tokio runtime.
 pub struct Guard {
@@ -31,12 +39,6 @@ impl Drop for Guard {
     }
 }
 
-/// The OTLP/HTTP traces path, fixed by the protocol. Phoenix serves it under phoenix_url.
-const OTLP_TRACES_PATH: &str = "/v1/traces";
-
-/// Resource attribute naming the Phoenix project a span belongs to.
-const PROJECT_NAME: &str = "openinference.project.name";
-
 /// The Phoenix traces endpoint, or None when phoenix_url is unset or empty.
 pub fn phoenix_url(config: &Telemetry) -> Option<String> {
     config
@@ -45,13 +47,6 @@ pub fn phoenix_url(config: &Telemetry) -> Option<String> {
         .map(|url| url.trim().trim_end_matches('/'))
         .filter(|url| !url.is_empty())
         .map(|url| format!("{url}{OTLP_TRACES_PATH}"))
-}
-
-/// Why export is off, or None when Phoenix is configured.
-fn disabled(config: &Telemetry) -> Option<&'static str> {
-    phoenix_url(config)
-        .is_none()
-        .then_some("telemetry.phoenix_url is unset; trace export is off")
 }
 
 /// The bearer header, empty when phoenix_api_key is empty.
@@ -109,55 +104,56 @@ pub fn init(
     env: &str,
     log_level: &str,
 ) -> anyhow::Result<Guard> {
-    let service = config
-        .service_name
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(service)
-        .to_owned();
-    let service = service.as_str();
+    let service = non_empty(config.service_name.as_deref()).unwrap_or(service);
     let otel = provider(config, service, env)?;
     if let Some(provider) = &otel {
         opentelemetry::global::set_tracer_provider(provider.clone());
     }
-
-    let filter = match std::env::var("RUST_LOG") {
-        Ok(spec) => EnvFilter::try_new(&spec)
-            .map_err(|error| anyhow::anyhow!("RUST_LOG {spec:?}: {error}"))?,
-        Err(_) => EnvFilter::try_new(log_level)
-            .map_err(|error| anyhow::anyhow!("app.log_level {log_level:?}: {error}"))?,
-    };
-    let fmt = if env == "development" {
-        tracing_subscriber::fmt::layer().pretty().boxed()
-    } else {
-        tracing_subscriber::fmt::layer().json().boxed()
-    };
     // the http libraries make spans too, hundreds of them per question, and ours would drown in
-    // there.
-    // Export only the spans of this crate.
-    let prefix = config
-        .span_target_prefix
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or("engine")
-        .to_owned();
-    let own_spans = filter_fn(move |meta| meta.target().starts_with(&prefix));
+    // there. so only the spans of this crate are exported.
+    let prefix = own_prefix(config);
     let otel_layer = otel.as_ref().map(|provider| {
         tracing_opentelemetry::layer()
             .with_tracer(provider.tracer(service.to_owned()))
-            .with_filter(own_spans)
+            .with_filter(filter_fn(move |meta| meta.target().starts_with(&prefix)))
     });
-
     tracing_subscriber::registry()
-        .with(filter)
-        .with(fmt)
+        .with(log_filter(log_level)?)
+        .with(log_layer(env))
         .with(otel_layer)
         .init();
-    if let Some(reason) = disabled(config) {
-        tracing::warn!("{reason}");
+    if otel.is_none() {
+        tracing::warn!("telemetry.phoenix_url is unset; trace export is off");
     }
-
     Ok(Guard { otel })
+}
+
+/// Which log lines are written: RUST_LOG when it is set, else the level of the config.
+fn log_filter(log_level: &str) -> anyhow::Result<EnvFilter> {
+    match std::env::var("RUST_LOG") {
+        Ok(spec) => {
+            EnvFilter::try_new(&spec).map_err(|error| anyhow::anyhow!("RUST_LOG {spec:?}: {error}"))
+        }
+        Err(_) => EnvFilter::try_new(log_level)
+            .map_err(|error| anyhow::anyhow!("app.log_level {log_level:?}: {error}")),
+    }
+}
+
+/// How log lines look: made for eyes in development, one JSON object per line elsewhere.
+fn log_layer<S>(env: &str) -> Box<dyn Layer<S> + Send + Sync>
+where
+    S: Subscriber + for<'span> LookupSpan<'span>,
+{
+    if env == "development" {
+        tracing_subscriber::fmt::layer().pretty().boxed()
+    } else {
+        tracing_subscriber::fmt::layer().json().boxed()
+    }
+}
+
+/// What the target of our own spans starts with.
+fn own_prefix(config: &Telemetry) -> String {
+    non_empty(config.span_target_prefix.as_deref())
+        .unwrap_or("engine")
+        .to_owned()
 }

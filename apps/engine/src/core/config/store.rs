@@ -1,11 +1,10 @@
 //! Where the engine keeps conversations, memories and pending actions, and what it remembers.
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use serde::Deserialize;
 
 use super::ConfigError;
+use super::text::{KEY_BYTES, decode_key};
 
 /// The local SQLite store and its backups.
 #[derive(Debug, Deserialize)]
@@ -82,60 +81,9 @@ impl Default for MemorySettings {
     }
 }
 
-/// Length of the memory key in bytes.
-pub const MEMORY_KEY_BYTES: usize = 32;
-
 impl MemorySettings {
-    /// The decoded key, or why it is unusable.
-    pub fn bytes(&self) -> Result<[u8; MEMORY_KEY_BYTES], ConfigError> {
-        let invalid = |reason: &str| ConfigError::Invalid(reason.to_owned());
-        let Some(key) = self.key.as_ref() else {
-            return Err(invalid(
-                "set SPARKY_MEMORY__KEY, base64 of 32 random bytes (openssl rand -base64 32)",
-            ));
-        };
-        let decoded = STANDARD
-            .decode(key.expose_secret().trim())
-            .map_err(|_| invalid("SPARKY_MEMORY__KEY is not base64"))?;
-        decoded
-            .try_into()
-            .map_err(|_| invalid("SPARKY_MEMORY__KEY must decode to 32 bytes"))
+    /// The key memories are sealed with, or why it is unusable.
+    pub fn decode_key(&self) -> Result<[u8; KEY_BYTES], ConfigError> {
+        decode_key("SPARKY_MEMORY__KEY", self.key.as_ref())
     }
-}
-
-/// Rejects a store that cannot open or back up, and a missing or malformed key.
-pub fn validate_store(store: &Store, memory: &MemorySettings) -> Result<(), ConfigError> {
-    let invalid = |reason: &str| Err(ConfigError::Invalid(reason.to_owned()));
-    if memory.max_per_user == 0 {
-        return invalid("memory.max_per_user must be at least 1");
-    }
-    if memory.max_chars == 0 {
-        return invalid("memory.max_chars must be at least 1");
-    }
-    if memory.request_timeout_secs == 0 {
-        return invalid("memory.request_timeout_secs must be at least 1");
-    }
-    if memory.task_soon_days < 0 {
-        return invalid("memory.task_soon_days must not be negative");
-    }
-    if store.path.trim().is_empty() {
-        return invalid("store.path must not be empty");
-    }
-    if store.max_connections == 0 {
-        return invalid("store.max_connections must be at least 1");
-    }
-    if store.prune_every_hours == 0 {
-        return invalid("store.prune_every_hours must be at least 1");
-    }
-    if !store.backup_dir.trim().is_empty() {
-        if store.backups_kept == 0 {
-            return invalid("store.backups_kept must be at least 1 when store.backup_dir is set");
-        }
-        if store.backup_every_hours == 0 {
-            return invalid(
-                "store.backup_every_hours must be at least 1 when store.backup_dir is set",
-            );
-        }
-    }
-    memory.bytes().map(|_| ())
 }
